@@ -1927,6 +1927,12 @@ namespace IPbind
             form.MinimizeBox = false;
             form.ShowInTaskbar = true;
             form.ClientSize = new System.Drawing.Size(360, 72);
+            if (WindowTheme.IsAppDark())
+            {
+                form.BackColor = System.Drawing.Color.FromArgb(32, 32, 32);
+                form.ForeColor = System.Drawing.Color.FromArgb(230, 230, 230);
+                form.HandleCreated += delegate { WindowTheme.ApplyTitleBar(form, true); };
+            }
             Label label = new Label();
             label.Text = "Finishing the IPbind update...";
             label.AutoSize = false;
@@ -2101,7 +2107,25 @@ namespace IPbind
             try { SetPreferredAppMode(IsAppDark() ? 2 : 0); } catch { }   // ForceDark or Default
         }
 
+        // Every DWM title bar call goes through here. Windows cannot read caption
+        // colors back, so TitleBarTest swaps in a recorder.
+        internal static Func<IntPtr, int, int, int> SetWindowAttribute = delegate (IntPtr hwnd, int attr, int value)
+        {
+            return DwmSetWindowAttribute(hwnd, attr, ref value, 4);
+        };
+
+        const int DwmColorDefault = unchecked((int)0xFFFFFFFF);
+        static readonly Color CaptionText = Color.FromArgb(230, 230, 230);
+        static readonly Dictionary<Form, bool> titleBarDark = new Dictionary<Form, bool>();
+
         // Tint a form's non-client title bar after its handle has been created.
+        // Immersive dark mode alone lets Windows pick the ACTIVE caption color (its
+        // own dark shade, or the accent color when "Show accent color on title bars"
+        // is on), so the caption only matched the form when inactive. With dark on,
+        // the caption and border (DWMWA_CAPTION_COLOR 35, DWMWA_BORDER_COLOR 34) are
+        // the form's BackColor and the text (DWMWA_TEXT_COLOR 36) is light, in both
+        // states. They follow later BackColor changes. Builds before Windows 11 ignore
+        // 34-36 and keep the immersive dark caption.
         public static void ApplyTitleBar(Form form, bool dark)
         {
             try
@@ -2109,11 +2133,43 @@ namespace IPbind
                 int on = dark ? 1 : 0;
                 // attribute 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 2004+/Win11);
                 // older builds used 19, so fall back to it.
-                if (DwmSetWindowAttribute(form.Handle, 20, ref on, 4) != 0)
-                    DwmSetWindowAttribute(form.Handle, 19, ref on, 4);
+                if (SetWindowAttribute(form.Handle, 20, on) != 0)
+                    SetWindowAttribute(form.Handle, 19, on);
+                if (!titleBarDark.ContainsKey(form))
+                {
+                    form.BackColorChanged += TitleBarBackColorChanged;
+                    form.Disposed += TitleBarFormDisposed;
+                }
+                titleBarDark[form] = dark;
+                ApplyTitleBarColors(form, dark);
             }
             catch { }
         }
+
+        static void ApplyTitleBarColors(Form form, bool dark)
+        {
+            if (!form.IsHandleCreated) return;
+            int caption = dark ? ColorRef(form.BackColor) : DwmColorDefault;
+            SetWindowAttribute(form.Handle, 35, caption);
+            SetWindowAttribute(form.Handle, 34, caption);
+            SetWindowAttribute(form.Handle, 36, dark ? ColorRef(CaptionText) : DwmColorDefault);
+        }
+
+        static void TitleBarBackColorChanged(object sender, EventArgs e)
+        {
+            Form form = sender as Form;
+            bool dark;
+            if (form == null || !titleBarDark.TryGetValue(form, out dark)) return;
+            try { ApplyTitleBarColors(form, dark); } catch { }
+        }
+
+        static void TitleBarFormDisposed(object sender, EventArgs e)
+        {
+            Form form = sender as Form;
+            if (form != null) titleBarDark.Remove(form);
+        }
+
+        static int ColorRef(Color c) { return c.R | (c.G << 8) | (c.B << 16); }
 
         public static bool TryGetComboBoxInfo(IntPtr hwnd, out ComboBoxInfo info)
         {
@@ -4366,7 +4422,7 @@ namespace IPbind
             DebugLog.WatchForm(this);
             this.dark = dark;
             InitScale(scale);
-            Text = BuildInfo.AppName;
+            Text = BuildInfo.AppName + " - Before you start";
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -7532,6 +7588,44 @@ namespace IPbind
             return ok;
         }
 
+        // The only source for Apply: exactly the lines the textbox shows right now,
+        // saved or not. Invalid lines go to skipped for the caller to log.
+        internal List<string[]> ApplyEntries(List<string> skipped)
+        {
+            List<string[]> entries = new List<string[]>();
+            foreach (string line in txtIPs.Lines)
+            {
+                if (string.IsNullOrEmpty((line ?? "").Trim())) continue;
+                string ip; int pfx;
+                if (TryCidr(line, out ip, out pfx)) entries.Add(new string[] { ip, pfx.ToString() });
+                else if (skipped != null) skipped.Add(line.Trim());
+            }
+            return entries;
+        }
+
+        // Manual addresses on the adapter that are on a list IPbind has shipped as
+        // its defaults (same address and prefix) and that the Keep DHCP record does
+        // not already undo. A Keep DHCP Apply removes them, so an earlier Apply with
+        // no record (made by IPbind Beta, whose settings folder is separate, or before
+        // the settings folder was removed) never lingers next to the new list.
+        // Addresses IPbind never shipped are left alone.
+        internal static List<string[]> StaleDefaultAddresses(IEnumerable<string[]> manualOnAdapter, IEnumerable<string[]> recorded)
+        {
+            HashSet<string> shipped = DefaultsKeySet(DefaultIPs);
+            foreach (string[] set in PreviousDefaultSets) shipped.UnionWith(DefaultsKeySet(set));
+            HashSet<string> undone = new HashSet<string>(StringComparer.Ordinal);
+            if (recorded != null)
+                foreach (string[] e in recorded) undone.Add(e[0]);
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            List<string[]> stale = new List<string[]>();
+            foreach (string[] e in manualOnAdapter)
+            {
+                if (shipped.Contains(e[0] + "/" + e[1]) && !undone.Contains(e[0]) && seen.Add(e[0]))
+                    stale.Add(new string[] { e[0], e[1] });
+            }
+            return stale;
+        }
+
         // ---------------- actions ----------------
         bool InvokeBind()
         {
@@ -7561,14 +7655,9 @@ namespace IPbind
                 return false;
             }
 
-            List<string[]> entries = new List<string[]>();
-            foreach (string line in txtIPs.Lines)
-            {
-                if (string.IsNullOrEmpty((line ?? "").Trim())) continue;
-                string ip; int pfx;
-                if (TryCidr(line, out ip, out pfx)) entries.Add(new string[] { ip, pfx.ToString() });
-                else Log("Skipping invalid entry: '" + line.Trim() + "'", "WARN");
-            }
+            List<string> skipped = new List<string>();
+            List<string[]> entries = ApplyEntries(skipped);
+            foreach (string bad in skipped) Log("Skipping invalid entry: '" + bad + "'", "WARN");
             if (entries.Count == 0) { Log("No valid addresses to apply.", "WARN"); return false; }
 
             // With a gateway, the chosen address goes first: it becomes the primary
@@ -7693,6 +7782,24 @@ namespace IPbind
             cmds.Add("interface ipv4 set interface \"" + alias + "\" dadtransmits=0");
             // Undo an earlier Keep DHCP Apply first, so its items never linger.
             if (old != null) cmds.AddRange(RevertCommands(alias, old));
+            if (keep && info != null)
+            {
+                List<string[]> manual = new List<string[]>();
+                foreach (UnicastIPAddressInformation ua in info.V4)
+                    if (ua.PrefixOrigin == PrefixOrigin.Manual)
+                        manual.Add(new string[] { ua.Address.ToString(), ua.PrefixLength.ToString() });
+                List<string[]> stale = StaleDefaultAddresses(manual, old != null ? old.Addresses : null);
+                if (stale.Count > 0)
+                {
+                    List<string> names = new List<string>();
+                    foreach (string[] e in stale) names.Add(e[0] + "/" + e[1]);
+                    Log((old == null ? "No record of what IPbind added to '" + alias + "'. " : "") +
+                        "Removing " + stale.Count + " leftover IPbind default address(es) from an earlier Apply: " +
+                        string.Join(", ", names.ToArray()), "WARN");
+                    foreach (string[] e in stale)
+                        cmds.Add("interface ipv4 delete address name=\"" + alias + "\" address=" + e[0]);
+                }
+            }
             KeepRecord rec = null;
             if (keep)
             {
@@ -7752,7 +7859,12 @@ namespace IPbind
             }
 
             // Record before running, so a crash mid-batch still leaves a way back.
-            if (rec != null) SaveRecord(info.Guid, rec);
+            // Without a record, Return to DHCP could not undo this Apply: stop instead.
+            if (rec != null && !SaveRecord(info.Guid, rec))
+            {
+                Log("Nothing was applied. IPbind could not save its Keep DHCP record, so Return to DHCP could not undo this Apply.", "ERR");
+                return false;
+            }
             else if (old != null) DeleteRecord(info.Guid);
 
             string outp = RunNetshBatch(cmds);
