@@ -20,7 +20,10 @@ param(
     [string]$IsccPath,
     [string]$OutputDirectory,
     [ValidateSet('prod', 'beta')]
-    [string]$Channel = 'prod'
+    [string]$Channel = 'prod',
+    # Inno sign tool command (use $f for the file, $q for a quote). When set,
+    # the uninstaller and setup are signed during compile. Release job only.
+    [string]$SignToolCommand
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,13 +83,19 @@ $resolvedIscc = (Resolve-Path -LiteralPath $IsccPath).Path
 $installerScript = Join-Path $root 'installer\IPbind.iss'
 
 Write-Host "Packaging IPbind $displayVersion with $resolvedIscc ..." -ForegroundColor Cyan
-& $resolvedIscc `
-    "/DAppVersion=$version" `
-    "/DAppDisplayVersion=$displayVersion" `
-    "/DExePath=$resolvedExe" `
-    "/DOutputDir=$resolvedOutput" `
-    "/DChannel=$Channel" `
-    $installerScript
+$isccArgs = @(
+    "/DAppVersion=$version",
+    "/DAppDisplayVersion=$displayVersion",
+    "/DExePath=$resolvedExe",
+    "/DOutputDir=$resolvedOutput",
+    "/DChannel=$Channel"
+)
+if (-not [string]::IsNullOrWhiteSpace($SignToolCommand)) {
+    Write-Host 'Signing the uninstaller and setup during compile.' -ForegroundColor Cyan
+    $isccArgs += '/DSign'
+    $isccArgs += "/Ssigntool=$SignToolCommand"
+}
+& $resolvedIscc @isccArgs $installerScript
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed with exit code $LASTEXITCODE."
 }
