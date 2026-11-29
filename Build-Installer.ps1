@@ -97,18 +97,8 @@ if (-not (Test-Path -LiteralPath $installerPath)) {
     throw "Inno Setup did not produce the expected installer: $installerPath"
 }
 
-# Legacy unversioned name (prod only): not linked anywhere new, but kept on the
-# Latest release so older README copies and bookmarks still download the current build.
-$stableInstallerPath = $null
-if ($Channel -eq 'prod') {
-    $stableInstallerPath = Join-Path $resolvedOutput 'IPbind-Setup.exe'
-    Copy-Item -LiteralPath $installerPath -Destination $stableInstallerPath -Force
-}
-
 Write-Host "Done: $installerPath" -ForegroundColor Green
-if ($stableInstallerPath) { Write-Host "Legacy copy: $stableInstallerPath" -ForegroundColor Green }
 [PSCustomObject]@{
     Version = $version
     InstallerPath = $installerPath
-    StableInstallerPath = $stableInstallerPath
 }

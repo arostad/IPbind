@@ -155,13 +155,23 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Publishes Latest and v<version>, signed with Azure Artifact Signing. Only a
+  # push to main can sign: the Azure federated credential (IPbind-main) matches
+  # refs/heads/main only, so PR and branch runs would fail OIDC. The build job
+  # never signs. Order: sign IPbind.exe, copy those signed bytes to
+  # IPbind-Portable.exe, build the installer from the signed exe, sign the
+  # installer, then write every .sha256 from the signed bytes and verify.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
-    runs-on: windows-latest
+    runs-on: windows-2025
     permissions:
       contents: write
+      id-token: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download build artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -206,6 +216,103 @@ jobs:
           }
           Write-Host "::notice::v$env:VERSION already shipped and Latest is $published; leaving Latest assets unchanged (bump the version to publish a new build)."
           "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # The build job's installer wraps the unsigned exe; it is rebuilt below from
+      # the signed exe, so drop it now. Nothing unsigned can reach an upload.
+      - name: Drop unsigned packages
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force .\release\dist -ErrorAction SilentlyContinue
+          Remove-Item -Force .\release\IPbind-Portable.exe, .\release\IPbind-Portable.exe.sha256, .\release\IPbind.exe.sha256 -ErrorAction SilentlyContinue
+
+      - name: Azure login (OIDC)
+        if: steps.guard.outputs.skip != 'true'
+        uses: azure/login@v3
+        with:
+          client-id: 279ed538-cae3-4126-b135-802441078312
+          tenant-id: 1c2fb260-9f5d-4e07-835e-2d77192dce2b
+          subscription-id: df55fdae-4936-4809-8263-1a247d615f3f
+
+      - name: Sign IPbind.exe
+        if: steps.guard.outputs.skip != 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: dataspike
+          certificate-profile-name: dataspike
+          files: ${{ github.workspace }}\release\IPbind.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # IPbind-Portable.exe is the same signed bytes as IPbind.exe.
+      - name: Make portable from the signed exe
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: Copy-Item .\release\IPbind.exe .\release\IPbind-Portable.exe -Force
+
+      - name: Install Inno Setup 6
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer from the signed exe
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\Build-Installer.ps1 -ExePath .\release\IPbind.exe -OutputDirectory .\release\dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path ".\release\dist\IPbind-Installer-v$env:VERSION.exe")) { throw "Missing release\dist\IPbind-Installer-v$env:VERSION.exe" }
+
+      - name: Sign installer
+        if: steps.guard.outputs.skip != 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: dataspike
+          certificate-profile-name: dataspike
+          files: ${{ github.workspace }}\release\dist\IPbind-Installer-v${{ steps.ver.outputs.version }}.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # Hashes come from the signed bytes (the updater checks IPbind.exe.sha256).
+      # Every published exe must carry a valid, timestamped Andrew Rostad signature,
+      # or nothing is uploaded.
+      - name: Write checksums and verify signatures
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $installer = "IPbind-Installer-v$env:VERSION.exe"
+          $files = [ordered]@{
+            'IPbind.exe'          = '.\release\IPbind.exe'
+            'IPbind-Portable.exe' = '.\release\IPbind-Portable.exe'
+            $installer            = ".\release\dist\$installer"
+          }
+          $errors = @()
+          foreach ($name in $files.Keys) {
+            $path = $files[$name]
+            $hash = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -Path "$path.sha256" -Value "$hash  $name" -NoNewline
+            $sig = Get-AuthenticodeSignature -FilePath $path
+            $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
+            $stamp = if ($sig.TimeStamperCertificate) { $sig.TimeStamperCertificate.Subject } else { '' }
+            Write-Host "$name  sha256=$hash  status=$($sig.Status)  signer=$subject  timestamp=$stamp"
+            if ($sig.Status -ne 'Valid') { $errors += "$name signature status is $($sig.Status)" }
+            if ($subject -notmatch 'CN=Andrew Rostad') { $errors += "$name signer is '$subject', expected Andrew Rostad" }
+            if (-not $sig.TimeStamperCertificate) { $errors += "$name has no timestamp" }
+          }
+          $exeHash = (Get-FileHash .\release\IPbind.exe -Algorithm SHA256).Hash
+          if ($exeHash -ne (Get-FileHash .\release\IPbind-Portable.exe -Algorithm SHA256).Hash) {
+            $errors += 'IPbind-Portable.exe does not match the signed IPbind.exe'
+          }
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+          Write-Host 'All published exes are signed by Andrew Rostad and timestamped.'
 
       - name: Update Latest release
         if: steps.guard.outputs.skip != 'true'
