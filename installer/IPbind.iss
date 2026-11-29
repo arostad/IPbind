@@ -69,6 +69,13 @@ WizardStyle=modern
 SetupLogging=yes
 CloseApplications=yes
 RestartApplications=no
+#ifdef Sign
+; Release job only (push to main): Build-Installer.ps1 -SignToolCommand passes
+; /DSign and /Ssigntool=... so Inno signs the embedded uninstaller (and setup)
+; with Azure Artifact Signing. PR/branch builds stay unsigned.
+SignTool=signtool
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

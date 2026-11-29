@@ -159,8 +159,9 @@ jobs:
   # push to main can sign: the Azure federated credential (IPbind-main) matches
   # refs/heads/main only, so PR and branch runs would fail OIDC. The build job
   # never signs. Order: sign IPbind.exe, copy those signed bytes to
-  # IPbind-Portable.exe, build the installer from the signed exe, sign the
-  # installer, then write every .sha256 from the signed bytes and verify.
+  # IPbind-Portable.exe, build the installer from the signed exe (Inno signs
+  # the embedded uninstaller), sign the installer, then write every .sha256
+  # from the signed bytes and verify (including a silent install check).
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
@@ -257,13 +258,51 @@ jobs:
         shell: pwsh
         run: choco install innosetup --yes --no-progress
 
-      - name: Build installer from the signed exe
+      # Inno signs the embedded uninstaller (unins000.exe) while compiling, so it
+      # needs a sign tool command. Same Azure account, through signtool + the
+      # Artifact Signing dlib, authenticated by the azure/login session above
+      # (Azure CLI credential only). Pinned to the versions the action uses.
+      - name: Prepare SignTool with the Artifact Signing dlib
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'artifact-signing'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $ProgressPreference = 'SilentlyContinue'
+          $pkgs = @{
+            'Microsoft.Windows.SDK.BuildTools' = '10.0.26100.4188'
+            'Microsoft.ArtifactSigning.Client' = '1.0.128'
+          }
+          foreach ($id in $pkgs.Keys) {
+            $zip = Join-Path $root "$id.zip"
+            Invoke-WebRequest "https://www.nuget.org/api/v2/package/$id/$($pkgs[$id])" -OutFile $zip
+            Expand-Archive $zip -DestinationPath (Join-Path $root $id) -Force
+          }
+          $signtool = Join-Path $root 'Microsoft.Windows.SDK.BuildTools\bin\10.0.26100.0\x64\signtool.exe'
+          $dlib = Join-Path $root 'Microsoft.ArtifactSigning.Client\bin\x64\Azure.CodeSigning.Dlib.dll'
+          foreach ($f in $signtool, $dlib) { if (-not (Test-Path $f)) { throw "Missing $f" } }
+          $metadata = Join-Path $root 'metadata.json'
+          @{
+            Endpoint               = 'https://eus.codesigning.azure.net/'
+            CodeSigningAccountName = 'dataspike'
+            CertificateProfileName = 'dataspike'
+            ExcludeCredentials     = @(
+              'EnvironmentCredential', 'ManagedIdentityCredential', 'WorkloadIdentityCredential',
+              'SharedTokenCacheCredential', 'VisualStudioCredential', 'VisualStudioCodeCredential',
+              'AzurePowerShellCredential', 'AzureDeveloperCliCredential', 'InteractiveBrowserCredential'
+            )
+          } | ConvertTo-Json | Set-Content -Path $metadata -Encoding utf8
+          # Inno sign tool syntax: $q is a quote, $f is the quoted file to sign.
+          $cmd = '$q' + $signtool + '$q sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $q' + $dlib + '$q /dmdf $q' + $metadata + '$q $f'
+          "INNO_SIGNTOOL=$cmd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build installer from the signed exe (signed uninstaller)
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          powershell -ExecutionPolicy Bypass -File .\Build-Installer.ps1 -ExePath .\release\IPbind.exe -OutputDirectory .\release\dist
+          powershell -ExecutionPolicy Bypass -File .\Build-Installer.ps1 -ExePath .\release\IPbind.exe -OutputDirectory .\release\dist -SignToolCommand $env:INNO_SIGNTOOL
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path ".\release\dist\IPbind-Installer-v$env:VERSION.exe")) { throw "Missing release\dist\IPbind-Installer-v$env:VERSION.exe" }
 
@@ -280,39 +319,65 @@ jobs:
           timestamp-digest: SHA256
 
       # Hashes come from the signed bytes (the updater checks IPbind.exe.sha256).
-      # Every published exe must carry a valid, timestamped Andrew Rostad signature,
-      # or nothing is uploaded.
+      # Every published exe, plus the installed IPbind.exe and unins000.exe, must
+      # carry a valid, timestamped Andrew Rostad signature, or nothing is uploaded.
       - name: Write checksums and verify signatures
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
+          $errors = [System.Collections.Generic.List[string]]::new()
+          function Test-Signed([string]$label, [string]$path) {
+            if (-not (Test-Path $path)) { $errors.Add("$label is missing ($path)"); return }
+            $sig = Get-AuthenticodeSignature -FilePath $path
+            $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
+            $stamp = if ($sig.TimeStamperCertificate) { $sig.TimeStamperCertificate.Subject } else { '' }
+            $hash = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "$label  sha256=$hash  status=$($sig.Status)  signer=$subject  timestamp=$stamp"
+            if ($sig.Status -ne 'Valid') { $errors.Add("$label signature status is $($sig.Status)") }
+            if ($subject -notmatch 'CN=Andrew Rostad') { $errors.Add("$label signer is '$subject', expected Andrew Rostad") }
+            if (-not $sig.TimeStamperCertificate) { $errors.Add("$label has no timestamp") }
+          }
           $installer = "IPbind-Installer-v$env:VERSION.exe"
           $files = [ordered]@{
             'IPbind.exe'          = '.\release\IPbind.exe'
             'IPbind-Portable.exe' = '.\release\IPbind-Portable.exe'
             $installer            = ".\release\dist\$installer"
           }
-          $errors = @()
           foreach ($name in $files.Keys) {
             $path = $files[$name]
             $hash = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
             Set-Content -Path "$path.sha256" -Value "$hash  $name" -NoNewline
-            $sig = Get-AuthenticodeSignature -FilePath $path
-            $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
-            $stamp = if ($sig.TimeStamperCertificate) { $sig.TimeStamperCertificate.Subject } else { '' }
-            Write-Host "$name  sha256=$hash  status=$($sig.Status)  signer=$subject  timestamp=$stamp"
-            if ($sig.Status -ne 'Valid') { $errors += "$name signature status is $($sig.Status)" }
-            if ($subject -notmatch 'CN=Andrew Rostad') { $errors += "$name signer is '$subject', expected Andrew Rostad" }
-            if (-not $sig.TimeStamperCertificate) { $errors += "$name has no timestamp" }
+            Test-Signed $name $path
           }
           $exeHash = (Get-FileHash .\release\IPbind.exe -Algorithm SHA256).Hash
           if ($exeHash -ne (Get-FileHash .\release\IPbind-Portable.exe -Algorithm SHA256).Hash) {
-            $errors += 'IPbind-Portable.exe does not match the signed IPbind.exe'
+            $errors.Add('IPbind-Portable.exe does not match the signed IPbind.exe')
           }
+
+          # Install the signed installer to a temp dir and check what lands on disk.
+          $dir = Join-Path $env:RUNNER_TEMP 'ipbind-install-check'
+          Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath ".\release\dist\$installer" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`"" -PassThru -Wait
+          if ($p.ExitCode -ne 0) {
+            $errors.Add("Silent install exited $($p.ExitCode)")
+          } else {
+            $installedExe = Join-Path $dir 'IPbind.exe'
+            $uninstaller = Join-Path $dir 'unins000.exe'
+            Test-Signed 'installed IPbind.exe' $installedExe
+            Test-Signed 'installed unins000.exe' $uninstaller
+            if ((Test-Path $installedExe) -and (Get-FileHash $installedExe -Algorithm SHA256).Hash -ne $exeHash) {
+              $errors.Add('Installed IPbind.exe does not match the signed IPbind.exe')
+            }
+            if (Test-Path $uninstaller) {
+              $q = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+              if ($q.ExitCode -ne 0) { $errors.Add("Silent uninstall exited $($q.ExitCode)") }
+            }
+          }
+
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
-          Write-Host 'All published exes are signed by Andrew Rostad and timestamped.'
+          Write-Host 'IPbind.exe, Portable, the installer, and the installed IPbind.exe + unins000.exe are signed by Andrew Rostad and timestamped.'
 
       - name: Update Latest release
         if: steps.guard.outputs.skip != 'true'
