@@ -7,6 +7,14 @@
 //    adapter.txt alone. Only a first run (nothing saved) picks the first Up one.
 //  - Selecting during load never saves; a user selection does.
 //  - Apply / Return to DHCP refuse to run with no selection.
+// 2.3.150 (Andy, Dec 1 2026): a missing remembered adapter also shows a popup at
+// launch, once per launch, with "Don't remind me again" (adapter-popup-off.txt
+// beside adapter.txt). The console WARN line is always logged, popup or not.
+//  - shown once when missing; Refresh / Show all never re-pop it;
+//  - not shown when the adapter is present by name or by MAC, or on first run;
+//  - ticking the box writes adapter-popup-off.txt; with that file the popup is
+//    suppressed but the WARN line still appears;
+//  - the dialog's check box caption uses the same font as its message.
 using System;
 using System.Drawing;
 using System.Collections;
@@ -132,6 +140,8 @@ namespace IPbindTest
             object form = FormatterServices.GetUninitializedObject(mf);
             mf.GetField("AppDir", F).SetValue(form, dir);
             mf.GetField("AdapterFile", F).SetValue(form, Path.Combine(dir, "adapter.txt"));
+            FieldInfo pf = mf.GetField("AdapterPopupOffFile", F);
+            if (pf != null) pf.SetValue(form, Path.Combine(dir, "adapter-popup-off.txt"));
             if (saved != null) File.WriteAllText(Path.Combine(dir, "adapter.txt"), saved);
             FieldInfo cf = mf.GetField("console", F);
             console = (Control)Activator.CreateInstance(cf.FieldType);
@@ -270,6 +280,133 @@ namespace IPbindTest
             finally { try { Directory.Delete(root, true); } catch { } }
         }
 
+
+        // ---- the launch popup (2.3.150) ----
+        static List<string> hookCalls;
+        static bool hookTick;
+        static bool Prompt(string name) { hookCalls.Add(name); return hookTick; }
+
+        // Wires the test prompt in place of the real dialog; returns the pending-popup call.
+        static MethodInfo WirePopup(object form)
+        {
+            Type mf = typeof(IPbind.MainForm);
+            FieldInfo hf = mf.GetField("AdapterMissingPrompt", F);
+            if (hf == null) return null;
+            hf.SetValue(form, new Func<string, bool>(Prompt));
+            return mf.GetMethod("ShowAdapterMissingPopupIfNeeded", F);
+        }
+
+        static bool Exists(string dir) { return File.Exists(Path.Combine(dir, "adapter-popup-off.txt")); }
+
+        static void Popup()
+        {
+            Type mf = typeof(IPbind.MainForm);
+            Type dlg = mf.Assembly.GetType("IPbind.AdapterMissingForm");
+            Expect(dlg != null, "AdapterMissingForm exists");
+            Expect(mf.GetField("AdapterMissingPrompt", F) != null, "MainForm has the AdapterMissingPrompt test seam");
+            MethodInfo sel = mf.GetMethod("SelectRemembered", F);
+            string root = Path.Combine(Path.GetTempPath(), "ipbind-adapterpopup-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                ComboBox combo; Control console;
+                string warnLine = "The remembered adapter 'Ethernet 9' isn't connected. Plug it in and click Refresh, or pick an interface.";
+
+                // A. missing: popup once at launch, never again on Refresh / Show all.
+                string dA = Path.Combine(root, "a"); Directory.CreateDirectory(dA);
+                IList lA = List(Ad("Ethernet", MacB, "Up"));
+                object fA = NewForm(dA, "Ethernet 9\r\nmac=" + MacA, lA, out combo, out console);
+                MethodInfo showA = WirePopup(fA);
+                Expect(showA != null, "MainForm.ShowAdapterMissingPopupIfNeeded exists");
+                if (showA == null) return;
+                hookCalls = new List<string>(); hookTick = false;
+                sel.Invoke(fA, null);
+                Expect(hookCalls.Count == 0, "popup: nothing shown while the window is still loading (" + hookCalls.Count + ")");
+                showA.Invoke(fA, null);   // what OnShown does
+                Expect(hookCalls.Count == 1 && hookCalls[0] == "Ethernet 9", "popup: shown once at launch with the remembered name");
+                sel.Invoke(fA, null); showA.Invoke(fA, null);   // Refresh, still missing
+                sel.Invoke(fA, null); showA.Invoke(fA, null);   // Refresh again / Show all
+                Expect(hookCalls.Count == 1, "popup: Refresh while still missing does not pop it again (" + hookCalls.Count + ")");
+                Expect(!Exists(dA), "popup: not ticked, so no adapter-popup-off.txt");
+                Expect(console.Text.Contains(warnLine), "popup: console WARN line still logged");
+
+                // B. present by name: no popup.
+                string dB = Path.Combine(root, "b"); Directory.CreateDirectory(dB);
+                object fB = NewForm(dB, "Ethernet 4", List(Ad("Ethernet 4", MacA, "Up")), out combo, out console);
+                MethodInfo showB = WirePopup(fB);
+                hookCalls = new List<string>();
+                sel.Invoke(fB, null); showB.Invoke(fB, null);
+                Expect(hookCalls.Count == 0, "popup: not shown when the adapter is present by name");
+
+                // C. present by MAC under a new name: no popup.
+                string dC = Path.Combine(root, "c"); Directory.CreateDirectory(dC);
+                object fC = NewForm(dC, "Ethernet 3\r\nmac=" + MacA, List(Ad("Ethernet 4", MacA, "Up")), out combo, out console);
+                MethodInfo showC = WirePopup(fC);
+                hookCalls = new List<string>();
+                sel.Invoke(fC, null); showC.Invoke(fC, null);
+                Expect(hookCalls.Count == 0, "popup: not shown when the adapter is found by MAC");
+
+                // D. first run, no adapter.txt: no popup, no WARN.
+                string dD = Path.Combine(root, "d"); Directory.CreateDirectory(dD);
+                object fD = NewForm(dD, null, List(Ad("Ethernet", MacB, "Up")), out combo, out console);
+                MethodInfo showD = WirePopup(fD);
+                hookCalls = new List<string>();
+                sel.Invoke(fD, null); showD.Invoke(fD, null);
+                Expect(hookCalls.Count == 0, "popup: not shown on first run with no adapter.txt");
+                Expect(!console.Text.Contains("isn't connected"), "popup: no missing-adapter WARN on first run");
+
+                // E. ticking "Don't remind me again" writes the setting; next launch: no popup, WARN still there.
+                string dE = Path.Combine(root, "e"); Directory.CreateDirectory(dE);
+                object fE = NewForm(dE, "Ethernet 9\r\nmac=" + MacA, List(Ad("Ethernet", MacB, "Up")), out combo, out console);
+                MethodInfo showE = WirePopup(fE);
+                hookCalls = new List<string>(); hookTick = true;
+                sel.Invoke(fE, null); showE.Invoke(fE, null);
+                Expect(hookCalls.Count == 1, "suppress: popup shown the first time");
+                Expect(Exists(dE), "suppress: ticking the box writes adapter-popup-off.txt next to adapter.txt");
+                string[] av = Parse(FileText(dE));
+                Expect(av[0] == "Ethernet 9" && av[1] == MacA, "suppress: adapter.txt is untouched");
+                object fE2 = NewForm(dE, null, List(Ad("Ethernet", MacB, "Up")), out combo, out console);   // relaunch, same folder
+                MethodInfo showE2 = WirePopup(fE2);
+                hookCalls = new List<string>(); hookTick = false;
+                sel.Invoke(fE2, null); showE2.Invoke(fE2, null);
+                Expect(hookCalls.Count == 0, "suppress: relaunch with the flag file shows no popup");
+                Expect(console.Text.Contains(warnLine) && console.Text.Contains("WARN"),
+                    "suppress: relaunch still logs the console WARN line");
+
+                // F. picking another adapter replaces the remembered one, so the popup stops by itself.
+                string dF = Path.Combine(root, "f"); Directory.CreateDirectory(dF);
+                IList lF = List(Ad("Ethernet", MacB, "Up"), Ad("Wi-Fi", MacC, "Up"));
+                object fF = NewForm(dF, "Ethernet 9\r\nmac=" + MacA, lF, out combo, out console);
+                sel.Invoke(fF, null);
+                combo.SelectedIndex = 0;
+                object fF2 = NewForm(dF, null, lF, out combo, out console);
+                MethodInfo showF2 = WirePopup(fF2);
+                hookCalls = new List<string>();
+                sel.Invoke(fF2, null); showF2.Invoke(fF2, null);
+                Expect(hookCalls.Count == 0, "pick another adapter: next launch has no popup");
+
+                // G. the dialog itself: text, default state, and one font for message and check box caption.
+                if (dlg != null)
+                    using (Form owner = new Form())
+                    using (Form d = (Form)Activator.CreateInstance(dlg, F, null, new object[] { owner, true, 1f, "Ethernet 9" }, null))
+                    {
+                        Label msg = (Label)dlg.GetField("message", F).GetValue(d);
+                        Label cap = (Label)dlg.GetField("dontRemindLabel", F).GetValue(d);
+                        CheckBox box = (CheckBox)dlg.GetField("dontRemindBox", F).GetValue(d);
+                        Expect(msg.Text == "The remembered adapter 'Ethernet 9' isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.",
+                            "dialog text (got '" + msg.Text + "')");
+                        Expect(cap.Text == "Don\u2019t remind me again", "dialog check box caption (got '" + cap.Text + "')");
+                        Expect(!box.Checked, "dialog check box starts unticked");
+                        Expect(cap.Font.Name == msg.Font.Name && cap.Font.Size == msg.Font.Size && cap.Font.Style == msg.Font.Style,
+                            "dialog: check box caption font matches the message font (" + cap.Font.Name + " " + cap.Font.Size + " vs " + msg.Font.Name + " " + msg.Font.Size + ")");
+                        Expect(cap.ForeColor == msg.ForeColor, "dialog: check box caption color matches the message color");
+                        Expect(d.Text == IPbind.BuildInfo.AppName + " - Adapter not connected", "dialog title (got '" + d.Text + "')");
+                        Expect(d.AcceptButton != null && d.CancelButton != null, "dialog: Enter and Esc both close it");
+                    }
+            }
+            finally { try { Directory.Delete(root, true); } catch { } }
+        }
+
         [STAThread]
         static int Main()
         {
@@ -277,6 +414,7 @@ namespace IPbindTest
             AdT = typeof(IPbind.MainForm).Assembly.GetType("IPbind.Adapter");
             Pure();
             Form();
+            Popup();
             Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAIL");
             return fails == 0 ? 0 : 1;
         }

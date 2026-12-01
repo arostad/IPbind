@@ -4431,6 +4431,228 @@ namespace IPbind
         }
     }
 
+    // Launch popup for a remembered adapter that is not connected. Same dark/light
+    // palette, font family, sizes, weights, check box and primary button as the
+    // Return-to-DHCP reminder (DhcpReminderForm); standard title bar via
+    // WindowTheme.ApplyTitleBar. The caption of "Don't remind me again" uses the
+    // same font, size and color as the message above it. Enter, Esc and the X all
+    // just close it; the check box is honored however the dialog closes. MainForm
+    // owns the once-per-launch rule and the adapter-popup-off.txt setting; the
+    // console WARN line is logged by MainForm either way.
+    sealed class AdapterMissingForm : PerMonitorDialog
+    {
+        readonly bool dark;
+        readonly Color bodyBack, footerBack, fore, messageColor, primaryBack, primaryFore;
+        readonly Label title;
+        readonly Label message;
+        readonly Panel footer;
+        readonly CheckBox dontRemindBox;
+        readonly Label dontRemindLabel;
+        readonly Button okButton;
+        readonly List<Font> fonts = new List<Font>();
+        readonly List<Font> retiredFonts = new List<Font>();
+        bool layingOut;
+
+        public bool DontRemindAgain { get { return dontRemindBox.Checked; } }
+
+        public static string MessageFor(string adapterName)
+        {
+            return "The remembered adapter '" + adapterName + "' isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.";
+        }
+
+        public AdapterMissingForm(Form owner, bool dark, float scale, string adapterName)
+        {
+            DebugLog.WatchForm(this);
+            this.dark = dark;
+            InitScale(scale);
+            Text = BuildInfo.AppName + " - Adapter not connected";
+            AutoScaleMode = AutoScaleMode.None;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            try { Icon = owner.Icon; } catch { }
+
+            if (dark)
+            {
+                bodyBack = Color.FromArgb(0x2B, 0x2B, 0x2B);
+                footerBack = Color.FromArgb(0x20, 0x20, 0x20);
+                fore = Color.White;
+                messageColor = Color.FromArgb(0xE4, 0xE4, 0xE4);
+                primaryBack = Color.FromArgb(0x60, 0xCD, 0xFF);
+                primaryFore = Color.FromArgb(0x10, 0x10, 0x10);
+            }
+            else
+            {
+                bodyBack = Color.FromArgb(0xF5, 0xF5, 0xF5);
+                footerBack = Color.FromArgb(0xEB, 0xEB, 0xEB);
+                fore = Color.FromArgb(0x1A, 0x1A, 0x1A);
+                messageColor = Color.FromArgb(0x2A, 0x2A, 0x2A);
+                primaryBack = Color.FromArgb(25, 90, 160);
+                primaryFore = Color.White;
+            }
+            BackColor = bodyBack;
+            ForeColor = fore;
+            Font = MakeFont(9f, FontStyle.Regular, false);
+
+            title = MakeLabel();
+            title.Text = "Adapter not connected";
+            message = MakeLabel();
+            message.Text = MessageFor(adapterName);
+            Controls.Add(title);
+            Controls.Add(message);
+
+            footer = new Panel();
+            footer.BackColor = footerBack;
+            footer.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(dark ? Color.FromArgb(0x1A, 0x1A, 0x1A) : Color.FromArgb(0xD0, 0xD0, 0xD0)))
+                    e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+            };
+            dontRemindBox = new RoundCheckBox();
+            dontRemindBox.UseMnemonic = false;
+            dontRemindBox.AutoSize = false;
+            dontRemindBox.UseCompatibleTextRendering = false;
+            dontRemindLabel = MakeLabel();
+            dontRemindLabel.Text = "Don\u2019t remind me again";
+            dontRemindLabel.Click += delegate { dontRemindBox.Checked = !dontRemindBox.Checked; };
+            okButton = new Button();
+            okButton.Text = "OK";
+            okButton.DialogResult = DialogResult.OK;
+            okButton.FlatStyle = FlatStyle.Flat;
+            okButton.FlatAppearance.BorderSize = 1;
+            okButton.Cursor = Cursors.Hand;
+            footer.Controls.Add(dontRemindBox);
+            footer.Controls.Add(dontRemindLabel);
+            footer.Controls.Add(okButton);
+            Controls.Add(footer);
+            AcceptButton = okButton;
+            CancelButton = okButton;
+
+            LayoutContent();
+            Shown += delegate { FitOnScreen(); okButton.Focus(); };
+        }
+
+        Label MakeLabel()
+        {
+            Label label = new Label();
+            label.AutoSize = false;
+            label.UseMnemonic = false;
+            label.BackColor = Color.Transparent;
+            return label;
+        }
+
+        Font MakeFont(float px, FontStyle style, bool semibold)
+        {
+            Font font = NewUiFont(px * sc, style, semibold);
+            fonts.Add(font);
+            return font;
+        }
+
+        // A Label draws with its own padding and wrapping rules, so ask the Label
+        // itself how tall it needs to be at this width (font already set).
+        static int LabelHeight(Label label, int width)
+        {
+            return Math.Max(label.GetPreferredSize(new Size(width, 0)).Height, label.Font.Height);
+        }
+
+        protected override void LayoutContent()
+        {
+            if (layingOut) return;
+            layingOut = true;
+            try
+            {
+                List<Font> previousFonts = new List<Font>(fonts);
+                fonts.Clear();
+                Font fontTitle = MakeFont(22f, FontStyle.Regular, true);
+                Font fontText = MakeFont(15f, FontStyle.Regular, false);
+                Font fontButton = MakeFont(14f, FontStyle.Regular, true);
+                Font = MakeFont(9f, FontStyle.Regular, false);
+
+                title.Font = fontTitle;
+                title.ForeColor = fore;
+                message.Font = fontText;
+                message.ForeColor = messageColor;
+                dontRemindBox.Font = fontText;
+                dontRemindBox.ForeColor = messageColor;
+                dontRemindBox.BackColor = footerBack;
+                dontRemindBox.Text = "";
+                RoundCheckBox round = dontRemindBox as RoundCheckBox;
+                if (round != null) round.ApplyDialogColors(footerBack, fore, primaryBack, primaryFore, dark);
+                dontRemindLabel.Font = fontText;
+                dontRemindLabel.ForeColor = messageColor;
+                dontRemindBox.AccessibleName = dontRemindLabel.Text;
+                okButton.Font = fontButton;
+                okButton.BackColor = primaryBack;
+                okButton.ForeColor = primaryFore;
+                okButton.FlatAppearance.BorderColor = primaryBack;
+
+                int padX = U(32), padY = U(28), gap = U(14);
+                int footerPadX = U(32), footerPadTop = U(18), footerPadBot = U(22), footerGap = U(16);
+                int width = U(520);
+                Rectangle work = CurrentWorkArea();
+                width = Math.Min(width, Math.Max(U(360), work.Width - ChromeSize().Width - 4));
+                int inner = width - 2 * padX;
+
+                int y = padY;
+                int titleH = LabelHeight(title, inner);
+                title.Location = new Point(padX, y);
+                title.Size = new Size(inner, titleH);
+                y += titleH + gap;
+                int msgH = LabelHeight(message, inner);
+                message.Location = new Point(padX, y);
+                message.Size = new Size(inner, msgH);
+                y += msgH + padY;
+                int bodyBottom = y;
+
+                int chkBox = U(20);
+                int ring = RoundCheckBox.RingFor(sc);
+                int textX = footerPadX + chkBox + U(12);
+                int textW = width - footerPadX - textX;
+                int capH = LabelHeight(dontRemindLabel, textW);
+                int firstH = capH;
+                int rowH = Math.Max(chkBox, capH + U(6));
+                dontRemindLabel.Location = new Point(textX, footerPadTop);
+                dontRemindLabel.Size = new Size(textW, rowH);
+                dontRemindBox.Size = new Size(chkBox + 2 * ring, chkBox + 2 * ring);
+                dontRemindBox.Location = new Point(footerPadX - ring, footerPadTop + (firstH - chkBox) / 2 - ring);
+                dontRemindBox.CheckAlign = ContentAlignment.MiddleLeft;
+                dontRemindBox.TextAlign = ContentAlignment.MiddleLeft;
+
+                int btnW = U(150), btnH = U(40);
+                int btnY = footerPadTop + rowH + footerGap;
+                int footerH = btnY + btnH + footerPadBot;
+                footer.Location = new Point(0, bodyBottom);
+                footer.Size = new Size(width, footerH);
+                okButton.Size = new Size(btnW, btnH);
+                okButton.Location = new Point(width - footerPadX - btnW, btnY);
+
+                SetLayoutClientSize(new Size(width, bodyBottom + footerH));
+                retiredFonts.AddRange(previousFonts);
+            }
+            finally { layingOut = false; }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            WindowTheme.ApplyTitleBar(this, dark);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                foreach (Font font in fonts) font.Dispose();
+                fonts.Clear();
+                foreach (Font font in retiredFonts) font.Dispose();
+                retiredFonts.Clear();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     // Shared main-window button captions. The DHCP reminder popup reads these
     // so the intro, replica and acknowledgement always match the real buttons.
     static class UiCopy
@@ -6385,6 +6607,7 @@ namespace IPbind
         readonly string UpdateCheckFile;
         readonly string GatewayFile;
         readonly string DhcpReminderFile;   // exists once "Don't show this again" was confirmed
+        readonly string AdapterPopupOffFile; // exists once "Don't remind me again" was ticked on the adapter-missing popup
         readonly string KeepDhcpFile;       // "1"/"0": Keep DHCP preference (missing = on)
 
         // Optional Gateway support: one listed address may carry a gateway and DNS.
@@ -6441,6 +6664,7 @@ namespace IPbind
             UpdateCheckFile = Path.Combine(AppDir, "update-check.txt");
             GatewayFile = Path.Combine(AppDir, "gateway.txt");
             DhcpReminderFile = Path.Combine(AppDir, "dhcp-reminder-dismissed.txt");
+            AdapterPopupOffFile = Path.Combine(AppDir, "adapter-popup-off.txt");
             KeepDhcpFile = Path.Combine(AppDir, "keep-dhcp.txt");
             BuildUi();
             LoadKeepDhcpPref();
@@ -7023,7 +7247,10 @@ namespace IPbind
             {
                 RefreshKeepDhcp(null);
                 if (reason == "missing")
+                {
                     Log("The remembered adapter '" + savedName + "' isn't connected. Plug it in and click Refresh, or pick an interface.", "WARN");
+                    if (!launchAdapterPopupHandled) pendingMissingAdapter = savedName;
+                }
                 return;
             }
             Adapter chosen = adapters[idx];
@@ -7034,6 +7261,45 @@ namespace IPbind
                 Log("Found your remembered adapter under its new name '" + chosen.Name + "' (was '" + savedName + "'). Selected it.", "OK");
             }
             else Log("Interface set to '" + chosen.Name + "'.");
+        }
+
+        // Launch popup for a missing remembered adapter. SelectRemembered only
+        // records the name (the WARN line is always logged there); the popup is
+        // shown at most once per launch, from OnShown after the Return-to-DHCP
+        // reminder, so Refresh and Show all never re-pop it. A user who ticked
+        // "Don't remind me again" has adapter-popup-off.txt, which suppresses the
+        // popup but never the WARN line. Tests replace the real dialog through
+        // AdapterMissingPrompt (name -> "don't remind me again" ticked).
+        string pendingMissingAdapter;
+        bool launchAdapterPopupHandled;
+        internal Func<string, bool> AdapterMissingPrompt = null;
+
+        void ShowAdapterMissingPopupIfNeeded()
+        {
+            launchAdapterPopupHandled = true;
+            string name = pendingMissingAdapter;
+            pendingMissingAdapter = null;
+            if (name == null) return;
+            try { if (File.Exists(AdapterPopupOffFile)) return; } catch { }
+            bool dontRemind;
+            if (AdapterMissingPrompt != null) dontRemind = AdapterMissingPrompt(name);
+            else
+                using (AdapterMissingForm popup = new AdapterMissingForm(this, dark, sc, name))
+                {
+                    popup.ShowDialog(this);
+                    dontRemind = popup.DontRemindAgain;
+                }
+            if (!dontRemind) return;
+            try
+            {
+                EnsureAppDir();
+                File.WriteAllText(AdapterPopupOffFile, "Adapter-missing popup turned off in v" + BuildInfo.DisplayVersion + "\r\n");
+                DebugLog.LogSettingsFile(AdapterPopupOffFile, "save-adapter-popup-off");
+            }
+            catch (Exception ex)
+            {
+                Log("Could not save the popup setting: " + ex.Message, "WARN");
+            }
         }
 
         void OnAdapterChanged(object sender, EventArgs e)
@@ -8449,16 +8715,26 @@ namespace IPbind
             }
             CheckForUpdatesOnLaunch();
             // After the main window has painted: the Return-to-DHCP reminder.
-            BeginInvoke((MethodInvoker)ShowDhcpReminderIfNeeded);
+            BeginInvoke((MethodInvoker)ShowStartupDialogs);
+        }
+
+        // Launch dialogs, one after the other: the Return-to-DHCP reminder (Exit
+        // there closes IPbind), then the missing-adapter popup if it applies.
+        void ShowStartupDialogs()
+        {
+            if (IsDisposed) return;
+            if (!ShowDhcpReminderIfNeeded()) return;
+            if (IsDisposed) return;
+            ShowAdapterMissingPopupIfNeeded();
         }
 
         // Shown at every launch until the user clicks Continue with "Don’t show this
         // again" ticked. Anything other than Continue closes IPbind. The flag file is new in 2.3.125, so fresh installs and the first
         // launch after updating from an older version both see it.
-        void ShowDhcpReminderIfNeeded()
+        bool ShowDhcpReminderIfNeeded()
         {
-            if (IsDisposed) return;
-            try { if (File.Exists(DhcpReminderFile)) return; } catch { }
+            if (IsDisposed) return false;
+            try { if (File.Exists(DhcpReminderFile)) return true; } catch { }
             bool proceed, remember;
             using (DhcpReminderForm reminder = new DhcpReminderForm(this, dark, sc))
             {
@@ -8470,9 +8746,9 @@ namespace IPbind
                 // Exit, Esc, X or Alt+F4 on the reminder: quit without touching any
                 // adapter and without saving the opt-out.
                 Close();
-                return;
+                return false;
             }
-            if (!remember) return;
+            if (!remember) return true;
             try
             {
                 EnsureAppDir();
@@ -8482,6 +8758,7 @@ namespace IPbind
             {
                 Log("Could not save the reminder setting: " + ex.Message, "WARN");
             }
+            return true;
         }
 
         protected override void OnLocationChanged(EventArgs e)
