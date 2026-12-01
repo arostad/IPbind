@@ -4,6 +4,16 @@ name: Beta
 # any ref) builds with -Channel beta and publishes the GitHub PRE-RELEASE tagged
 # "beta". Beta copies update only from this pre-release; prod (main -> latest)
 # is handled by build.yml and is never touched here.
+#
+# Signed since 2.3.149 (Dec 1 2026). The build job compiles and tests only and
+# uploads an unsigned intermediate (1 day). The sign job mirrors build.yml's
+# release job: sign IPbind.exe, copy those bytes to IPbind-Portable-beta.exe,
+# build the installer from the signed exe (Inno signs the embedded uninstaller),
+# sign the installer, write every .sha256 from the signed bytes, and verify a
+# silent install. Only that signed output is handed to the publish job, so
+# nothing unsigned is ever uploaded to the release. Signing works only on a push
+# to the beta branch: the Azure federated credential matches
+# repo:arostad/IPbind:ref:refs/heads/beta, so other refs fail OIDC by design.
 on:
   push:
     branches: [beta]
@@ -40,53 +50,248 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File .\.github\test\run-apply-safety-tests.ps1
 
-      - name: Write beta release metadata
+      - name: Write beta version
         shell: pwsh
         run: |
           $script = Get-Content -Raw .\Build-Exe.ps1
           $versionMatch = [regex]::Match($script, "(?m)^\`$Version\s*=\s*'([^']+)'")
           if (-not $versionMatch.Success) { throw 'Could not read $Version from Build-Exe.ps1.' }
-          $version = $versionMatch.Groups[1].Value
-          Set-Content -Path .\version.txt -Value $version -NoNewline
-          # Updater assets: same names the updater expects, read from the beta tag.
-          $hash = (Get-FileHash -Path .\IPbind.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -Path .\IPbind.exe.sha256 -Value "$hash  IPbind.exe" -NoNewline
-          Copy-Item .\IPbind.exe .\IPbind-Portable-beta.exe -Force
-          Set-Content -Path .\IPbind-Portable-beta.exe.sha256 -Value "$hash  IPbind-Portable-beta.exe" -NoNewline
+          Set-Content -Path .\version.txt -Value $versionMatch.Groups[1].Value -NoNewline
 
+      # Compile check only. The installer is rebuilt in the sign job from the
+      # signed exe, and this unsigned one is never uploaded.
       - name: Install Inno Setup 6
         shell: pwsh
         run: choco install innosetup --yes --no-progress
 
-      - name: Build IPbind Beta installer
+      - name: Check the IPbind Beta installer compiles
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File .\Build-Installer.ps1 -Channel beta -ExePath .\IPbind.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = Get-Content -Raw .\version.txt
-          $installer = "IPbind-Installer-v$version-beta.exe"
-          if (-not (Test-Path ".\dist\$installer")) { throw "Missing dist\$installer" }
-          $hash = (Get-FileHash -Path ".\dist\$installer" -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -Path ".\dist\$installer.sha256" -Value "$hash  $installer" -NoNewline
-          Get-ChildItem .\dist | Format-Table Name, Length
+          if (-not (Test-Path ".\dist\IPbind-Installer-v$version-beta.exe")) { throw "Missing dist\IPbind-Installer-v$version-beta.exe" }
 
-      - name: Upload beta files
+      - name: Upload unsigned intermediate
         uses: actions/upload-artifact@v4
         with:
-          name: IPbind-Beta
+          name: IPbind-Beta-unsigned
           path: |
             IPbind.exe
-            IPbind.exe.sha256
             version.txt
-            IPbind-Portable-beta.exe
-            IPbind-Portable-beta.exe.sha256
-            dist/IPbind-Installer-v*-beta.exe
-            dist/IPbind-Installer-v*-beta.exe.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  # Signs with Azure Artifact Signing, same account and profile as build.yml's
+  # release job. Runs only after the build and the full UI suite are green.
+  sign:
+    needs: [build, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download unsigned intermediate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: IPbind-Beta-unsigned
+          path: ./release
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw .\release\version.txt).Trim()
+          if ($version -notmatch '^\d+(?:\.\d+){2,3}$') { throw "Bad version '$version'" }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Never republish a version that is already on the beta release. Checked
+      # here so nothing is signed for a number that cannot be published, and
+      # again in the publish job.
+      - name: Refuse an already published beta version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          gh release view beta -R $repo --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) { Write-Host 'No beta release yet.'; exit 0 }
+          $dir = Join-Path $env:RUNNER_TEMP 'pub-beta'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download beta -R $repo --pattern version.txt --dir $dir --clobber 2>$null
+          if ($LASTEXITCODE -ne 0) { Write-Host 'Beta release has no version.txt.'; exit 0 }
+          $published = (Get-Content -Raw (Join-Path $dir 'version.txt')).Trim()
+          if ($published -eq $env:VERSION) {
+            throw "Beta $env:VERSION is already on the beta release. Bump the version; never republish."
+          }
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v3
+        with:
+          client-id: 279ed538-cae3-4126-b135-802441078312
+          tenant-id: 1c2fb260-9f5d-4e07-835e-2d77192dce2b
+          subscription-id: df55fdae-4936-4809-8263-1a247d615f3f
+
+      - name: Sign IPbind.exe
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: dataspike
+          certificate-profile-name: dataspike
+          files: ${{ github.workspace }}\release\IPbind.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # IPbind-Portable-beta.exe is the same signed bytes as IPbind.exe.
+      - name: Make portable from the signed exe
+        shell: pwsh
+        run: Copy-Item .\release\IPbind.exe .\release\IPbind-Portable-beta.exe -Force
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      # Inno signs the embedded uninstaller (unins000.exe) while compiling, so it
+      # needs a sign tool command. Same Azure account, through signtool + the
+      # Artifact Signing dlib, authenticated by the azure/login session above
+      # (Azure CLI credential only). Pinned to the versions the action uses.
+      - name: Prepare SignTool with the Artifact Signing dlib
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'artifact-signing'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $ProgressPreference = 'SilentlyContinue'
+          $pkgs = @{
+            'Microsoft.Windows.SDK.BuildTools' = '10.0.26100.4188'
+            'Microsoft.ArtifactSigning.Client' = '1.0.128'
+          }
+          foreach ($id in $pkgs.Keys) {
+            $zip = Join-Path $root "$id.zip"
+            Invoke-WebRequest "https://www.nuget.org/api/v2/package/$id/$($pkgs[$id])" -OutFile $zip
+            Expand-Archive $zip -DestinationPath (Join-Path $root $id) -Force
+          }
+          $signtool = Join-Path $root 'Microsoft.Windows.SDK.BuildTools\bin\10.0.26100.0\x64\signtool.exe'
+          $dlib = Join-Path $root 'Microsoft.ArtifactSigning.Client\bin\x64\Azure.CodeSigning.Dlib.dll'
+          foreach ($f in $signtool, $dlib) { if (-not (Test-Path $f)) { throw "Missing $f" } }
+          $metadata = Join-Path $root 'metadata.json'
+          @{
+            Endpoint               = 'https://eus.codesigning.azure.net/'
+            CodeSigningAccountName = 'dataspike'
+            CertificateProfileName = 'dataspike'
+            ExcludeCredentials     = @(
+              'EnvironmentCredential', 'ManagedIdentityCredential', 'WorkloadIdentityCredential',
+              'SharedTokenCacheCredential', 'VisualStudioCredential', 'VisualStudioCodeCredential',
+              'AzurePowerShellCredential', 'AzureDeveloperCliCredential', 'InteractiveBrowserCredential'
+            )
+          } | ConvertTo-Json | Set-Content -Path $metadata -Encoding utf8
+          # Inno sign tool syntax: $q is a quote, $f is the quoted file to sign.
+          $cmd = '$q' + $signtool + '$q sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $q' + $dlib + '$q /dmdf $q' + $metadata + '$q $f'
+          "INNO_SIGNTOOL=$cmd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build Beta installer from the signed exe (signed uninstaller)
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\Build-Installer.ps1 -Channel beta -ExePath .\release\IPbind.exe -OutputDirectory .\release\dist -SignToolCommand $env:INNO_SIGNTOOL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path ".\release\dist\IPbind-Installer-v$env:VERSION-beta.exe")) { throw "Missing release\dist\IPbind-Installer-v$env:VERSION-beta.exe" }
+
+      - name: Sign installer
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: dataspike
+          certificate-profile-name: dataspike
+          files: ${{ github.workspace }}\release\dist\IPbind-Installer-v${{ steps.ver.outputs.version }}-beta.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # Hashes come from the signed bytes (the updater checks IPbind.exe.sha256).
+      # Every published exe, plus the installed exe and unins000.exe, must carry
+      # a valid, timestamped Andrew Rostad signature, or nothing is uploaded.
+      - name: Write checksums and verify signatures
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $errors = [System.Collections.Generic.List[string]]::new()
+          function Test-Signed([string]$label, [string]$path) {
+            if (-not (Test-Path $path)) { $errors.Add("$label is missing ($path)"); return }
+            $sig = Get-AuthenticodeSignature -FilePath $path
+            $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
+            $stamp = if ($sig.TimeStamperCertificate) { $sig.TimeStamperCertificate.Subject } else { '' }
+            $hash = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "$label  sha256=$hash  status=$($sig.Status)  signer=$subject  timestamp=$stamp"
+            if ($sig.Status -ne 'Valid') { $errors.Add("$label signature status is $($sig.Status)") }
+            if ($subject -notmatch 'CN=Andrew Rostad') { $errors.Add("$label signer is '$subject', expected Andrew Rostad") }
+            if (-not $sig.TimeStamperCertificate) { $errors.Add("$label has no timestamp") }
+          }
+          $installer = "IPbind-Installer-v$env:VERSION-beta.exe"
+          $files = [ordered]@{
+            'IPbind.exe'               = '.\release\IPbind.exe'
+            'IPbind-Portable-beta.exe' = '.\release\IPbind-Portable-beta.exe'
+            $installer                 = ".\release\dist\$installer"
+          }
+          foreach ($name in $files.Keys) {
+            $path = $files[$name]
+            $hash = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -Path "$path.sha256" -Value "$hash  $name" -NoNewline
+            Test-Signed $name $path
+          }
+          $exeHash = (Get-FileHash .\release\IPbind.exe -Algorithm SHA256).Hash
+          if ($exeHash -ne (Get-FileHash .\release\IPbind-Portable-beta.exe -Algorithm SHA256).Hash) {
+            $errors.Add('IPbind-Portable-beta.exe does not match the signed IPbind.exe')
+          }
+
+          # Install the signed installer to a temp dir and check what lands on disk.
+          $dir = Join-Path $env:RUNNER_TEMP 'ipbind-beta-install-check'
+          Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath ".\release\dist\$installer" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`"" -PassThru -Wait
+          if ($p.ExitCode -ne 0) {
+            $errors.Add("Silent install exited $($p.ExitCode)")
+          } else {
+            $installedExe = Join-Path $dir 'IPbind Beta.exe'
+            $uninstaller = Join-Path $dir 'unins000.exe'
+            Test-Signed 'installed IPbind Beta.exe' $installedExe
+            Test-Signed 'installed unins000.exe' $uninstaller
+            if ((Test-Path $installedExe) -and (Get-FileHash $installedExe -Algorithm SHA256).Hash -ne $exeHash) {
+              $errors.Add('Installed IPbind Beta.exe does not match the signed IPbind.exe')
+            }
+            if (Test-Path $uninstaller) {
+              $q = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+              if ($q.ExitCode -ne 0) { $errors.Add("Silent uninstall exited $($q.ExitCode)") }
+            }
+          }
+
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+          Write-Host 'IPbind.exe, Portable, the installer, and the installed exe + unins000.exe are signed by Andrew Rostad and timestamped.'
+
+      # Only signed, verified files leave this job.
+      - name: Upload signed beta files
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPbind-Beta-signed
+          path: |
+            release/IPbind.exe
+            release/IPbind.exe.sha256
+            release/version.txt
+            release/IPbind-Portable-beta.exe
+            release/IPbind-Portable-beta.exe.sha256
+            release/dist/IPbind-Installer-v*-beta.exe
+            release/dist/IPbind-Installer-v*-beta.exe.sha256
           if-no-files-found: error
           retention-days: 1
 
   release:
-    needs: [build, ci]
+    needs: [build, ci, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -95,10 +300,10 @@ jobs:
       REPO: ${{ github.repository }}
       SHA: ${{ github.sha }}
     steps:
-      - name: Download beta files
+      - name: Download signed beta files
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: IPbind-Beta
+          name: IPbind-Beta-signed
           path: ./release
 
       - name: Publish beta pre-release
@@ -125,6 +330,8 @@ jobs:
           **Pre-release test build. Not for general use.** This is IPbind Beta ${VERSION}, built from commit ${SHA}.
 
           IPbind Beta is a separate app: its own name, dark-gray and amber icon, install folder, shortcuts and settings (%APPDATA%\\IPbind Beta). It installs side by side with IPbind and never changes it. Beta copies update only from this pre-release; IPbind (prod) updates only from the Latest release.
+
+          This build is signed (Andrew Rostad), including the installer and the uninstaller. IPbind now finds your remembered adapter again if Windows renames it, for example when a USB Ethernet adapter moves to another port. If the remembered adapter is not connected, nothing is selected and Apply is blocked until you plug it in and click Refresh or pick an interface. The status line shows "Pick an interface first" in amber instead of a red failure.
 
           Keep DHCP and Gateway support now sit together above Refresh, so turning on Gateway support no longer squeezes the gateway fields. Uninstall now stops first and asks whether to also remove your saved data. Nothing is removed until you click Uninstall, and Cancel leaves everything as it was.
 

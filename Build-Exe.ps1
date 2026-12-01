@@ -34,7 +34,7 @@ param(
 )
 
 # ==============================================================
-$Version = '2.3.142'     # <-- BUMP THIS each change (see scheme above)
+$Version = '2.3.149'     # <-- BUMP THIS each change (see scheme above)
 # ==============================================================
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Definition
