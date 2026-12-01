@@ -20,7 +20,10 @@ param(
     [string]$IsccPath,
     [string]$OutputDirectory,
     [ValidateSet('prod', 'beta')]
-    [string]$Channel = 'prod'
+    [string]$Channel = 'prod',
+    # Inno sign tool command (use $f for the file, $q for a quote). When set,
+    # the uninstaller and setup are signed during compile. Release job only.
+    [string]$SignToolCommand
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,13 +83,19 @@ $resolvedIscc = (Resolve-Path -LiteralPath $IsccPath).Path
 $installerScript = Join-Path $root 'installer\IPbind.iss'
 
 Write-Host "Packaging IPbind $displayVersion with $resolvedIscc ..." -ForegroundColor Cyan
-& $resolvedIscc `
-    "/DAppVersion=$version" `
-    "/DAppDisplayVersion=$displayVersion" `
-    "/DExePath=$resolvedExe" `
-    "/DOutputDir=$resolvedOutput" `
-    "/DChannel=$Channel" `
-    $installerScript
+$isccArgs = @(
+    "/DAppVersion=$version",
+    "/DAppDisplayVersion=$displayVersion",
+    "/DExePath=$resolvedExe",
+    "/DOutputDir=$resolvedOutput",
+    "/DChannel=$Channel"
+)
+if (-not [string]::IsNullOrWhiteSpace($SignToolCommand)) {
+    Write-Host 'Signing the uninstaller and setup during compile.' -ForegroundColor Cyan
+    $isccArgs += '/DSign'
+    $isccArgs += "/Ssigntool=$SignToolCommand"
+}
+& $resolvedIscc @isccArgs $installerScript
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed with exit code $LASTEXITCODE."
 }
@@ -97,18 +106,8 @@ if (-not (Test-Path -LiteralPath $installerPath)) {
     throw "Inno Setup did not produce the expected installer: $installerPath"
 }
 
-# Legacy unversioned name (prod only): not linked anywhere new, but kept on the
-# Latest release so older README copies and bookmarks still download the current build.
-$stableInstallerPath = $null
-if ($Channel -eq 'prod') {
-    $stableInstallerPath = Join-Path $resolvedOutput 'IPbind-Setup.exe'
-    Copy-Item -LiteralPath $installerPath -Destination $stableInstallerPath -Force
-}
-
 Write-Host "Done: $installerPath" -ForegroundColor Green
-if ($stableInstallerPath) { Write-Host "Legacy copy: $stableInstallerPath" -ForegroundColor Green }
 [PSCustomObject]@{
     Version = $version
     InstallerPath = $installerPath
-    StableInstallerPath = $stableInstallerPath
 }

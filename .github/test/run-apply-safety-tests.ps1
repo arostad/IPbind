@@ -30,6 +30,32 @@ if ($LASTEXITCODE -ne 0) { throw 'Adapter display test compile failed' }
 & .\adapter-display-tests.exe
 if ($LASTEXITCODE -ne 0) { throw 'Adapter display tests failed' }
 
+# 2.3.144: Save List sorts the IP list numerically; defaults ship sorted; load does not sort.
+$sortArgs = @(
+  '/nologo', '/warnaserror+', '/target:exe', '/out:ip-list-sort-tests.exe',
+  '/main:IPbindTest.IpListSortTest',
+  '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
+  '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
+  'IPbind.cs', 'Version.cs', '.github\test\IpListSortTest.cs'
+)
+& $csc @sortArgs
+if ($LASTEXITCODE -ne 0) { throw 'IP list sort test compile failed' }
+& .\ip-list-sort-tests.exe
+if ($LASTEXITCODE -ne 0) { throw 'IP list sort tests failed' }
+
+# 2.3.144: console colors only the OK / WARN / ERR / INFO tags (real console control + LogConsole).
+$colorArgs = @(
+  '/nologo', '/warnaserror+', '/target:exe', '/out:console-color-tests.exe',
+  '/main:IPbindTest.ConsoleColorTest',
+  '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
+  '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
+  'IPbind.cs', 'Version.cs', '.github\test\ConsoleColorTest.cs'
+)
+& $csc @colorArgs
+if ($LASTEXITCODE -ne 0) { throw 'Console color test compile failed' }
+& .\console-color-tests.exe
+if ($LASTEXITCODE -ne 0) { throw 'Console color tests failed' }
+
 # Prod-channel compile of the same sources: DebugLog must create no files or folders.
 $prodVer = @'
 using System.Reflection;
@@ -115,3 +141,16 @@ if (-not (Test-Path .\Version.cs)) {
 if ($LASTEXITCODE -ne 0) { throw 'Upgrade-uninstaller unit test compile failed' }
 & .\upgrade-uninstaller-tests.exe
 if ($LASTEXITCODE -ne 0) { throw 'Upgrade-uninstaller unit tests failed' }
+
+# 2.3.148: title bars use each window's BackColor (active and inactive); the
+# Before you start dialog has its own title; Apply uses exactly the textbox and
+# Keep DHCP removes leftover default-list addresses that no record covers.
+foreach ($t in 'TitleBarTest', 'ApplyListTest') {
+  $out = "$($t.ToLower())s.exe"
+  & $csc /nologo /warnaserror+ /target:exe "/out:$out" "/main:IPbindTest.$t" `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+    IPbind.cs Version.cs ".github\test\$t.cs"
+  if ($LASTEXITCODE -ne 0) { throw "$t compile failed" }
+  & ".\$out"
+  if ($LASTEXITCODE -ne 0) { throw "$t failed" }
+}

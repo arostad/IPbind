@@ -1927,6 +1927,12 @@ namespace IPbind
             form.MinimizeBox = false;
             form.ShowInTaskbar = true;
             form.ClientSize = new System.Drawing.Size(360, 72);
+            if (WindowTheme.IsAppDark())
+            {
+                form.BackColor = System.Drawing.Color.FromArgb(32, 32, 32);
+                form.ForeColor = System.Drawing.Color.FromArgb(230, 230, 230);
+                form.HandleCreated += delegate { WindowTheme.ApplyTitleBar(form, true); };
+            }
             Label label = new Label();
             label.Text = "Finishing the IPbind update...";
             label.AutoSize = false;
@@ -2101,7 +2107,25 @@ namespace IPbind
             try { SetPreferredAppMode(IsAppDark() ? 2 : 0); } catch { }   // ForceDark or Default
         }
 
+        // Every DWM title bar call goes through here. Windows cannot read caption
+        // colors back, so TitleBarTest swaps in a recorder.
+        internal static Func<IntPtr, int, int, int> SetWindowAttribute = delegate (IntPtr hwnd, int attr, int value)
+        {
+            return DwmSetWindowAttribute(hwnd, attr, ref value, 4);
+        };
+
+        const int DwmColorDefault = unchecked((int)0xFFFFFFFF);
+        static readonly Color CaptionText = Color.FromArgb(230, 230, 230);
+        static readonly Dictionary<Form, bool> titleBarDark = new Dictionary<Form, bool>();
+
         // Tint a form's non-client title bar after its handle has been created.
+        // Immersive dark mode alone lets Windows pick the ACTIVE caption color (its
+        // own dark shade, or the accent color when "Show accent color on title bars"
+        // is on), so the caption only matched the form when inactive. With dark on,
+        // the caption and border (DWMWA_CAPTION_COLOR 35, DWMWA_BORDER_COLOR 34) are
+        // the form's BackColor and the text (DWMWA_TEXT_COLOR 36) is light, in both
+        // states. They follow later BackColor changes. Builds before Windows 11 ignore
+        // 34-36 and keep the immersive dark caption.
         public static void ApplyTitleBar(Form form, bool dark)
         {
             try
@@ -2109,11 +2133,43 @@ namespace IPbind
                 int on = dark ? 1 : 0;
                 // attribute 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 2004+/Win11);
                 // older builds used 19, so fall back to it.
-                if (DwmSetWindowAttribute(form.Handle, 20, ref on, 4) != 0)
-                    DwmSetWindowAttribute(form.Handle, 19, ref on, 4);
+                if (SetWindowAttribute(form.Handle, 20, on) != 0)
+                    SetWindowAttribute(form.Handle, 19, on);
+                if (!titleBarDark.ContainsKey(form))
+                {
+                    form.BackColorChanged += TitleBarBackColorChanged;
+                    form.Disposed += TitleBarFormDisposed;
+                }
+                titleBarDark[form] = dark;
+                ApplyTitleBarColors(form, dark);
             }
             catch { }
         }
+
+        static void ApplyTitleBarColors(Form form, bool dark)
+        {
+            if (!form.IsHandleCreated) return;
+            int caption = dark ? ColorRef(form.BackColor) : DwmColorDefault;
+            SetWindowAttribute(form.Handle, 35, caption);
+            SetWindowAttribute(form.Handle, 34, caption);
+            SetWindowAttribute(form.Handle, 36, dark ? ColorRef(CaptionText) : DwmColorDefault);
+        }
+
+        static void TitleBarBackColorChanged(object sender, EventArgs e)
+        {
+            Form form = sender as Form;
+            bool dark;
+            if (form == null || !titleBarDark.TryGetValue(form, out dark)) return;
+            try { ApplyTitleBarColors(form, dark); } catch { }
+        }
+
+        static void TitleBarFormDisposed(object sender, EventArgs e)
+        {
+            Form form = sender as Form;
+            if (form != null) titleBarDark.Remove(form);
+        }
+
+        static int ColorRef(Color c) { return c.R | (c.G << 8) | (c.B << 16); }
 
         public static bool TryGetComboBoxInfo(IntPtr hwnd, out ComboBoxInfo info)
         {
@@ -3296,8 +3352,8 @@ namespace IPbind
                     int rad = Math.Max(2, (int)Math.Round(2f * g.DpiX / 96f));
                     Color checkFill = Color.FromArgb(0x00, 0x63, 0xB1);
                     CheckBoxChrome.DrawBox(g, box, rad, 1f, Checked, hot, Enabled, true, checkFill, Color.White);
-                    int textX = SystemTextOrigin();
-                    if (textX < box.Right) textX = box.Right + Math.Max(3, (int)Math.Round(3f * g.DpiX / 96f));
+                    int gap = Math.Max(8, (int)Math.Round(8f * (g.DpiX / 96f)));
+                    int textX = Math.Max(SystemTextOrigin(), box.Right + gap);
                     Rectangle textBounds = new Rectangle(textX, client.Top, Math.Max(0, client.Right - textX), client.Height);
                     Color fore = Enabled ? ForeColor : Color.FromArgb(150, 150, 150);
                     if (!string.IsNullOrEmpty(Text) && textBounds.Width > 0)
@@ -4366,7 +4422,7 @@ namespace IPbind
             DebugLog.WatchForm(this);
             this.dark = dark;
             InitScale(scale);
-            Text = BuildInfo.AppName;
+            Text = BuildInfo.AppName + " - Before you start";
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -5339,11 +5395,11 @@ namespace IPbind
     static class AutoHideScrollBars
     {
         public static readonly TimeSpan CheckEvery = TimeSpan.FromMilliseconds(250);
-        static readonly List<AutoHideScrollBox> areas = new List<AutoHideScrollBox>();
+        static readonly List<IAutoHideArea> areas = new List<IAutoHideArea>();
         static System.Windows.Forms.Timer timer;
         static bool filterAdded;
 
-        public static void Register(AutoHideScrollBox box)
+        public static void Register(IAutoHideArea box)
         {
             if (box == null || areas.Contains(box)) return;
             areas.Add(box);
@@ -5369,7 +5425,7 @@ namespace IPbind
             }
         }
 
-        public static void Unregister(AutoHideScrollBox box)
+        public static void Unregister(IAutoHideArea box)
         {
             areas.Remove(box);
         }
@@ -5382,7 +5438,7 @@ namespace IPbind
             catch { return; }
             for (int i = 0; i < areas.Count; i++)
             {
-                AutoHideScrollBox box = areas[i];
+                IAutoHideArea box = areas[i];
                 if (box.IsDisposed || !box.IsHandleCreated) continue;
                 bool over = box.IsDragging || box.AreaContains(cursor);
                 bool changed = false;
@@ -5405,7 +5461,7 @@ namespace IPbind
         {
             for (int i = 0; i < areas.Count; i++)
             {
-                AutoHideScrollBox box = areas[i];
+                IAutoHideArea box = areas[i];
                 if (box.IsDisposed) continue;
                 box.State.Deactivated();
                 box.ApplyVisibility();
@@ -5436,7 +5492,7 @@ namespace IPbind
                 catch { return false; }
                 for (int i = 0; i < areas.Count; i++)
                 {
-                    AutoHideScrollBox box = areas[i];
+                    IAutoHideArea box = areas[i];
                     if (box.IsDisposed || !box.IsHandleCreated) continue;
                     if (!box.AreaContains(cursor)) continue;
                     box.HandleWheel(unchecked((int)(m.WParam.ToInt64() & 0xFFFFFFFF)));
@@ -5447,12 +5503,49 @@ namespace IPbind
         }
     }
 
-    // Multiline text box with the native vertical bar off and a thin overlay in a
-    // permanently reserved right margin. Hover / wheel / keyboard / thumb-drag are
-    // the only inputs that reset the hide deadline.
-    sealed class AutoHideScrollBox : TextBox
+    // What the auto-hide overlay, the registry, and the UI harness need from a
+    // scroll area. The IP list is a TextBox (AutoHideScrollBox) and the console
+    // is a RichTextBox (ConsoleBox, 2.3.143) so it can color WARN / ERR / OK.
+    // Both share AutoHideCore; the Control members below come from the base class.
+    interface IAutoHideArea
     {
-        const int WM_KEYDOWN = 0x0100;
+        ScrollBarIdleState State { get; }
+        bool BarShown { get; }
+        int GutterWidth { get; }
+        Rectangle OverlayScreenRect { get; }
+        Rectangle ThumbScreenRect { get; }
+        bool IsDragging { get; set; }
+        int DebugPaintCount { get; set; }
+        bool AreaContains(Point screen);
+        bool CanScroll();
+        int FirstVisibleLine();
+        int LineCount();
+        int VisibleLineCount();
+        int MaxFirstLine();
+        void LineScroll(int lines);
+        void ScrollToFirst(int first);
+        void SyncThumbOnly();
+        void HandleWheel(int wParam);
+        void ApplyVisibility();
+
+        IntPtr Handle { get; }
+        bool IsHandleCreated { get; }
+        bool IsDisposed { get; }
+        bool Visible { get; }
+        Size ClientSize { get; }
+        Rectangle ClientRectangle { get; }
+        Rectangle Bounds { get; }
+        Color BackColor { get; }
+        Rectangle RectangleToScreen(Rectangle r);
+        bool Focus();
+        Form FindForm();
+    }
+
+    // Shared logic for both scroll areas: native vertical bar off and a thin
+    // overlay in a permanently reserved right margin. Hover / wheel / keyboard /
+    // thumb-drag are the only inputs that reset the hide deadline.
+    sealed class AutoHideCore
+    {
         const int WM_SETREDRAW = 0x000B;
         const int EM_SETMARGINS = 0x00D3;
         const int EM_GETRECT = 0x00B2;
@@ -5482,6 +5575,8 @@ namespace IPbind
         [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
         static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 
+        readonly TextBoxBase host;
+        readonly IAutoHideArea area;
         public readonly ScrollBarIdleState State = new ScrollBarIdleState();
         readonly OverlayBar overlay;
         int gutter = 10;
@@ -5491,11 +5586,11 @@ namespace IPbind
         public int DebugPaintCount;
         public bool IsDragging;
 
-        public AutoHideScrollBox()
+        public AutoHideCore(TextBoxBase host, IAutoHideArea area)
         {
-            Multiline = true;
-            ScrollBars = ScrollBars.None;
-            overlay = new OverlayBar(this);
+            this.host = host;
+            this.area = area;
+            overlay = new OverlayBar(area);
         }
 
         public void SetAreaName(string name) { areaName = name ?? ""; }
@@ -5529,8 +5624,8 @@ namespace IPbind
 
         public bool AreaContains(Point screen)
         {
-            if (!IsHandleCreated) return false;
-            if (RectangleToScreen(ClientRectangle).Contains(screen)) return true;
+            if (!host.IsHandleCreated) return false;
+            if (host.RectangleToScreen(host.ClientRectangle).Contains(screen)) return true;
             if (overlay != null && overlay.IsHandleCreated
                 && overlay.RectangleToScreen(overlay.ClientRectangle).Contains(screen))
                 return true;
@@ -5544,23 +5639,23 @@ namespace IPbind
 
         public int FirstVisibleLine()
         {
-            if (!IsHandleCreated) return 0;
-            return (int)SendMessage(Handle, EM_GETFIRSTVISIBLELINE, IntPtr.Zero, IntPtr.Zero);
+            if (!host.IsHandleCreated) return 0;
+            return (int)SendMessage(host.Handle, EM_GETFIRSTVISIBLELINE, IntPtr.Zero, IntPtr.Zero);
         }
 
         public int LineCount()
         {
-            if (!IsHandleCreated) return 0;
-            return (int)SendMessage(Handle, EM_GETLINECOUNT, IntPtr.Zero, IntPtr.Zero);
+            if (!host.IsHandleCreated) return 0;
+            return (int)SendMessage(host.Handle, EM_GETLINECOUNT, IntPtr.Zero, IntPtr.Zero);
         }
 
         public int VisibleLineCount()
         {
-            if (!IsHandleCreated) return 1;
+            if (!host.IsHandleCreated) return 1;
             RECT r = new RECT();
-            SendMessageRect(Handle, EM_GETRECT, IntPtr.Zero, ref r);
+            SendMessageRect(host.Handle, EM_GETRECT, IntPtr.Zero, ref r);
             int h = r.Bottom - r.Top;
-            int lh = Font != null ? Font.Height : 16;
+            int lh = host.Font != null ? host.Font.Height : 16;
             if (lh < 1) lh = 16;
             return Math.Max(1, h / lh);
         }
@@ -5572,8 +5667,8 @@ namespace IPbind
 
         public void LineScroll(int lines)
         {
-            if (!IsHandleCreated || lines == 0) return;
-            SendMessage(Handle, EM_LINESCROLL, IntPtr.Zero, (IntPtr)lines);
+            if (!host.IsHandleCreated || lines == 0) return;
+            SendMessage(host.Handle, EM_LINESCROLL, IntPtr.Zero, (IntPtr)lines);
             lastFirstLine = FirstVisibleLine();
         }
 
@@ -5633,77 +5728,89 @@ namespace IPbind
             }
         }
 
-        protected override void OnHandleCreated(EventArgs e)
+        // Called from the host's OnHandleCreated (after it turns its own bars off).
+        public void HandleCreated()
         {
-            base.OnHandleCreated(e);
-            ScrollBars = ScrollBars.None;
             EnsureAutoVScroll();
             ApplyMargin();
-            AutoHideScrollBars.Register(this);
+            AutoHideScrollBars.Register(area);
             AttachOverlay();
             ApplyVisibility();
         }
 
-        protected override void OnHandleDestroyed(EventArgs e)
+        public void HandleDestroyed()
         {
-            AutoHideScrollBars.Unregister(this);
-            base.OnHandleDestroyed(e);
+            AutoHideScrollBars.Unregister(area);
         }
 
-        protected override void OnParentChanged(EventArgs e)
-        {
-            base.OnParentChanged(e);
-            AttachOverlay();
-        }
+        public void ParentChanged() { AttachOverlay(); }
 
-        protected override void OnLocationChanged(EventArgs e)
-        {
-            base.OnLocationChanged(e);
-            PositionOverlay();
-        }
+        public void LocationChanged() { PositionOverlay(); }
 
-        protected override void OnSizeChanged(EventArgs e)
+        public void SizeOrFontChanged()
         {
-            base.OnSizeChanged(e);
             ApplyMargin();
             PositionOverlay();
             SyncThumbOnly();
         }
 
-        protected override void OnFontChanged(EventArgs e)
+        public void BackColorChanged()
         {
-            base.OnFontChanged(e);
-            ApplyMargin();
-            PositionOverlay();
-            SyncThumbOnly();
-        }
-
-        protected override void OnBackColorChanged(EventArgs e)
-        {
-            base.OnBackColorChanged(e);
             if (overlay != null) overlay.Invalidate();
+        }
+
+        // Read-only boxes (the console) often swallow PageUp/PageDown/Home/End
+        // without scrolling once the native bar is gone. Do it ourselves when
+        // the base handler left the first visible line unchanged.
+        public void AfterKeyDown(int key, int before)
+        {
+            int after = FirstVisibleLine();
+            if (after == before)
+                after = KeyboardScroll(key, before);
+            if (after != before)
+            {
+                lastFirstLine = after;
+                State.Scrolled(DateTime.Now);
+                ApplyVisibility();
+                SyncThumbOnly();
+            }
+        }
+
+        int KeyboardScroll(int key, int before)
+        {
+            const int VK_PRIOR = 0x21, VK_NEXT = 0x22, VK_END = 0x23, VK_HOME = 0x24;
+            const int VK_UP = 0x26, VK_DOWN = 0x28;
+            if (key == VK_PRIOR) ScrollToFirst(before - VisibleLineCount());
+            else if (key == VK_NEXT) ScrollToFirst(before + VisibleLineCount());
+            else if (key == VK_HOME) ScrollToFirst(0);
+            else if (key == VK_END) ScrollToFirst(MaxFirstLine());
+            else if (key == VK_UP) LineScroll(-1);
+            else if (key == VK_DOWN) LineScroll(1);
+            else return before;
+            return FirstVisibleLine();
         }
 
         void AttachOverlay()
         {
-            if (overlay == null || Parent == null) return;
-            if (overlay.Parent != Parent) Parent.Controls.Add(overlay);
+            Control parent = host.Parent;
+            if (overlay == null || parent == null) return;
+            if (overlay.Parent != parent) parent.Controls.Add(overlay);
             PositionOverlay();
             overlay.BringToFront();
-            if (IsHandleCreated) AutoHideScrollBars.Register(this);
+            if (host.IsHandleCreated) AutoHideScrollBars.Register(area);
         }
 
         void PositionOverlay()
         {
-            if (overlay == null || Parent == null) return;
-            int frameX = Math.Max(0, (Width - ClientSize.Width) / 2);
-            int frameY = Math.Max(0, (Height - ClientSize.Height) / 2);
+            if (overlay == null || host.Parent == null) return;
+            int frameX = Math.Max(0, (host.Width - host.ClientSize.Width) / 2);
+            int frameY = Math.Max(0, (host.Height - host.ClientSize.Height) / 2);
             int w = Math.Max(1, gutter);
             overlay.SetBounds(
-                Left + frameX + Math.Max(0, ClientSize.Width - w),
-                Top + frameY,
+                host.Left + frameX + Math.Max(0, host.ClientSize.Width - w),
+                host.Top + frameY,
                 w,
-                Math.Max(1, ClientSize.Height));
+                Math.Max(1, host.ClientSize.Height));
             overlay.BringToFront();
         }
 
@@ -5712,42 +5819,42 @@ namespace IPbind
             int dpi = 96;
             try
             {
-                if (IsHandleCreated) dpi = GetDpiForWindow(Handle);
+                if (host.IsHandleCreated) dpi = GetDpiForWindow(host.Handle);
             }
             catch
             {
-                try { using (Graphics g = CreateGraphics()) dpi = (int)Math.Round(g.DpiX); }
+                try { using (Graphics g = host.CreateGraphics()) dpi = (int)Math.Round(g.DpiX); }
                 catch { dpi = 96; }
             }
             if (dpi < 96) dpi = 96;
             int want = Math.Max(8, (int)Math.Round(10.0 * dpi / 96.0));
             gutter = want;
-            if (!IsHandleCreated) return;
+            if (!host.IsHandleCreated) return;
             int first = FirstVisibleLine();
-            int sel = SelectionStart;
-            int len = SelectionLength;
-            SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
-            SendMessage(Handle, EM_SETMARGINS, (IntPtr)EC_RIGHTMARGIN, (IntPtr)(gutter << 16));
+            int sel = host.SelectionStart;
+            int len = host.SelectionLength;
+            SendMessage(host.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+            SendMessage(host.Handle, EM_SETMARGINS, (IntPtr)EC_RIGHTMARGIN, (IntPtr)(gutter << 16));
             int now = FirstVisibleLine();
             if (now != first) LineScroll(first - now);
-            SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+            SendMessage(host.Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
             try
             {
-                SelectionStart = sel;
-                SelectionLength = len;
+                host.SelectionStart = sel;
+                host.SelectionLength = len;
             }
             catch { }
-            Invalidate();
+            host.Invalidate();
         }
 
         void EnsureAutoVScroll()
         {
-            if (!IsHandleCreated) return;
+            if (!host.IsHandleCreated) return;
             try
             {
-                long style = GetStyle(Handle);
+                long style = GetStyle(host.Handle);
                 long next = (style | ES_AUTOVSCROLL) & ~WS_VSCROLL;
-                if (next != style) SetStyle(Handle, next);
+                if (next != style) SetStyle(host.Handle, next);
             }
             catch { }
         }
@@ -5764,52 +5871,14 @@ namespace IPbind
             else SetWindowLong32(hwnd, GWL_STYLE, (int)style);
         }
 
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == WM_KEYDOWN)
-            {
-                int before = FirstVisibleLine();
-                base.WndProc(ref m);
-                int after = FirstVisibleLine();
-                if (after == before)
-                    after = KeyboardScroll((int)m.WParam.ToInt64(), before);
-                if (after != before)
-                {
-                    lastFirstLine = after;
-                    State.Scrolled(DateTime.Now);
-                    ApplyVisibility();
-                    SyncThumbOnly();
-                }
-                return;
-            }
-            base.WndProc(ref m);
-        }
-
-        // Read-only boxes (the console) often swallow PageUp/PageDown/Home/End
-        // without scrolling once the native bar is gone. Do it ourselves when
-        // the base handler left the first visible line unchanged.
-        int KeyboardScroll(int key, int before)
-        {
-            const int VK_PRIOR = 0x21, VK_NEXT = 0x22, VK_END = 0x23, VK_HOME = 0x24;
-            const int VK_UP = 0x26, VK_DOWN = 0x28;
-            if (key == VK_PRIOR) ScrollToFirst(before - VisibleLineCount());
-            else if (key == VK_NEXT) ScrollToFirst(before + VisibleLineCount());
-            else if (key == VK_HOME) ScrollToFirst(0);
-            else if (key == VK_END) ScrollToFirst(MaxFirstLine());
-            else if (key == VK_UP) LineScroll(-1);
-            else if (key == VK_DOWN) LineScroll(1);
-            else return before;
-            return FirstVisibleLine();
-        }
-
         sealed class OverlayBar : Control
         {
-            readonly AutoHideScrollBox box;
+            readonly IAutoHideArea box;
             bool dragging;
             int dragStartY;
             int dragStartFirst;
 
-            public OverlayBar(AutoHideScrollBox box)
+            public OverlayBar(IAutoHideArea box)
             {
                 this.box = box;
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
@@ -5942,11 +6011,279 @@ namespace IPbind
         }
     }
 
+    // The IP list. Plain EDIT control, unchanged look and behavior.
+    sealed class AutoHideScrollBox : TextBox, IAutoHideArea
+    {
+        const int WM_KEYDOWN = 0x0100;
+        readonly AutoHideCore core;
+
+        public AutoHideScrollBox()
+        {
+            Multiline = true;
+            ScrollBars = ScrollBars.None;
+            core = new AutoHideCore(this, this);
+        }
+
+        public void SetAreaName(string name) { core.SetAreaName(name); }
+        public ScrollBarIdleState State { get { return core.State; } }
+        public bool BarShown { get { return core.BarShown; } }
+        public int GutterWidth { get { return core.GutterWidth; } }
+        public Rectangle OverlayScreenRect { get { return core.OverlayScreenRect; } }
+        public Rectangle ThumbScreenRect { get { return core.ThumbScreenRect; } }
+        public bool IsDragging { get { return core.IsDragging; } set { core.IsDragging = value; } }
+        public int DebugPaintCount { get { return core.DebugPaintCount; } set { core.DebugPaintCount = value; } }
+        public bool AreaContains(Point screen) { return core.AreaContains(screen); }
+        public bool CanScroll() { return core.CanScroll(); }
+        public int FirstVisibleLine() { return core.FirstVisibleLine(); }
+        public int LineCount() { return core.LineCount(); }
+        public int VisibleLineCount() { return core.VisibleLineCount(); }
+        public int MaxFirstLine() { return core.MaxFirstLine(); }
+        public void LineScroll(int lines) { core.LineScroll(lines); }
+        public void ScrollToFirst(int first) { core.ScrollToFirst(first); }
+        public void SyncThumbOnly() { core.SyncThumbOnly(); }
+        public void HandleWheel(int wParam) { core.HandleWheel(wParam); }
+        public void ApplyVisibility() { core.ApplyVisibility(); }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ScrollBars = ScrollBars.None;
+            core.HandleCreated();
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            core.HandleDestroyed();
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void OnParentChanged(EventArgs e)
+        {
+            base.OnParentChanged(e);
+            if (core != null) core.ParentChanged();
+        }
+
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            if (core != null) core.LocationChanged();
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (core != null) core.SizeOrFontChanged();
+        }
+
+        protected override void OnFontChanged(EventArgs e)
+        {
+            base.OnFontChanged(e);
+            if (core != null) core.SizeOrFontChanged();
+        }
+
+        protected override void OnBackColorChanged(EventArgs e)
+        {
+            base.OnBackColorChanged(e);
+            if (core != null) core.BackColorChanged();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_KEYDOWN && core != null)
+            {
+                int before = core.FirstVisibleLine();
+                base.WndProc(ref m);
+                core.AfterKeyDown((int)m.WParam.ToInt64(), before);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+
+    // The console (2.3.143). RichTextBox so WARN, ERR and OK lines can be colored.
+    sealed class ConsoleBox : RichTextBox, IAutoHideArea
+    {
+        const int WM_KEYDOWN = 0x0100;
+        readonly AutoHideCore core;
+
+        public ConsoleBox()
+        {
+            Multiline = true;
+            ScrollBars = RichTextBoxScrollBars.None;
+            DetectUrls = false;
+            ContextMenu = new ContextMenu(new MenuItem[] {
+                new MenuItem("Copy", delegate { Copy(); }),
+                new MenuItem("Select All", delegate { SelectAll(); }) });
+            core = new AutoHideCore(this, this);
+        }
+
+        public void SetAreaName(string name) { core.SetAreaName(name); }
+        public ScrollBarIdleState State { get { return core.State; } }
+        public bool BarShown { get { return core.BarShown; } }
+        public int GutterWidth { get { return core.GutterWidth; } }
+        public Rectangle OverlayScreenRect { get { return core.OverlayScreenRect; } }
+        public Rectangle ThumbScreenRect { get { return core.ThumbScreenRect; } }
+        public bool IsDragging { get { return core.IsDragging; } set { core.IsDragging = value; } }
+        public int DebugPaintCount { get { return core.DebugPaintCount; } set { core.DebugPaintCount = value; } }
+        public bool AreaContains(Point screen) { return core.AreaContains(screen); }
+        public bool CanScroll() { return core.CanScroll(); }
+        public int FirstVisibleLine() { return core.FirstVisibleLine(); }
+        public int LineCount() { return core.LineCount(); }
+        public int VisibleLineCount() { return core.VisibleLineCount(); }
+        public int MaxFirstLine() { return core.MaxFirstLine(); }
+        public void LineScroll(int lines) { core.LineScroll(lines); }
+        public void ScrollToFirst(int first) { core.ScrollToFirst(first); }
+        public void SyncThumbOnly() { core.SyncThumbOnly(); }
+        public void HandleWheel(int wParam) { core.HandleWheel(wParam); }
+        public void ApplyVisibility() { core.ApplyVisibility(); }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ScrollBars = RichTextBoxScrollBars.None;
+            core.HandleCreated();
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            core.HandleDestroyed();
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void OnParentChanged(EventArgs e)
+        {
+            base.OnParentChanged(e);
+            if (core != null) core.ParentChanged();
+        }
+
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            if (core != null) core.LocationChanged();
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (core != null) core.SizeOrFontChanged();
+        }
+
+        protected override void OnFontChanged(EventArgs e)
+        {
+            base.OnFontChanged(e);
+            if (core != null) core.SizeOrFontChanged();
+        }
+
+        protected override void OnBackColorChanged(EventArgs e)
+        {
+            base.OnBackColorChanged(e);
+            if (core != null) core.BackColorChanged();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_KEYDOWN && core != null)
+            {
+                // Read-only, but RichEdit still takes some Ctrl formatting keys
+                // (alignment, line spacing). Keep copy, select-all and navigation only.
+                if (DropFormattingKey((int)m.WParam.ToInt64())) return;
+                int before = core.FirstVisibleLine();
+                base.WndProc(ref m);
+                core.AfterKeyDown((int)m.WParam.ToInt64(), before);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        static bool DropFormattingKey(int key)
+        {
+            if ((Control.ModifierKeys & Keys.Control) == 0) return false;
+            Keys k = (Keys)key;
+            if (k == Keys.C || k == Keys.A || k == Keys.Insert || k == Keys.ControlKey || k == Keys.ShiftKey) return false;
+            if (k >= Keys.PageUp && k <= Keys.Down) return false;   // PageUp, PageDown, End, Home, arrows
+            return true;
+        }
+
+        // Log levels on the console's dark background (the console stays dark
+        // in light mode too). Same green and red as the dark status label.
+        public static readonly Color OkColor = Color.FromArgb(90, 200, 110);
+        public static readonly Color WarnColor = Color.FromArgb(232, 180, 70);
+        public static readonly Color ErrColor = Color.FromArgb(240, 100, 100);
+        public static readonly Color InfoColor = Color.FromArgb(64, 150, 230);
+
+        public static Color LevelColor(string level, Color fallback)
+        {
+            if (level == "OK") return OkColor;
+            if (level == "WARN") return WarnColor;
+            if (level == "ERR" || level == "ERROR") return ErrColor;
+            if (level == "INFO") return InfoColor;
+            return fallback;
+        }
+
+        // "[hh:mm:ss] " and the message stay the normal console color; only
+        // the level tag (OK, WARN, ERR, INFO) is colored.
+        public void AppendLogLine(string stamp, string level, string msg)
+        {
+            Select(TextLength, 0);
+            SelectionColor = ForeColor;
+            AppendText(stamp);
+            Select(TextLength, 0);
+            SelectionColor = LevelColor(level, ForeColor);
+            AppendText(level);
+            Select(TextLength, 0);
+            SelectionColor = ForeColor;
+            AppendText("  " + msg + "\r\n");
+            Select(TextLength, 0);
+            SelectionColor = ForeColor;
+            ScrollToCaret();
+            SyncThumbOnly();
+        }
+    }
+
+
+    // Section title (bold) plus a muted note on the same line. Used so
+    // "IP addresses to bind" can be white/bold while the CIDR hint stays gray,
+    // without moving or resizing the heading's bounds.
+    sealed class TitleNoteLabel : Label
+    {
+        public string TitleText;
+        public string NoteText;
+        public Color NoteColor = Color.FromArgb(90, 90, 90);
+
+        public TitleNoteLabel()
+        {
+            AutoSize = false;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            using (SolidBrush fill = new SolidBrush(BackColor))
+                e.Graphics.FillRectangle(fill, ClientRectangle);
+            string title = TitleText ?? "";
+            string note = NoteText ?? "";
+            TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
+            Size titleSize = TextRenderer.MeasureText(e.Graphics, title, Font,
+                new Size(int.MaxValue, Height), flags & ~TextFormatFlags.EndEllipsis);
+            int titleW = Math.Min(Math.Max(0, titleSize.Width), Width);
+            Rectangle titleBounds = new Rectangle(0, 0, titleW, Height);
+            if (title.Length > 0)
+                TextRenderer.DrawText(e.Graphics, title, Font, titleBounds, ForeColor, flags);
+            if (note.Length > 0)
+            {
+                int gap = Math.Max(8, (int)Math.Round(8f * (e.Graphics.DpiX / 96f)));
+                int nx = titleBounds.Right + gap;
+                Rectangle noteBounds = new Rectangle(nx, 0, Math.Max(0, Width - nx), Height);
+                using (Font regular = new Font(Font, FontStyle.Regular))
+                    TextRenderer.DrawText(e.Graphics, note, regular, noteBounds, NoteColor, flags);
+            }
+        }
+    }
 
     class MainForm : Form
     {
         static readonly string[] DefaultIPs = new string[] {
-            "10.10.10.98/24",   "10.255.255.98/24", "10.255.128.98/24",
+            "10.10.10.98/24",   "10.255.128.98/24", "10.255.255.98/24",
             "192.168.0.98/24",  "192.168.1.98/24",  "192.168.2.98/24",
             "192.168.4.98/24",  "192.168.255.98/24"
         };
@@ -5985,17 +6322,15 @@ namespace IPbind
         // Optional Gateway support: one listed address may carry a gateway and DNS.
         // The high metric keeps this route from beating Wi-Fi/corporate default routes.
         const int GatewayMetric = 9999;
-        const string IpLabelPlain =
-            "IP addresses to bind - one per line, CIDR (e.g. 192.168.1.98/24). No gateway or DNS:";
-        const string IpLabelGateway =
-            "IP addresses to bind - one per line, CIDR (e.g. 192.168.1.98/24):";
+        const string IpLabelTitle = "\u2461 IP addresses to bind";
+        const string IpLabelNote = "One per line, CIDR (e.g. 192.168.1.98/24)";
 
         float sc = 1f;  // DPI scale factor (deviceDpi / 96), applied to all pixel coordinates
 
         ComboBox combo;
         CheckBox chkAll;
         TextBox txtIPs;
-        Label lblIPs;
+        TitleNoteLabel lblIPs;
         CheckBox chkGateway;
         ToolTip gatewayTip;   // field so the tooltip lives as long as the form
         Label lblGwOn, lblGateway, lblDns1, lblDns2;
@@ -6003,7 +6338,7 @@ namespace IPbind
         TextBox txtGateway, txtDns1, txtDns2;
         string gwChoice = "";     // remembered "ip/prefix" that uses the gateway
         bool loadingGateway;
-        TextBox console;
+        ConsoleBox console;
         Label lblStatus;
         Button btnBind, btnDhcp;
         Panel updateBanner;
@@ -6079,12 +6414,7 @@ namespace IPbind
 
         void LogConsole(string msg, string level)
         {
-            string line = "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + level + "  " + msg + "\r\n";
-            console.AppendText(line);
-            console.SelectionStart = console.TextLength;
-            console.ScrollToCaret();
-            AutoHideScrollBox box = console as AutoHideScrollBox;
-            if (box != null) box.SyncThumbOnly();
+            console.AppendLogLine("[" + DateTime.Now.ToString("HH:mm:ss") + "] ", level, msg);
         }
 
         bool TryCidr(string s, out string ip, out int prefix)
@@ -6129,10 +6459,64 @@ namespace IPbind
             return outl.ToArray();
         }
 
+        // Numerical IPv4 order (octet by octet, then prefix). Invalid lines keep
+        // their relative order at the end. Duplicates are kept; nothing is dropped.
+        // Save List always runs this; LoadList does not (hand-edited files stay as saved).
+        internal static string[] SortIpList(string[] lines)
+        {
+            if (lines == null || lines.Length == 0)
+                return lines ?? new string[0];
+            List<int> order = new List<int>(lines.Length);
+            int[] o0 = new int[lines.Length];
+            int[] o1 = new int[lines.Length];
+            int[] o2 = new int[lines.Length];
+            int[] o3 = new int[lines.Length];
+            int[] pfx = new int[lines.Length];
+            bool[] valid = new bool[lines.Length];
+            for (int i = 0; i < lines.Length; i++)
+            {
+                order.Add(i);
+                int a, b, c, d, p;
+                valid[i] = TryParseIpv4Line(lines[i], out a, out b, out c, out d, out p);
+                o0[i] = a; o1[i] = b; o2[i] = c; o3[i] = d; pfx[i] = p;
+            }
+            order.Sort(delegate (int i, int j)
+            {
+                if (valid[i] != valid[j]) return valid[i] ? -1 : 1;
+                if (valid[i])
+                {
+                    if (o0[i] != o0[j]) return o0[i].CompareTo(o0[j]);
+                    if (o1[i] != o1[j]) return o1[i].CompareTo(o1[j]);
+                    if (o2[i] != o2[j]) return o2[i].CompareTo(o2[j]);
+                    if (o3[i] != o3[j]) return o3[i].CompareTo(o3[j]);
+                    if (pfx[i] != pfx[j]) return pfx[i].CompareTo(pfx[j]);
+                }
+                return i.CompareTo(j);
+            });
+            string[] result = new string[lines.Length];
+            for (int k = 0; k < order.Count; k++) result[k] = lines[order[k]] ?? "";
+            return result;
+        }
+
+        static bool TryParseIpv4Line(string line, out int a, out int b, out int c, out int d, out int prefix)
+        {
+            a = b = c = d = prefix = 0;
+            Match m = CidrRe.Match(line ?? "");
+            if (!m.Success) return false;
+            a = int.Parse(m.Groups[1].Value);
+            b = int.Parse(m.Groups[2].Value);
+            c = int.Parse(m.Groups[3].Value);
+            d = int.Parse(m.Groups[4].Value);
+            if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+            prefix = m.Groups[6].Success ? int.Parse(m.Groups[6].Value) : 24;
+            if (prefix < 0 || prefix > 32) return false;
+            return true;
+        }
+
         void SaveList(bool quiet)
         {
             EnsureAppDir();
-            string[] lines = CanonicalList();
+            string[] lines = SortIpList(CanonicalList());
             File.WriteAllLines(StoreFile, lines); DebugLog.LogSettingsFile(StoreFile, "save-iplist");
             txtIPs.Lines = lines;
             if (!quiet) Log("Saved " + lines.Length + " address(es) to disk.", "OK");
@@ -6357,7 +6741,6 @@ namespace IPbind
         {
             bool on = chkGateway.Checked;
             txtIPs.Height = U(on ? 134 : 196);
-            lblIPs.Text = on ? IpLabelGateway : IpLabelPlain;
             foreach (Control c in new Control[] {
                 lblGwOn, cboGwIp, lblGateway, txtGateway, lblDns1, txtDns1, lblDns2, txtDns2 })
                 c.Visible = on;
@@ -7205,6 +7588,44 @@ namespace IPbind
             return ok;
         }
 
+        // The only source for Apply: exactly the lines the textbox shows right now,
+        // saved or not. Invalid lines go to skipped for the caller to log.
+        internal List<string[]> ApplyEntries(List<string> skipped)
+        {
+            List<string[]> entries = new List<string[]>();
+            foreach (string line in txtIPs.Lines)
+            {
+                if (string.IsNullOrEmpty((line ?? "").Trim())) continue;
+                string ip; int pfx;
+                if (TryCidr(line, out ip, out pfx)) entries.Add(new string[] { ip, pfx.ToString() });
+                else if (skipped != null) skipped.Add(line.Trim());
+            }
+            return entries;
+        }
+
+        // Manual addresses on the adapter that are on a list IPbind has shipped as
+        // its defaults (same address and prefix) and that the Keep DHCP record does
+        // not already undo. A Keep DHCP Apply removes them, so an earlier Apply with
+        // no record (made by IPbind Beta, whose settings folder is separate, or before
+        // the settings folder was removed) never lingers next to the new list.
+        // Addresses IPbind never shipped are left alone.
+        internal static List<string[]> StaleDefaultAddresses(IEnumerable<string[]> manualOnAdapter, IEnumerable<string[]> recorded)
+        {
+            HashSet<string> shipped = DefaultsKeySet(DefaultIPs);
+            foreach (string[] set in PreviousDefaultSets) shipped.UnionWith(DefaultsKeySet(set));
+            HashSet<string> undone = new HashSet<string>(StringComparer.Ordinal);
+            if (recorded != null)
+                foreach (string[] e in recorded) undone.Add(e[0]);
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            List<string[]> stale = new List<string[]>();
+            foreach (string[] e in manualOnAdapter)
+            {
+                if (shipped.Contains(e[0] + "/" + e[1]) && !undone.Contains(e[0]) && seen.Add(e[0]))
+                    stale.Add(new string[] { e[0], e[1] });
+            }
+            return stale;
+        }
+
         // ---------------- actions ----------------
         bool InvokeBind()
         {
@@ -7234,14 +7655,9 @@ namespace IPbind
                 return false;
             }
 
-            List<string[]> entries = new List<string[]>();
-            foreach (string line in txtIPs.Lines)
-            {
-                if (string.IsNullOrEmpty((line ?? "").Trim())) continue;
-                string ip; int pfx;
-                if (TryCidr(line, out ip, out pfx)) entries.Add(new string[] { ip, pfx.ToString() });
-                else Log("Skipping invalid entry: '" + line.Trim() + "'", "WARN");
-            }
+            List<string> skipped = new List<string>();
+            List<string[]> entries = ApplyEntries(skipped);
+            foreach (string bad in skipped) Log("Skipping invalid entry: '" + bad + "'", "WARN");
             if (entries.Count == 0) { Log("No valid addresses to apply.", "WARN"); return false; }
 
             // With a gateway, the chosen address goes first: it becomes the primary
@@ -7366,6 +7782,24 @@ namespace IPbind
             cmds.Add("interface ipv4 set interface \"" + alias + "\" dadtransmits=0");
             // Undo an earlier Keep DHCP Apply first, so its items never linger.
             if (old != null) cmds.AddRange(RevertCommands(alias, old));
+            if (keep && info != null)
+            {
+                List<string[]> manual = new List<string[]>();
+                foreach (UnicastIPAddressInformation ua in info.V4)
+                    if (ua.PrefixOrigin == PrefixOrigin.Manual)
+                        manual.Add(new string[] { ua.Address.ToString(), ua.PrefixLength.ToString() });
+                List<string[]> stale = StaleDefaultAddresses(manual, old != null ? old.Addresses : null);
+                if (stale.Count > 0)
+                {
+                    List<string> names = new List<string>();
+                    foreach (string[] e in stale) names.Add(e[0] + "/" + e[1]);
+                    Log((old == null ? "No record of what IPbind added to '" + alias + "'. " : "") +
+                        "Removing " + stale.Count + " leftover IPbind default address(es) from an earlier Apply: " +
+                        string.Join(", ", names.ToArray()), "WARN");
+                    foreach (string[] e in stale)
+                        cmds.Add("interface ipv4 delete address name=\"" + alias + "\" address=" + e[0]);
+                }
+            }
             KeepRecord rec = null;
             if (keep)
             {
@@ -7425,7 +7859,12 @@ namespace IPbind
             }
 
             // Record before running, so a crash mid-batch still leaves a way back.
-            if (rec != null) SaveRecord(info.Guid, rec);
+            // Without a record, Return to DHCP could not undo this Apply: stop instead.
+            if (rec != null && !SaveRecord(info.Guid, rec))
+            {
+                Log("Nothing was applied. IPbind could not save its Keep DHCP record, so Return to DHCP could not undo this Apply.", "ERR");
+                return false;
+            }
             else if (old != null) DeleteRecord(info.Guid);
 
             string outp = RunNetshBatch(cmds);
@@ -7712,6 +8151,61 @@ namespace IPbind
             return box.Width - U(6);
         }
 
+        // Same measurement as the UI-suite ALIGN check: the right edge of the
+        // caption ink as this checkbox will actually paint it (native in light
+        // mode, Beta 8-DIP gap in dark chrome). Stand-alone probe so MainForm's
+        // handle is not created early.
+        int CaptionInkRight(CheckBox box)
+        {
+            try
+            {
+                ThemedCheckBox srcBox = box as ThemedCheckBox;
+                using (ThemedCheckBox probe = new ThemedCheckBox())
+                {
+                    probe.Text = box.Text;
+                    probe.Font = box.Font;
+                    probe.Size = box.Size;
+                    probe.CheckAlign = box.CheckAlign;
+                    probe.TextAlign = box.TextAlign;
+                    probe.FlatStyle = box.FlatStyle;
+                    Color bg = box.BackColor.IsEmpty ? Color.White : box.BackColor;
+                    probe.BackColor = bg;
+                    probe.ForeColor = box.ForeColor.IsEmpty ? Color.Black : box.ForeColor;
+                    if (srcBox != null && srcBox.UseDarkChrome) probe.ApplyDark(true);
+                    int w = Math.Max(1, probe.Width);
+                    int h = Math.Max(1, probe.Height);
+                    using (Bitmap bmp = new Bitmap(w, h))
+                    {
+                        probe.DrawToBitmap(bmp, new Rectangle(0, 0, w, h));
+                        Color sample = bmp.GetPixel(Math.Max(0, w - 1), Math.Min(1, h - 1));
+                        for (int x = w - 1; x >= 0; x--)
+                            for (int y = 0; y < h; y++)
+                            {
+                                Color c = bmp.GetPixel(x, y);
+                                if (Math.Abs(c.R - sample.R) + Math.Abs(c.G - sample.G) + Math.Abs(c.B - sample.B) > 300)
+                                    return x + 1;
+                            }
+                    }
+                }
+            }
+            catch { }
+            return TextInkRight(box);
+        }
+
+        // Slide only the Keep DHCP / Gateway support pair horizontally so the
+        // "Gateway support" caption ink lines up with Refresh's right edge.
+        // Y and every other control stay put. Call after ApplyTheme so dark
+        // chrome (and the Beta gap) is already in effect; light mode keeps the
+        // native ink and typically does not move.
+        void AlignGatewayPair(Button refresh)
+        {
+            if (refresh == null || chkGateway == null || chkKeepDhcp == null) return;
+            int ink = CaptionInkRight(chkGateway);
+            if (ink <= 0) return;
+            chkGateway.Location = new Point(refresh.Right - ink, U(72));
+            chkKeepDhcp.Location = new Point(chkGateway.Left - U(28) - chkKeepDhcp.Width, U(72));
+        }
+
         Label MakeRowLabel(string text, int x, int y)
         {
             Label l = new Label();
@@ -7936,7 +8430,7 @@ namespace IPbind
                     if (themed != null) themed.ApplyDark(true);
                     else WindowTheme.ApplyCombo((ComboBox)c, true);
                 }
-                else if (c is TextBox || c is ListBox)
+                else if (c is TextBoxBase || c is ListBox)
                 {
                     try { WindowTheme.SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { }
                 }
@@ -8106,7 +8600,8 @@ namespace IPbind
             Controls.Add(lblSub);
 
             Label lblAdapter = new Label();
-            lblAdapter.Text = "Select your LAN interface below:";
+            lblAdapter.Text = "\u2460 Select your LAN interface";
+            lblAdapter.Font = UiFont(9F, FontStyle.Bold);
             lblAdapter.Location = P(20, 74);
             lblAdapter.AutoSize = true;
             Controls.Add(lblAdapter);
@@ -8183,7 +8678,7 @@ namespace IPbind
             };
             Controls.Add(chkGateway);
             // Row y 72-92: under the subtitle (which ends at 72), above Refresh (93),
-            // level with "Select your LAN interface below:".
+            // level with "Select your LAN interface".
             chkGateway.Location = new Point(btnRefresh.Right - TextInkRight(chkGateway), U(72));
             chkKeepDhcp.Location = new Point(chkGateway.Left - U(28) - chkKeepDhcp.Width, U(72));
 
@@ -8195,9 +8690,10 @@ namespace IPbind
             gatewayTip.ShowAlways = true;
             gatewayTip.SetToolTip(chkGateway, "Only enable if you know what you're doing!");
 
-            lblIPs = new Label();
-            lblIPs.Text = IpLabelPlain;
-            lblIPs.Font = UiFont(8F, FontStyle.Regular);
+            lblIPs = new TitleNoteLabel();
+            lblIPs.TitleText = IpLabelTitle;
+            lblIPs.NoteText = IpLabelNote;
+            lblIPs.Font = UiFont(9F, FontStyle.Bold);
             lblIPs.Location = P(20, 146);
             lblIPs.Size = Z(530, 22);
             lblIPs.TextAlign = ContentAlignment.MiddleLeft;
@@ -8315,7 +8811,8 @@ namespace IPbind
             Controls.Add(lblStatus);
 
             Label lblConsole = new Label();
-            lblConsole.Text = "Console output:";
+            lblConsole.Text = "Console output";
+            lblConsole.Font = UiFont(9F, FontStyle.Bold);
             lblConsole.Location = P(560, 18);
             lblConsole.AutoSize = true;
             Controls.Add(lblConsole);
@@ -8324,21 +8821,20 @@ namespace IPbind
             btnClear.Click += delegate
             {
                 console.Clear();
-                AutoHideScrollBox box = console as AutoHideScrollBox;
-                if (box != null) box.SyncThumbOnly();
+                console.SyncThumbOnly();
             };
             Controls.Add(btnClear);
 
-            console = new AutoHideScrollBox();
+            console = new ConsoleBox();
             console.Multiline = true;
-            console.ScrollBars = ScrollBars.None;
+            console.ScrollBars = RichTextBoxScrollBars.None;
             console.ReadOnly = true;
             console.Location = P(560, 44);
             console.Size = Z(520, 466);
             console.Font = new Font("Consolas", 9F);
             console.BackColor = Color.FromArgb(18, 18, 18);
             console.ForeColor = Color.FromArgb(210, 210, 210);
-            ((AutoHideScrollBox)console).SetAreaName("console");
+            console.SetAreaName("console");
             Controls.Add(console);
 
             updateBanner = new Panel();
@@ -8377,6 +8873,9 @@ namespace IPbind
             Controls.Add(btnAbout);
 
             ApplyTheme();
+            if (lblIPs != null)
+                lblIPs.NoteColor = dark ? SubCol : Color.FromArgb(90, 90, 90);
+            AlignGatewayPair(btnRefresh);
             this.ResumeLayout(true);
         }
     }
