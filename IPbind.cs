@@ -976,6 +976,74 @@ namespace IPbind
         public string Name;         // Windows connection name (real ID); never tidied
         public string Description;  // hardware description as Windows reports it
         public string Status;
+        public string Mac;          // 12 hex digits, upper case; null when Windows reports none
+    }
+
+    // The remembered adapter (adapter.txt): line 1 is the Windows connection
+    // name, line 2 is "mac=<12 hex>". Old files hold only the name. A USB
+    // Ethernet adapter moved to another port can come back under a new name
+    // ("Ethernet 4"), so the MAC is the backup way to find it. Pure and
+    // testable; MainForm does the selecting, saving and logging.
+    internal static class AdapterMemory
+    {
+        public static string NormalizeMac(string mac)
+        {
+            if (string.IsNullOrEmpty(mac)) return null;
+            StringBuilder sb = new StringBuilder();
+            foreach (char c in mac)
+                if (Uri.IsHexDigit(c)) sb.Append(char.ToUpperInvariant(c));
+            string m = sb.ToString();
+            if (m.Length != 12 || m == "000000000000") return null;
+            return m;
+        }
+
+        public static string Format(string name, string mac)
+        {
+            string m = NormalizeMac(mac);
+            return m == null ? name : name + Environment.NewLine + "mac=" + m;
+        }
+
+        public static void Parse(string text, out string name, out string mac)
+        {
+            name = null; mac = null;
+            if (string.IsNullOrEmpty(text)) return;
+            foreach (string raw in text.Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0) continue;
+                if (name == null) { name = line; continue; }
+                if (line.StartsWith("mac=", StringComparison.OrdinalIgnoreCase))
+                    mac = NormalizeMac(line.Substring(4));
+            }
+        }
+
+        // Returns the index to select, or -1 for nothing. reason: "name", "mac",
+        // "missing" (something was remembered but is not here: select nothing so
+        // Apply can never hit another adapter), or "first-run" (nothing was ever
+        // remembered: first Up adapter, else the first one).
+        public static int Resolve(string savedName, string savedMac, IList<Adapter> adapters, out string reason)
+        {
+            reason = "missing";
+            if (adapters == null || adapters.Count == 0) return -1;
+            if (string.IsNullOrEmpty(savedName))
+            {
+                reason = "first-run";
+                for (int i = 0; i < adapters.Count; i++)
+                    if (adapters[i].Status == "Up") return i;
+                return 0;
+            }
+            for (int i = 0; i < adapters.Count; i++)
+                if (adapters[i].Name == savedName) { reason = "name"; return i; }
+            string mac = NormalizeMac(savedMac);
+            if (mac != null)
+            {
+                int found = -1, count = 0;
+                for (int i = 0; i < adapters.Count; i++)
+                    if (adapters[i].Mac == mac) { found = i; count++; }
+                if (count == 1) { reason = "mac"; return found; }
+            }
+            return -1;
+        }
     }
 
     // Display-only tidy for the interface dropdown. Matching, the remembered
@@ -6624,8 +6692,14 @@ namespace IPbind
             Log("Restored defaults (added " + added + " missing; kept custom entries).", "OK");
         }
 
-        void SaveAdapter(string name) { EnsureAppDir(); File.WriteAllText(AdapterFile, name); DebugLog.LogSettingsFile(AdapterFile, "save-adapter"); }
-        string GetSavedAdapter() { return File.Exists(AdapterFile) ? File.ReadAllText(AdapterFile).Trim() : null; }
+        void SaveAdapter(string name, string mac) { EnsureAppDir(); File.WriteAllText(AdapterFile, AdapterMemory.Format(name, mac)); DebugLog.LogSettingsFile(AdapterFile, "save-adapter"); }
+        string GetSavedAdapterText() { return File.Exists(AdapterFile) ? File.ReadAllText(AdapterFile) : null; }
+
+        static string SafeMac(NetworkInterface ni)
+        {
+            try { return AdapterMemory.NormalizeMac(ni.GetPhysicalAddress().ToString()); }
+            catch { return null; }
+        }
 
         // update-check.txt is written by the installer: "auto" (default) or "manual".
         // Only an explicit "manual" turns off the launch check; a missing or unreadable
@@ -6899,7 +6973,8 @@ namespace IPbind
                 {
                     Name = ni.Name,
                     Description = ni.Description,
-                    Status = ni.OperationalStatus.ToString()
+                    Status = ni.OperationalStatus.ToString(),
+                    Mac = SafeMac(ni)
                 });
             }
             adapters.Sort(delegate (Adapter a, Adapter b)
@@ -6926,17 +7001,50 @@ namespace IPbind
                 Log("No wired LAN interfaces found. Tick 'Show all' to list every adapter.", "WARN");
                 return;
             }
-            string target = GetSavedAdapter();
-            int idx = -1;
-            if (target != null)
-                for (int i = 0; i < adapters.Count; i++)
-                    if (adapters[i].Name == target) idx = i;
-            if (idx < 0)
-                for (int i = 0; i < adapters.Count; i++)
-                    if (adapters[i].Status == "Up") { idx = i; break; }
-            if (idx < 0) idx = 0;
-            combo.SelectedIndex = idx;
+            SelectRemembered();
             Log("Listed " + adapters.Count + " interface(s)" + (chkAll.Checked ? " (all)" : " (wired only)") + ".");
+        }
+
+        // Picks the remembered adapter after the list is (re)built, without
+        // saving anything unless a MAC re-match finds it under a new name. A
+        // remembered adapter that is not here selects nothing (Apply refuses)
+        // and adapter.txt stays as it was, so plugging it in and clicking
+        // Refresh still finds it. Only a first run guesses.
+        bool selectingRemembered;
+        void SelectRemembered()
+        {
+            string savedName, savedMac, reason;
+            AdapterMemory.Parse(GetSavedAdapterText(), out savedName, out savedMac);
+            int idx = AdapterMemory.Resolve(savedName, savedMac, adapters, out reason);
+            selectingRemembered = true;
+            try { combo.SelectedIndex = idx; }
+            finally { selectingRemembered = false; }
+            if (idx < 0)
+            {
+                RefreshKeepDhcp(null);
+                if (reason == "missing")
+                    Log("The remembered adapter '" + savedName + "' isn't connected. Plug it in and click Refresh, or pick an interface.", "WARN");
+                return;
+            }
+            Adapter chosen = adapters[idx];
+            if (reason == "name") Log("Interface set to '" + chosen.Name + "' (remembered).");
+            else if (reason == "mac")
+            {
+                SaveAdapter(chosen.Name, chosen.Mac);
+                Log("Found your remembered adapter under its new name '" + chosen.Name + "' (was '" + savedName + "'). Selected it.", "OK");
+            }
+            else Log("Interface set to '" + chosen.Name + "'.");
+        }
+
+        void OnAdapterChanged(object sender, EventArgs e)
+        {
+            string a = GetSelectedAlias();
+            if (a != null && !selectingRemembered)
+            {
+                SaveAdapter(a, adapters[combo.SelectedIndex].Mac);
+                Log("Interface set to '" + a + "' (remembered).");
+            }
+            RefreshKeepDhcp(a);
         }
 
         // The real Windows connection name. Never parse the dropdown's display
@@ -8010,18 +8118,61 @@ namespace IPbind
             lblStatus.Text = text;
             lblStatus.Update();
         }
+        void SetStatusLine(string text, string level)
+        {
+            if (level == "OK")
+                lblStatus.ForeColor = dark ? ConsoleBox.OkColor : Color.FromArgb(30, 120, 40);
+            else if (level == "WARN")
+                lblStatus.ForeColor = dark ? ConsoleBox.WarnColor : Color.FromArgb(160, 100, 10);
+            else if (level == "ERR")
+                lblStatus.ForeColor = dark ? ConsoleBox.ErrColor : Color.FromArgb(180, 40, 40);
+            else
+                lblStatus.ForeColor = dark ? Color.FromArgb(200, 200, 200) : Color.FromArgb(60, 60, 60);
+            lblStatus.Text = text;
+        }
         void EndBusy(bool ok, string okMsg, string failMsg)
         {
             btnBind.Enabled = true; btnDhcp.Enabled = true;
-            if (ok)
+            if (ok) SetStatusLine("OK - " + okMsg, "OK");
+            else SetStatusLine(failMsg, "ERR");
+        }
+
+        // Same wording for Apply and Return to DHCP. A missing selection is not
+        // a failed netsh run, so the status stays amber, not red.
+        const string PickInterfaceFirst = "Pick an interface first";
+        bool RequireInterface()
+        {
+            if (GetSelectedAlias() != null) return true;
+            Log("No interface selected.", "WARN");
+            SetStatusLine(PickInterfaceFirst, "WARN");
+            return false;
+        }
+        void OnApply()
+        {
+            using (DebugLog.Time("Apply"))
             {
-                lblStatus.ForeColor = dark ? Color.FromArgb(90, 200, 110) : Color.FromArgb(30, 120, 40);   // green
-                lblStatus.Text = "OK - " + okMsg;
+                if (!RequireInterface()) return;
+                string alias = GetSelectedAlias();
+                string before = CaptureAdapterState(alias);
+                SetBusy("Applying static IPs...");
+                bool ok = InvokeBind();
+                EndBusy(ok, "Static IPs applied",
+                            "Failed to apply static IPs");
+                LogAdapterDiff("Apply", before, CaptureAdapterState(alias));
             }
-            else
+        }
+        void OnReturnToDhcp()
+        {
+            using (DebugLog.Time("Return to DHCP"))
             {
-                lblStatus.ForeColor = dark ? Color.FromArgb(240, 100, 100) : Color.FromArgb(180, 40, 40);   // red
-                lblStatus.Text = failMsg;
+                if (!RequireInterface()) return;
+                string alias = GetSelectedAlias();
+                string before = CaptureAdapterState(alias);
+                SetBusy("Returning to DHCP...");
+                bool ok = InvokeDhcp();
+                EndBusy(ok, "Returned to DHCP",
+                            "Failed to return to DHCP");
+                LogAdapterDiff("Return", before, CaptureAdapterState(alias));
             }
         }
 
@@ -8614,12 +8765,7 @@ namespace IPbind
             combo.DrawItem += DrawAdapterItem;
             combo.DropDown += delegate { combo.Invalidate(); };
             combo.DropDownClosed += delegate { combo.Invalidate(); };
-            combo.SelectedIndexChanged += delegate
-            {
-                string a = GetSelectedAlias();
-                if (a != null) { SaveAdapter(a); Log("Interface set to '" + a + "' (remembered)."); }
-                RefreshKeepDhcp(a);
-            };
+            combo.SelectedIndexChanged += OnAdapterChanged;
             Controls.Add(combo);
 
             // Keep DHCP and Gateway support share one row above Refresh, 28 px apart
@@ -8765,19 +8911,7 @@ namespace IPbind
             btnBind.ForeColor = Color.White;
             btnBind.FlatStyle = FlatStyle.Flat;
             btnBind.FlatAppearance.BorderSize = 0;
-            btnBind.Click += delegate
-            {
-                using (DebugLog.Time("Apply"))
-                {
-                    string alias = GetSelectedAlias();
-                    string before = CaptureAdapterState(alias);
-                    SetBusy("Applying static IPs...");
-                    bool ok = InvokeBind();
-                    EndBusy(ok, "Static IPs applied",
-                                "Failed to apply static IPs");
-                    LogAdapterDiff("Apply", before, CaptureAdapterState(alias));
-                }
-            };
+            btnBind.Click += delegate { OnApply(); };
             Controls.Add(btnBind);
 
             btnDhcp = MakeButton(UiCopy.DhcpButton, 285, 406, 255, 60);
@@ -8786,19 +8920,7 @@ namespace IPbind
             btnDhcp.ForeColor = Color.White;
             btnDhcp.FlatStyle = FlatStyle.Flat;
             btnDhcp.FlatAppearance.BorderSize = 0;
-            btnDhcp.Click += delegate
-            {
-                using (DebugLog.Time("Return to DHCP"))
-                {
-                    string alias = GetSelectedAlias();
-                    string before = CaptureAdapterState(alias);
-                    SetBusy("Returning to DHCP...");
-                    bool ok = InvokeDhcp();
-                    EndBusy(ok, "Returned to DHCP",
-                                "Failed to return to DHCP");
-                    LogAdapterDiff("Return", before, CaptureAdapterState(alias));
-                }
-            };
+            btnDhcp.Click += delegate { OnReturnToDhcp(); };
             Controls.Add(btnDhcp);
 
             lblStatus = new Label();

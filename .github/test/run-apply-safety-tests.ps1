@@ -145,7 +145,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Upgrade-uninstaller unit tests failed' }
 # 2.3.148: title bars use each window's BackColor (active and inactive); the
 # Before you start dialog has its own title; Apply uses exactly the textbox and
 # Keep DHCP removes leftover default-list addresses that no record covers.
-foreach ($t in 'TitleBarTest', 'ApplyListTest') {
+# 2.3.149: remembered adapter survives a USB port change and is never silently swapped.
+foreach ($t in 'TitleBarTest', 'ApplyListTest', 'AdapterMemoryTest') {
   $out = "$($t.ToLower())s.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" "/main:IPbindTest.$t" `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
