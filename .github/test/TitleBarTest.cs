@@ -87,6 +87,11 @@ namespace IPbindTest
                     CheckForm("Before you start", reminder);
                 }
 
+                using (Form missing = (Form)Activator.CreateInstance(
+                    typeof(IPbind.MainForm).Assembly.GetType("IPbind.AdapterMissingForm"), F, null,
+                    new object[] { owner, true, 1f, "Ethernet 9" }, null))
+                    CheckForm("Adapter not connected", missing);
+
                 // MainForm themes itself after its handle exists (ApplyDark), so the
                 // caption must follow later BackColor changes too.
                 using (Form plain = new Form())
