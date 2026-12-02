@@ -15,6 +15,14 @@
 //  - ticking the box writes adapter-popup-off.txt; with that file the popup is
 //    suppressed but the WARN line still appears;
 //  - the dialog's check box caption uses the same font as its message.
+// 2.3.151 (Andy, Dec 1 2026): adapter.txt may hold a third line, desc=<Windows
+// NetworkInterface.Description> (sanitized to a single line). Old name-only and
+// name+mac files still read. A name or MAC match rewrites the file when the
+// stored description is missing or different. The popup and the console WARN
+// share AdapterMemory.MissingMessage:
+//   name+desc+mac: '<name>' (<desc>, MAC AA-BB-CC-DD-EE-FF)
+//   name+mac:      '<name>' (MAC AA-BB-CC-DD-EE-FF)
+//   name only:     '<name>' (also when the MAC is missing, even if a desc exists)
 using System;
 using System.Drawing;
 using System.Collections;
@@ -41,9 +49,14 @@ namespace IPbindTest
 
         static object Ad(string name, string mac, string status)
         {
+            return Ad(name, mac, status, "Test adapter");
+        }
+
+        static object Ad(string name, string mac, string status, string desc)
+        {
             object a = Activator.CreateInstance(AdT);
             AdT.GetField("Name", F).SetValue(a, name);
-            AdT.GetField("Description", F).SetValue(a, "Test adapter");
+            AdT.GetField("Description", F).SetValue(a, desc);
             AdT.GetField("Status", F).SetValue(a, status);
             FieldInfo m = AdT.GetField("Mac", F);
             if (m != null) m.SetValue(a, mac);
@@ -71,10 +84,10 @@ namespace IPbindTest
         static string[] Parse(string text)
         {
             MethodInfo m = MemT == null ? null : MemT.GetMethod("Parse", F);
-            if (m == null) return new string[] { "(missing)", "(missing)" };
-            object[] args = new object[] { text, null, null };
+            if (m == null) return new string[] { "(missing)", "(missing)", "(missing)" };
+            object[] args = new object[] { text, null, null, null };
             m.Invoke(null, args);
-            return new string[] { (string)args[1], (string)args[2] };
+            return new string[] { (string)args[1], (string)args[2], (string)args[3] };
         }
 
         static string Call(string method, params object[] args)
@@ -94,20 +107,48 @@ namespace IPbindTest
             Expect(AdT.GetField("Mac", F) != null, "Adapter records its MAC address");
 
             string[] p = Parse("Ethernet 3");
-            Expect(p[0] == "Ethernet 3" && p[1] == null, "old name-only adapter.txt still reads");
+            Expect(p[0] == "Ethernet 3" && p[1] == null && p[2] == null, "old name-only adapter.txt still reads");
             p = Parse("Ethernet 3\r\nmac=" + MacA + "\r\n");
-            Expect(p[0] == "Ethernet 3" && p[1] == MacA, "name + mac file reads");
+            Expect(p[0] == "Ethernet 3" && p[1] == MacA && p[2] == null, "legacy name + mac file still reads");
             p = Parse("  Ethernet 3  \nmac=00-11-22-33-44-55");
-            Expect(p[0] == "Ethernet 3" && p[1] == MacA, "padding and dashed MAC are tidied");
+            Expect(p[0] == "Ethernet 3" && p[1] == MacA && p[2] == null, "padding and dashed MAC are tidied");
             p = Parse("");
-            Expect(string.IsNullOrEmpty(p[0]) && p[1] == null, "empty file means nothing saved");
-            string f = Call("Format", "Ethernet 3", MacA);
+            Expect(string.IsNullOrEmpty(p[0]) && p[1] == null && p[2] == null, "empty file means nothing saved");
+            string f = Call("Format", "Ethernet 3", MacA, null);
             p = Parse(f);
-            Expect(p[0] == "Ethernet 3" && p[1] == MacA, "Format then Parse round-trips");
-            Expect(Call("Format", "Ethernet 3", null).Trim() == "Ethernet 3", "no MAC writes the name only");
+            Expect(p[0] == "Ethernet 3" && p[1] == MacA && p[2] == null, "Format then Parse round-trips without a desc");
+            Expect(Call("Format", "Ethernet 3", null, null).Trim() == "Ethernet 3", "no MAC and no desc writes the name only");
+            const string DescA = "Intel(R) I210 Gigabit Network Connection";
+            string f3 = Call("Format", "Ethernet 3", MacA, DescA);
+            p = Parse(f3);
+            Expect(p[0] == "Ethernet 3" && p[1] == MacA && p[2] == DescA, "name + mac + desc file round-trips");
+            Expect(f3.Contains("mac=" + MacA) && f3.Contains("desc=" + DescA), "Format writes mac= and desc= lines");
+            p = Parse("Ethernet 3\r\nmac=" + MacA + "\r\ndesc=" + DescA);
+            Expect(p[0] == "Ethernet 3" && p[1] == MacA && p[2] == DescA, "3-line file reads in name, mac, desc order");
+            p = Parse("Ethernet 3\ndesc=" + DescA + "\nmac=00-11-22-33-44-55");
+            Expect(p[0] == "Ethernet 3" && p[1] == MacA && p[2] == DescA, "desc= before mac= still reads");
+            p = Parse("Ethernet 3\ndesc=Realtek\r\n  USB GbE \n Family Controller");
+            Expect(p[0] == "Ethernet 3" && p[2] == "Realtek", "desc is a single line; leftover lines are not joined");
+            Expect(Call("SanitizeDesc", "Realtek\r\nUSB\tGbE  Family  Controller") == "Realtek USB GbE Family Controller",
+                "SanitizeDesc collapses breaks and spaces to one line");
+            Expect(Call("SanitizeDesc", "  \r\n\t  ") == null, "SanitizeDesc of only whitespace is empty");
+            Expect(Call("SanitizeDesc", DescA) == DescA, "SanitizeDesc keeps (R) in the Windows description");
+            Expect(Call("DisplayMac", "00:11:22:33:44:55") == "00-11-22-33-44-55", "DisplayMac is AA-BB-CC-DD-EE-FF");
             Expect(Call("NormalizeMac", "00:11:22:33:44:55") == MacA, "NormalizeMac strips separators");
             Expect(Call("NormalizeMac", "000000000000") == null, "all-zero MAC is not an identity");
             Expect(Call("NormalizeMac", "1234") == null, "short MAC is not an identity");
+
+            string both = Call("MissingMessage", "Ethernet 9", DescA, MacA);
+            string expectBoth = "The remembered adapter 'Ethernet 9' (" + DescA + ", MAC 00-11-22-33-44-55) isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.";
+            Expect(both == expectBoth, "MissingMessage with name, desc and MAC (got '" + both + "')");
+            string macOnly = Call("MissingMessage", "Ethernet 9", null, MacA);
+            string expectMac = "The remembered adapter 'Ethernet 9' (MAC 00-11-22-33-44-55) isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.";
+            Expect(macOnly == expectMac, "MissingMessage with name and MAC, no desc (got '" + macOnly + "')");
+            string nameOnly = Call("MissingMessage", "Ethernet 9", null, null);
+            string expectName = "The remembered adapter 'Ethernet 9' isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.";
+            Expect(nameOnly == expectName, "MissingMessage with name only (got '" + nameOnly + "')");
+            string descNoMac = Call("MissingMessage", "Ethernet 9", DescA, null);
+            Expect(descNoMac == nameOnly, "MissingMessage with desc but no MAC is just the name (got '" + descNoMac + "')");
 
             string r;
             IList list = List(Ad("Ethernet", MacB, "Up"), Ad("Ethernet 4", MacA, "Up"), Ad("Wi-Fi", MacC, "Up"));
@@ -187,7 +228,8 @@ namespace IPbindTest
                 sel.Invoke(f1, null);
                 Expect(combo.SelectedIndex == -1, "missing adapter: nothing is selected (index " + combo.SelectedIndex + ")");
                 Expect(FileText(d1) == before, "missing adapter: adapter.txt is not overwritten");
-                Expect(console.Text.Contains("The remembered adapter 'Ethernet 9' isn't connected. Plug it in and click Refresh, or pick an interface."),
+                string missingWarn = Call("MissingMessage", "Ethernet 9", null, MacA);
+                Expect(console.Text.Contains(missingWarn),
                     "missing adapter: WARN line in the log");
                 Expect(console.Text.Contains("WARN"), "missing adapter: logged as WARN");
 
@@ -233,13 +275,38 @@ namespace IPbindTest
                 Expect(status.Text == "Failed to apply static IPs" && status.ForeColor.ToArgb() == err.ToArgb(),
                     "a real failure still shows red 'Failed to apply static IPs'");
 
-                // 3. exact name match selects it and does not rewrite the file.
+                // 3. exact name match selects it. A name-only or name+mac file
+                // is rewritten with the live description (and MAC). A complete
+                // matching file is left alone.
                 string d2 = Path.Combine(root, "name"); Directory.CreateDirectory(d2);
                 IList l2 = List(Ad("Ethernet", MacB, "Up"), Ad("Ethernet 4", MacA, "Up"));
                 object f2 = NewForm(d2, "Ethernet 4", l2, out combo, out console);
                 sel.Invoke(f2, null);
                 Expect(combo.SelectedIndex == 1, "name match selects it");
-                Expect(FileText(d2) == "Ethernet 4", "name match does not rewrite adapter.txt");
+                string[] bf = Parse(FileText(d2));
+                Expect(bf[0] == "Ethernet 4" && bf[1] == MacA && bf[2] == "Test adapter",
+                    "name match backfills mac + desc onto a name-only file");
+
+                string d2b = Path.Combine(root, "name-mac"); Directory.CreateDirectory(d2b);
+                object f2b = NewForm(d2b, "Ethernet 4\r\nmac=" + MacA, l2, out combo, out console);
+                sel.Invoke(f2b, null);
+                bf = Parse(FileText(d2b));
+                Expect(bf[0] == "Ethernet 4" && bf[1] == MacA && bf[2] == "Test adapter",
+                    "name match backfills desc onto a name+mac file and keeps the MAC");
+
+                string complete = Call("Format", "Ethernet 4", MacA, "Test adapter");
+                string d2c = Path.Combine(root, "name-complete"); Directory.CreateDirectory(d2c);
+                object f2c = NewForm(d2c, complete, l2, out combo, out console);
+                string beforeComplete = FileText(d2c);
+                sel.Invoke(f2c, null);
+                Expect(FileText(d2c) == beforeComplete, "name match does not rewrite adapter.txt when name, mac and desc already match");
+
+                string d2d = Path.Combine(root, "name-stale-desc"); Directory.CreateDirectory(d2d);
+                object f2d = NewForm(d2d, Call("Format", "Ethernet 4", MacA, "Old description"), l2, out combo, out console);
+                sel.Invoke(f2d, null);
+                bf = Parse(FileText(d2d));
+                Expect(bf[0] == "Ethernet 4" && bf[1] == MacA && bf[2] == "Test adapter",
+                    "name match rewrites a stored description that no longer matches");
 
                 // 4. renamed adapter: MAC match selects it, logs OK, saves the new name.
                 string d3 = Path.Combine(root, "mac"); Directory.CreateDirectory(d3);
@@ -248,7 +315,7 @@ namespace IPbindTest
                 sel.Invoke(f3, null);
                 Expect(combo.SelectedIndex == 1, "MAC match selects the renamed adapter");
                 string[] sv = Parse(FileText(d3));
-                Expect(sv[0] == "Ethernet 4" && sv[1] == MacA, "MAC match saves the new name and keeps the MAC");
+                Expect(sv[0] == "Ethernet 4" && sv[1] == MacA && sv[2] == "Test adapter", "MAC match saves the new name, keeps the MAC, and writes the desc");
                 Expect(console.Text.Contains("Ethernet 3") && console.Text.Contains("Ethernet 4") && console.Text.Contains("new name"),
                     "MAC match logs the old and new names");
 
@@ -263,7 +330,7 @@ namespace IPbindTest
                 // 6. a user selection saves name + MAC.
                 combo.SelectedIndex = 0;
                 sv = Parse(FileText(d4));
-                Expect(sv[0] == "A" && sv[1] == MacA, "a user selection saves the name and MAC");
+                Expect(sv[0] == "A" && sv[1] == MacA && sv[2] == "Test adapter", "a user selection saves the name, MAC and desc");
                 Expect(console.Text.Contains("Interface set to 'A' (remembered)."), "a user selection logs 'Interface set to'");
 
                 // 7. Refresh re-runs the same logic: plug the adapter back in, Refresh finds it.
@@ -310,7 +377,7 @@ namespace IPbindTest
             try
             {
                 ComboBox combo; Control console;
-                string warnLine = "The remembered adapter 'Ethernet 9' isn't connected. Plug it in and click Refresh, or pick an interface.";
+                string warnLine = Call("MissingMessage", "Ethernet 9", null, MacA);
 
                 // A. missing: popup once at launch, never again on Refresh / Show all.
                 string dA = Path.Combine(root, "a"); Directory.CreateDirectory(dA);
@@ -323,7 +390,7 @@ namespace IPbindTest
                 sel.Invoke(fA, null);
                 Expect(hookCalls.Count == 0, "popup: nothing shown while the window is still loading (" + hookCalls.Count + ")");
                 showA.Invoke(fA, null);   // what OnShown does
-                Expect(hookCalls.Count == 1 && hookCalls[0] == "Ethernet 9", "popup: shown once at launch with the remembered name");
+                Expect(hookCalls.Count == 1 && hookCalls[0] == warnLine, "popup: shown once at launch with the missing-adapter message");
                 sel.Invoke(fA, null); showA.Invoke(fA, null);   // Refresh, still missing
                 sel.Invoke(fA, null); showA.Invoke(fA, null);   // Refresh again / Show all
                 Expect(hookCalls.Count == 1, "popup: Refresh while still missing does not pop it again (" + hookCalls.Count + ")");
@@ -364,7 +431,7 @@ namespace IPbindTest
                 Expect(hookCalls.Count == 1, "suppress: popup shown the first time");
                 Expect(Exists(dE), "suppress: ticking the box writes adapter-popup-off.txt next to adapter.txt");
                 string[] av = Parse(FileText(dE));
-                Expect(av[0] == "Ethernet 9" && av[1] == MacA, "suppress: adapter.txt is untouched");
+                Expect(av[0] == "Ethernet 9" && av[1] == MacA && av[2] == null, "suppress: adapter.txt is untouched");
                 object fE2 = NewForm(dE, null, List(Ad("Ethernet", MacB, "Up")), out combo, out console);   // relaunch, same folder
                 MethodInfo showE2 = WirePopup(fE2);
                 hookCalls = new List<string>(); hookTick = false;
@@ -388,13 +455,13 @@ namespace IPbindTest
                 // G. the dialog itself: text, default state, and one font for message and check box caption.
                 if (dlg != null)
                     using (Form owner = new Form())
-                    using (Form d = (Form)Activator.CreateInstance(dlg, F, null, new object[] { owner, true, 1f, "Ethernet 9" }, null))
+                    using (Form d = (Form)Activator.CreateInstance(dlg, F, null, new object[] { owner, true, 1f, "Ethernet 9", null, null }, null))
                     {
                         Label msg = (Label)dlg.GetField("message", F).GetValue(d);
                         Label cap = (Label)dlg.GetField("dontRemindLabel", F).GetValue(d);
                         CheckBox box = (CheckBox)dlg.GetField("dontRemindBox", F).GetValue(d);
-                        Expect(msg.Text == "The remembered adapter 'Ethernet 9' isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.",
-                            "dialog text (got '" + msg.Text + "')");
+                        Expect(msg.Text == Call("MissingMessage", "Ethernet 9", null, null),
+                            "dialog text for name only (got '" + msg.Text + "')");
                         Expect(cap.Text == "Don\u2019t remind me again", "dialog check box caption (got '" + cap.Text + "')");
                         Expect(!box.Checked, "dialog check box starts unticked");
                         Expect(cap.Font.Name == msg.Font.Name && cap.Font.Size == msg.Font.Size && cap.Font.Style == msg.Font.Style,
@@ -402,6 +469,14 @@ namespace IPbindTest
                         Expect(cap.ForeColor == msg.ForeColor, "dialog: check box caption color matches the message color");
                         Expect(d.Text == IPbind.BuildInfo.AppName + " - Adapter not connected", "dialog title (got '" + d.Text + "')");
                         Expect(d.AcceptButton != null && d.CancelButton != null, "dialog: Enter and Esc both close it");
+                    }
+                if (dlg != null)
+                    using (Form owner2 = new Form())
+                    using (Form d2 = (Form)Activator.CreateInstance(dlg, F, null, new object[] { owner2, true, 1f, "Ethernet 9", "Realtek USB GbE Family Controller", MacA }, null))
+                    {
+                        Label msg2 = (Label)dlg.GetField("message", F).GetValue(d2);
+                        Expect(msg2.Text == Call("MissingMessage", "Ethernet 9", "Realtek USB GbE Family Controller", MacA),
+                            "dialog text for name, desc and MAC (got '" + msg2.Text + "')");
                     }
             }
             finally { try { Directory.Delete(root, true); } catch { } }

@@ -980,10 +980,12 @@ namespace IPbind
     }
 
     // The remembered adapter (adapter.txt): line 1 is the Windows connection
-    // name, line 2 is "mac=<12 hex>". Old files hold only the name. A USB
-    // Ethernet adapter moved to another port can come back under a new name
-    // ("Ethernet 4"), so the MAC is the backup way to find it. Pure and
-    // testable; MainForm does the selecting, saving and logging.
+    // name, line 2 is "mac=<12 hex>", line 3 is "desc=<Windows description>".
+    // Old files may hold only the name, or name + mac. A USB Ethernet adapter
+    // moved to another port can come back under a new name ("Ethernet 4"), so
+    // the MAC is the backup way to find it. The description is only for the
+    // missing-adapter message; it is never used to match. Pure and testable;
+    // MainForm does the selecting, saving and logging.
     internal static class AdapterMemory
     {
         public static string NormalizeMac(string mac)
@@ -997,15 +999,45 @@ namespace IPbind
             return m;
         }
 
-        public static string Format(string name, string mac)
+        // AA-BB-CC-DD-EE-FF, or null when the MAC is not a usable identity.
+        public static string DisplayMac(string mac)
         {
             string m = NormalizeMac(mac);
-            return m == null ? name : name + Environment.NewLine + "mac=" + m;
+            if (m == null) return null;
+            return m.Substring(0, 2) + "-" + m.Substring(2, 2) + "-" + m.Substring(4, 2)
+                + "-" + m.Substring(6, 2) + "-" + m.Substring(8, 2) + "-" + m.Substring(10, 2);
         }
 
-        public static void Parse(string text, out string name, out string mac)
+        // Single-line form of NetworkInterface.Description for adapter.txt.
+        // Control characters and line breaks become spaces; empty after tidy is
+        // stored as no desc line. This is not AdapterDisplay.CleanDescription
+        // (that strips (R)/(TM) for the dropdown only).
+        public static string SanitizeDesc(string desc)
         {
-            name = null; mac = null;
+            if (string.IsNullOrEmpty(desc)) return null;
+            StringBuilder sb = new StringBuilder();
+            foreach (char c in desc)
+            {
+                if (c == '\r' || c == '\n' || c == '\t') sb.Append(' ');
+                else if (c >= 32) sb.Append(c);
+            }
+            string s = Regex.Replace(sb.ToString(), @"\s+", " ").Trim();
+            return s.Length == 0 ? null : s;
+        }
+
+        public static string Format(string name, string mac, string desc)
+        {
+            string m = NormalizeMac(mac);
+            string d = SanitizeDesc(desc);
+            string text = name;
+            if (m != null) text += Environment.NewLine + "mac=" + m;
+            if (d != null) text += Environment.NewLine + "desc=" + d;
+            return text;
+        }
+
+        public static void Parse(string text, out string name, out string mac, out string desc)
+        {
+            name = null; mac = null; desc = null;
             if (string.IsNullOrEmpty(text)) return;
             foreach (string raw in text.Split('\n'))
             {
@@ -1014,7 +1046,22 @@ namespace IPbind
                 if (name == null) { name = line; continue; }
                 if (line.StartsWith("mac=", StringComparison.OrdinalIgnoreCase))
                     mac = NormalizeMac(line.Substring(4));
+                else if (line.StartsWith("desc=", StringComparison.OrdinalIgnoreCase))
+                    desc = SanitizeDesc(line.Substring(5));
             }
+        }
+
+        // Popup and console WARN use the same wording. Typographic apostrophe
+        // in "isn't" matches the other IPbind dialogs. A missing description
+        // drops that part; a missing MAC drops the parenthetical altogether.
+        public static string MissingMessage(string name, string desc, string mac)
+        {
+            string d = SanitizeDesc(desc);
+            string m = DisplayMac(mac);
+            string who = "'" + name + "'";
+            if (m != null)
+                who += d != null ? " (" + d + ", MAC " + m + ")" : " (MAC " + m + ")";
+            return "The remembered adapter " + who + " isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.";
         }
 
         // Returns the index to select, or -1 for nothing. reason: "name", "mac",
@@ -4455,12 +4502,17 @@ namespace IPbind
 
         public bool DontRemindAgain { get { return dontRemindBox.Checked; } }
 
-        public static string MessageFor(string adapterName)
+        public static string MessageFor(string name, string desc, string mac)
         {
-            return "The remembered adapter '" + adapterName + "' isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.";
+            return AdapterMemory.MissingMessage(name, desc, mac);
         }
 
-        public AdapterMissingForm(Form owner, bool dark, float scale, string adapterName)
+        public AdapterMissingForm(Form owner, bool dark, float scale, string name, string desc, string mac)
+            : this(owner, dark, scale, MessageFor(name, desc, mac)) { }
+
+        // `text` is the already-built MissingMessage (or any body string). The
+        // four-argument form is also what TitleBarTest constructs.
+        public AdapterMissingForm(Form owner, bool dark, float scale, string text)
         {
             DebugLog.WatchForm(this);
             this.dark = dark;
@@ -4499,7 +4551,7 @@ namespace IPbind
             title = MakeLabel();
             title.Text = "Adapter not connected";
             message = MakeLabel();
-            message.Text = MessageFor(adapterName);
+            message.Text = text;
             Controls.Add(title);
             Controls.Add(message);
 
@@ -6916,7 +6968,7 @@ namespace IPbind
             Log("Restored defaults (added " + added + " missing; kept custom entries).", "OK");
         }
 
-        void SaveAdapter(string name, string mac) { EnsureAppDir(); File.WriteAllText(AdapterFile, AdapterMemory.Format(name, mac)); DebugLog.LogSettingsFile(AdapterFile, "save-adapter"); }
+        void SaveAdapter(string name, string mac, string desc) { EnsureAppDir(); File.WriteAllText(AdapterFile, AdapterMemory.Format(name, mac, desc)); DebugLog.LogSettingsFile(AdapterFile, "save-adapter"); }
         string GetSavedAdapterText() { return File.Exists(AdapterFile) ? File.ReadAllText(AdapterFile) : null; }
 
         static string SafeMac(NetworkInterface ni)
@@ -7230,15 +7282,17 @@ namespace IPbind
         }
 
         // Picks the remembered adapter after the list is (re)built, without
-        // saving anything unless a MAC re-match finds it under a new name. A
+        // saving anything unless a MAC re-match finds it under a new name, or
+        // the stored description is missing or has changed (then the file is
+        // rewritten with the same name, MAC and current description). A
         // remembered adapter that is not here selects nothing (Apply refuses)
         // and adapter.txt stays as it was, so plugging it in and clicking
         // Refresh still finds it. Only a first run guesses.
         bool selectingRemembered;
         void SelectRemembered()
         {
-            string savedName, savedMac, reason;
-            AdapterMemory.Parse(GetSavedAdapterText(), out savedName, out savedMac);
+            string savedName, savedMac, savedDesc, reason;
+            AdapterMemory.Parse(GetSavedAdapterText(), out savedName, out savedMac, out savedDesc);
             int idx = AdapterMemory.Resolve(savedName, savedMac, adapters, out reason);
             selectingRemembered = true;
             try { combo.SelectedIndex = idx; }
@@ -7248,28 +7302,37 @@ namespace IPbind
                 RefreshKeepDhcp(null);
                 if (reason == "missing")
                 {
-                    Log("The remembered adapter '" + savedName + "' isn't connected. Plug it in and click Refresh, or pick an interface.", "WARN");
-                    if (!launchAdapterPopupHandled) pendingMissingAdapter = savedName;
+                    string warn = AdapterMemory.MissingMessage(savedName, savedDesc, savedMac);
+                    Log(warn, "WARN");
+                    if (!launchAdapterPopupHandled) pendingMissingAdapter = warn;
                 }
                 return;
             }
             Adapter chosen = adapters[idx];
-            if (reason == "name") Log("Interface set to '" + chosen.Name + "' (remembered).");
-            else if (reason == "mac")
+            if (reason == "mac")
             {
-                SaveAdapter(chosen.Name, chosen.Mac);
+                SaveAdapter(chosen.Name, chosen.Mac, chosen.Description);
                 Log("Found your remembered adapter under its new name '" + chosen.Name + "' (was '" + savedName + "'). Selected it.", "OK");
             }
-            else Log("Interface set to '" + chosen.Name + "'.");
+            else
+            {
+                if (reason == "name")
+                {
+                    Log("Interface set to '" + chosen.Name + "' (remembered).");
+                    if (AdapterMemory.SanitizeDesc(savedDesc) != AdapterMemory.SanitizeDesc(chosen.Description))
+                        SaveAdapter(chosen.Name, chosen.Mac, chosen.Description);
+                }
+                else Log("Interface set to '" + chosen.Name + "'.");
+            }
         }
 
-        // Launch popup for a missing remembered adapter. SelectRemembered only
-        // records the name (the WARN line is always logged there); the popup is
-        // shown at most once per launch, from OnShown after the Return-to-DHCP
-        // reminder, so Refresh and Show all never re-pop it. A user who ticked
-        // "Don't remind me again" has adapter-popup-off.txt, which suppresses the
-        // popup but never the WARN line. Tests replace the real dialog through
-        // AdapterMissingPrompt (name -> "don't remind me again" ticked).
+        // Launch popup for a missing remembered adapter. SelectRemembered logs
+        // the WARN and records the same message; the popup is shown at most once
+        // per launch, from OnShown after the Return-to-DHCP reminder, so Refresh
+        // and Show all never re-pop it. A user who ticked "Don't remind me again"
+        // has adapter-popup-off.txt, which suppresses the popup but never the
+        // WARN line. Tests replace the real dialog through AdapterMissingPrompt
+        // (message -> "don't remind me again" ticked).
         string pendingMissingAdapter;
         bool launchAdapterPopupHandled;
         internal Func<string, bool> AdapterMissingPrompt = null;
@@ -7277,14 +7340,14 @@ namespace IPbind
         void ShowAdapterMissingPopupIfNeeded()
         {
             launchAdapterPopupHandled = true;
-            string name = pendingMissingAdapter;
+            string message = pendingMissingAdapter;
             pendingMissingAdapter = null;
-            if (name == null) return;
+            if (message == null) return;
             try { if (File.Exists(AdapterPopupOffFile)) return; } catch { }
             bool dontRemind;
-            if (AdapterMissingPrompt != null) dontRemind = AdapterMissingPrompt(name);
+            if (AdapterMissingPrompt != null) dontRemind = AdapterMissingPrompt(message);
             else
-                using (AdapterMissingForm popup = new AdapterMissingForm(this, dark, sc, name))
+                using (AdapterMissingForm popup = new AdapterMissingForm(this, dark, sc, message))
                 {
                     popup.ShowDialog(this);
                     dontRemind = popup.DontRemindAgain;
@@ -7307,7 +7370,7 @@ namespace IPbind
             string a = GetSelectedAlias();
             if (a != null && !selectingRemembered)
             {
-                SaveAdapter(a, adapters[combo.SelectedIndex].Mac);
+                SaveAdapter(a, adapters[combo.SelectedIndex].Mac, adapters[combo.SelectedIndex].Description);
                 Log("Interface set to '" + a + "' (remembered).");
             }
             RefreshKeepDhcp(a);
