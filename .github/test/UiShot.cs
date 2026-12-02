@@ -293,7 +293,7 @@ namespace IPbindTest
                 string updateFile = Path.Combine(Path.GetTempPath(), "ipb-rtrip-update-check.txt");
                 File.WriteAllText(updateFile, "auto");
                 Form f = which == "popup" ? (Form)new IPbind.DhcpReminderForm(owner, true, 2f)
-                    : new IPbind.AboutForm(owner, true, 2f, updateFile);
+                    : new IPbind.AboutForm(owner, true, 2f, updateFile, AboutPopupFile);
                 IPbind.PerMonitorDialog d = (IPbind.PerMonitorDialog)f;
                 d.SimulatedWorkArea = large;
                 f.StartPosition = FormStartPosition.Manual;
@@ -378,7 +378,7 @@ namespace IPbindTest
                 string updateFile = Path.Combine(Path.GetTempPath(), "ipb-sim-update-check.txt");
                 File.WriteAllText(updateFile, "auto");
                 Form f = which == "popup" ? (Form)new IPbind.DhcpReminderForm(owner, true, 1.5f)
-                    : new IPbind.AboutForm(owner, true, 1.5f, updateFile);
+                    : new IPbind.AboutForm(owner, true, 1.5f, updateFile, AboutPopupFile);
                 f.StartPosition = FormStartPosition.Manual; f.Location = new Point(10, 10);
                 f.Show(owner); Pump(600);
                 PrepareChecked(f);
@@ -433,7 +433,7 @@ namespace IPbindTest
                 string updateFile = Path.Combine(Path.GetTempPath(), "ipb-real-update-check.txt");
                 File.WriteAllText(updateFile, "auto");
                 Form f = which == "popup" ? (Form)new IPbind.DhcpReminderForm(owner, true, sc)
-                    : new IPbind.AboutForm(owner, true, sc, updateFile);
+                    : new IPbind.AboutForm(owner, true, sc, updateFile, AboutPopupFile);
                 f.StartPosition = FormStartPosition.CenterScreen;
                 f.Show(owner); Pump(1200);
                 PrepareChecked(f);
@@ -530,7 +530,7 @@ namespace IPbindTest
         {
             Form owner = new Form(); owner.ShowInTaskbar = false; owner.StartPosition = FormStartPosition.Manual;
             owner.Location = new Point(40, 40); owner.Size = new Size(800, 700); owner.Show();
-            IPbind.AboutForm f = new IPbind.AboutForm(owner, dark, scale, Path.Combine(Path.GetTempPath(), "ipb-about-update-check.txt"));
+            IPbind.AboutForm f = new IPbind.AboutForm(owner, dark, scale, Path.Combine(Path.GetTempPath(), "ipb-about-update-check.txt"), AboutPopupFile);
             f.StartPosition = FormStartPosition.Manual; f.Location = new Point(0, 0);
             List<string> lines = new List<string>();
             int rc = 0;
@@ -1323,7 +1323,7 @@ namespace IPbindTest
             Form popup = new IPbind.DhcpReminderForm(main, true, 1f);
             popup.StartPosition = FormStartPosition.Manual; popup.Location = new Point(60, 60);
             popup.Show(main); Pump(600);
-            Form about = new IPbind.AboutForm(main, true, 1f, Path.Combine(Path.GetTempPath(), "ipb-icons-update-check.txt"));
+            Form about = new IPbind.AboutForm(main, true, 1f, Path.Combine(Path.GetTempPath(), "ipb-icons-update-check.txt"), AboutPopupFile);
             about.StartPosition = FormStartPosition.Manual; about.Location = new Point(100, 100);
             about.Show(main); Pump(600);
             foreach (Form f in new Form[] { main, popup, about })
@@ -1447,7 +1447,7 @@ namespace IPbindTest
             foreach (string start in new string[] { "manual", "auto" })
             {
                 File.WriteAllText(file, start);
-                IPbind.AboutForm f = new IPbind.AboutForm(owner, true, 1f, file);
+                IPbind.AboutForm f = new IPbind.AboutForm(owner, true, 1f, file, AboutPopupFile);
                 f.StartPosition = FormStartPosition.Manual; f.Location = new Point(60, 60);
                 f.Show(owner); Pump(800);
                 CheckBox lc = (CheckBox)typeof(IPbind.AboutForm).GetField("launchCheckBox", F).GetValue(f);
@@ -1522,6 +1522,9 @@ namespace IPbindTest
         }
 
 
+        // 2.3.152: About gets the adapter-popup file so its second check box row is laid out and checked.
+        static readonly string AboutPopupFile = Path.Combine(Path.GetTempPath(), "ipb-about-adapter-popup-off.txt");
+
         static int CheckAboutGaps(IPbind.AboutForm f, List<string> lines, float scale)
         {
             int slop = 1;
@@ -1530,6 +1533,10 @@ namespace IPbindTest
             Label credit = (Label)typeof(IPbind.AboutForm).GetField("creditLink", F).GetValue(f);
             Label lic = (Label)typeof(IPbind.AboutForm).GetField("licenseLink", F).GetValue(f);
             Label cap = (Label)typeof(IPbind.AboutForm).GetField("launchCheckLabel", F).GetValue(f);
+            // 2.3.152: the "Show the missing-adapter popup at launch" row sits under
+            // the update row; the privacy gap is measured from the last row.
+            Label popupCap = (Label)typeof(IPbind.AboutForm).GetField("popupCheckLabel", F).GetValue(f);
+            Label lastCap = popupCap != null && popupCap.Visible ? popupCap : cap;
             Label status = (Label)typeof(IPbind.AboutForm).GetField("statusLabel", F).GetValue(f);
             Label priv = (Label)typeof(IPbind.AboutForm).GetField("privacyLabel", F).GetValue(f);
             Panel footer = (Panel)typeof(IPbind.AboutForm).GetField("footer", F).GetValue(f);
@@ -1537,7 +1544,7 @@ namespace IPbindTest
                 credit.Top - tagline.Bottom,
                 lic.Top - credit.Bottom,
                 cap.Top - lic.Bottom,
-                priv.Top - (status.Visible ? status.Bottom : cap.Bottom),
+                priv.Top - (status.Visible ? status.Bottom : lastCap.Bottom),
                 footer.Top - priv.Bottom
             };
             int[] want = new int[] {

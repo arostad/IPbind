@@ -43,10 +43,12 @@ using System.Windows.Forms;
 // Build-Exe.ps1. -Channel beta builds the separate "IPbind Beta" app.
 // DisplayVersion is Version plus a trailing "b" in Beta, and every on-screen
 // version in Beta must use it (title bar, About, main-window update text,
-// console, prompts, installer wizard, and Apps & Features). Parsed versions,
-// version.txt, file versions, tags, and updater comparisons stay the numeric
-// Version (strip a trailing b if a display string is parsed). Prod display
-// is unchanged.
+// console, prompts, installer wizard, and Apps & Features). Since 2.3.152 the
+// Beta ProductVersion string, release title, version-b.txt, the v<ver>b tag and
+// the IPbind-Installer-v<ver>b-beta.exe asset carry the b too. File versions
+// stay four numeric integers, and beta/version.txt plus the legacy installer
+// name stay numeric for Beta 2.3.151 and older. Updater comparisons strip a
+// trailing b (VersionText / UpdateChecker.IsNewerVersion). Prod is unchanged.
 
 namespace IPbind
 {
@@ -803,8 +805,8 @@ namespace IPbind
         }
     }
 
-    // Display-only Beta suffix. File versions, version.txt, tags, and compares
-    // stay numeric; strip a trailing "b" before parsing.
+    // Beta "b" suffix. File versions and compares stay numeric; strip a
+    // trailing "b" before parsing (version-b.txt, display strings).
     internal static class VersionText
     {
         public static string Numeric(string version)
@@ -1056,12 +1058,66 @@ namespace IPbind
         // drops that part; a missing MAC drops the parenthetical altogether.
         public static string MissingMessage(string name, string desc, string mac)
         {
+            return "The remembered adapter " + Who(name, desc, mac) + " isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.";
+        }
+
+        // "'<name>' (<desc>, MAC AA-..)", "'<name>' (MAC AA-..)", or just "'<name>'".
+        static string Who(string name, string desc, string mac)
+        {
+            return "'" + name + "'" + Paren(desc, mac, false);
+        }
+
+        // " (<desc>, MAC AA-..)" / " (MAC AA-..)" / "". With alwaysMac, a missing
+        // MAC still prints "MAC unknown" so a conflict line always names both.
+        static string Paren(string desc, string mac, bool alwaysMac)
+        {
             string d = SanitizeDesc(desc);
             string m = DisplayMac(mac);
-            string who = "'" + name + "'";
-            if (m != null)
-                who += d != null ? " (" + d + ", MAC " + m + ")" : " (MAC " + m + ")";
-            return "The remembered adapter " + who + " isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.";
+            if (m == null)
+            {
+                if (!alwaysMac) return "";
+                m = "unknown";
+            }
+            return d != null ? " (" + d + ", MAC " + m + ")" : " (MAC " + m + ")";
+        }
+
+        // 2.3.152 (gilfoyle audit L5): each reason gets its own wording. The popup
+        // and the console WARN always share the text for the same case.
+        // Two or more listed adapters carry the remembered MAC and none has the
+        // remembered name, so IPbind can't tell which one it was.
+        public static string DuplicateMacMessage(string name, string desc, string mac)
+        {
+            return "IPbind didn\u2019t pick the remembered adapter " + Who(name, desc, mac)
+                + " because more than one adapter in the list has that MAC address. Pick the right interface from the list.";
+        }
+
+        // The remembered adapter is on this PC but the wired-only / non-virtual
+        // filter keeps it out of the list.
+        public static string HiddenMessage(string name, string desc, string mac)
+        {
+            return "The remembered adapter " + Who(name, desc, mac)
+                + " is hidden because the list shows only wired, non-virtual adapters. Tick 'Show all adapters' to list it, or pick a different interface.";
+        }
+
+        // M2: the remembered name now belongs to an adapter with a different MAC
+        // and no single adapter has the remembered MAC. Names both MACs.
+        public static string ConflictMessage(string name, string savedDesc, string savedMac, string nowDesc, string nowMac)
+        {
+            return "The name '" + name + "' now belongs to a different adapter" + Paren(nowDesc, nowMac, true)
+                + " than the one IPbind remembers" + Paren(savedDesc, savedMac, true)
+                + ", so nothing was selected. Plug in the remembered adapter and click Refresh, or pick an interface.";
+        }
+
+        // Popup heading (and window title suffix) for each reason.
+        public static string Heading(string reason)
+        {
+            switch (reason)
+            {
+                case "duplicate": return "Adapter MAC is shared";
+                case "hidden": return "Adapter is hidden";
+                case "conflict": return "Adapter has changed";
+                default: return "Adapter not connected";
+            }
         }
 
         // Returns the index to select, or -1 for nothing. reason: "name", "mac",
@@ -1070,25 +1126,52 @@ namespace IPbind
         // remembered: first Up adapter, else the first one).
         public static int Resolve(string savedName, string savedMac, IList<Adapter> adapters, out string reason)
         {
+            return Resolve(savedName, savedMac, adapters, null, out reason);
+        }
+
+        // 2.3.152 reasons when nothing is selected (gilfoyle audit M1, M2, L5):
+        // "missing" (not on this PC as far as IPbind can see), "duplicate" (no name
+        // match and 2+ listed adapters share the MAC), "hidden" (only in `hidden`,
+        // the adapters the wired-only / virtual filter left out), "conflict" (the
+        // name matches an adapter whose MAC differs from the saved one, and no
+        // single listed adapter has the saved MAC). A name match whose MAC differs
+        // never wins: a unique MAC match is preferred ("mac"), else nothing.
+        public static int Resolve(string savedName, string savedMac, IList<Adapter> adapters, IList<Adapter> hidden, out string reason)
+        {
             reason = "missing";
-            if (adapters == null || adapters.Count == 0) return -1;
+            int n = adapters == null ? 0 : adapters.Count;
             if (string.IsNullOrEmpty(savedName))
             {
                 reason = "first-run";
-                for (int i = 0; i < adapters.Count; i++)
+                if (n == 0) return -1;
+                for (int i = 0; i < n; i++)
                     if (adapters[i].Status == "Up") return i;
                 return 0;
             }
-            for (int i = 0; i < adapters.Count; i++)
-                if (adapters[i].Name == savedName) { reason = "name"; return i; }
             string mac = NormalizeMac(savedMac);
+            int macFound = -1, macCount = 0;
             if (mac != null)
+                for (int i = 0; i < n; i++)
+                    if (NormalizeMac(adapters[i].Mac) == mac) { macFound = i; macCount++; }
+            for (int i = 0; i < n; i++)
             {
-                int found = -1, count = 0;
-                for (int i = 0; i < adapters.Count; i++)
-                    if (adapters[i].Mac == mac) { found = i; count++; }
-                if (count == 1) { reason = "mac"; return found; }
+                if (adapters[i].Name != savedName) continue;
+                string here = NormalizeMac(adapters[i].Mac);
+                // Old name-only file, or an adapter with no readable MAC: the name is all we have.
+                if (mac == null || here == null || here == mac) { reason = "name"; return i; }
+                if (macCount == 1) { reason = "mac"; return macFound; }
+                reason = "conflict";
+                return -1;
             }
+            if (macCount == 1) { reason = "mac"; return macFound; }
+            if (macCount > 1) { reason = "duplicate"; return -1; }
+            if (hidden != null)
+                foreach (Adapter h in hidden)
+                    if (h != null && (h.Name == savedName || (mac != null && NormalizeMac(h.Mac) == mac)))
+                    {
+                        reason = "hidden";
+                        return -1;
+                    }
             return -1;
         }
     }
@@ -1142,6 +1225,11 @@ namespace IPbind
         const string ReleaseBaseUrl =
             "https://github.com/arostad/IPbind/releases/download/" + BuildInfo.ReleaseTag + "/";
         const string VersionUrl = ReleaseBaseUrl + "version.txt";
+        // 2.3.152 Beta: the beta release also carries version-b.txt ("2.3.152b").
+        // Beta 2.3.152+ reads it first and falls back to the numeric version.txt,
+        // which stays numeric so 2.3.151 and older (plain Version.TryParse) still
+        // find updates. Prod never reads it.
+        const string VersionBUrl = ReleaseBaseUrl + "version-b.txt";
         const string ExeUrl = ReleaseBaseUrl + "IPbind.exe";
         const string ChecksumUrl = ReleaseBaseUrl + "IPbind.exe.sha256";
         const string ExeFileName = "IPbind.exe";
@@ -1176,14 +1264,36 @@ namespace IPbind
             return InstallerFileName(version, BuildInfo.IsBeta);
         }
 
+        // A Beta version text with the trailing "b" (from version-b.txt) maps to
+        // the b-named installer, IPbind-Installer-v2.3.152b-beta.exe; a numeric one
+        // to the legacy name that 2.3.151 and older download. Prod is always numeric.
         public static string InstallerFileName(string version, bool isBeta)
         {
             Version parsed;
-            if (string.IsNullOrEmpty(version) || !Version.TryParse(version, out parsed))
+            if (string.IsNullOrEmpty(version) || !VersionText.TryParse(version, out parsed))
                 throw new ArgumentException("version");
+            string numeric = VersionText.Numeric(version);
             if (isBeta)
-                return "IPbind-Installer-v" + version + "-beta.exe";
-            return "IPbind-Installer-v" + version + ".exe";
+                return "IPbind-Installer-v" + numeric + (numeric != version ? "b" : "") + "-beta.exe";
+            return "IPbind-Installer-v" + numeric + ".exe";
+        }
+
+        // True when remote is a higher version than current. A trailing "b" on
+        // either side is ignored (2.3.152b vs 2.3.151, 2.3.151b, or 2.3.152).
+        public static bool IsNewerVersion(string remote, string current)
+        {
+            Version r, c;
+            if (!VersionText.TryParse(remote, out r)) return false;
+            if (!VersionText.TryParse(current, out c)) c = new Version(0, 0);
+            return r.CompareTo(c) > 0;
+        }
+
+        // Beta: version-b.txt first, then version.txt. Prod: version.txt.
+        static bool TryReadChannelVersion(out string remoteText, out Version remote, out string error)
+        {
+            if (BuildInfo.IsBeta && TryReadVersion(VersionBUrl, out remoteText, out remote, out error))
+                return true;
+            return TryReadVersion(VersionUrl, out remoteText, out remote, out error);
         }
 
         public static string InstallerUrl(string version)
@@ -1195,7 +1305,7 @@ namespace IPbind
             if (BuildInfo.IsBeta)
                 return ReleaseBaseUrl + fileName;
             return "https://github.com/arostad/IPbind/releases/download/v"
-                + version + "/" + fileName;
+                + VersionText.Numeric(version) + "/" + fileName;
         }
 
         public static bool TryParseChecksum(string text, out string hash)
@@ -1591,12 +1701,9 @@ namespace IPbind
             string error;
             if ((!BuildInfo.IsBeta
                     && TryReadVersion(WorkerVersionUrl, out remoteText, out remote, out error))
-                || TryReadVersion(VersionUrl, out remoteText, out remote, out error))
+                || TryReadChannelVersion(out remoteText, out remote, out error))
             {
-                Version current;
-                if (!Version.TryParse(BuildInfo.Version, out current))
-                    current = new Version(0, 0);
-                bool newer = remote.CompareTo(current) > 0;
+                bool newer = IsNewerVersion(remoteText, BuildInfo.Version);
                 DebugLog.Info("update check current=" + BuildInfo.Version + " remote=" + remoteText
                     + " compare=" + (newer ? "newer" : "same-or-older"));
                 return new UpdateInfo
@@ -1637,7 +1744,7 @@ namespace IPbind
                     string[] lines = body.Trim().Split(new char[] { '\n', '\r' });
                     remoteText = lines[0].Trim();
                     Version parsed;
-                    if (!Version.TryParse(remoteText, out parsed))
+                    if (!VersionText.TryParse(remoteText, out parsed))
                     {
                         error = "Latest version string was not readable.";
                         return false;
@@ -1945,7 +2052,7 @@ namespace IPbind
             string remoteText;
             Version remote;
             string error;
-            if (!TryReadVersion(VersionUrl, out remoteText, out remote, out error)
+            if (!TryReadChannelVersion(out remoteText, out remote, out error)
                 || string.IsNullOrEmpty(remoteText))
             {
                 throw new InvalidOperationException(
@@ -3597,6 +3704,13 @@ namespace IPbind
         readonly LinkLabel licenseLink;
         readonly RoundCheckBox launchCheckBox;
         readonly Label launchCheckLabel;
+        // 2.3.152 (gilfoyle audit L4): turns the missing-adapter launch popup back
+        // on (or off). Ticked = no adapter-popup-off.txt. The console WARN is
+        // logged either way.
+        readonly string adapterPopupOffFile;
+        readonly RoundCheckBox popupCheckBox;
+        readonly Label popupCheckLabel;
+        bool settingPopupCheck;
         readonly Label statusLabel;
         readonly Label privacyLabel;
         readonly Panel footer;
@@ -3619,14 +3733,19 @@ namespace IPbind
         const int GapCreditToLicense = 8;
         const int GapLicenseToCheckbox = 16;
         const int GapCheckboxToStatus = 16;
+        const int GapBetweenCheckboxes = 10;
         const int GapAbovePrivacy = 18;
         const int GapPrivacyToFooter = 20;
         const int FooterPadX = 28, FooterPadTop = 16, FooterPadBot = 18, FooterBtnH = 32;
 
         public AboutForm(Form owner, bool dark, float scale, string updateCheckFile)
+            : this(owner, dark, scale, updateCheckFile, null) { }
+
+        public AboutForm(Form owner, bool dark, float scale, string updateCheckFile, string adapterPopupOffFile)
         {
             DebugLog.WatchForm(this);
             this.updateCheckFile = updateCheckFile;
+            this.adapterPopupOffFile = adapterPopupOffFile;
             this.dark = dark;
             InitScale(scale);
             Text = "About " + BuildInfo.AppName;
@@ -3713,6 +3832,20 @@ namespace IPbind
             launchCheckLabel.Click += delegate { launchCheckBox.Checked = !launchCheckBox.Checked; };
             launchCheckBox.AccessibleName = launchCheckLabel.Text;
 
+            popupCheckBox = new RoundCheckBox();
+            popupCheckBox.UseMnemonic = false;
+            popupCheckBox.AutoSize = false;
+            popupCheckBox.Checked = ReadAdapterPopupEnabled();
+            popupCheckBox.Visible = adapterPopupOffFile != null;
+            popupCheckBox.CheckedChanged += PopupCheckChanged;
+            popupCheckLabel = MakeLabel();
+            popupCheckLabel.Text = PopupCheckCaption;
+            popupCheckLabel.UseMnemonic = false;
+            popupCheckLabel.Cursor = Cursors.Hand;
+            popupCheckLabel.Visible = adapterPopupOffFile != null;
+            popupCheckLabel.Click += delegate { popupCheckBox.Checked = !popupCheckBox.Checked; };
+            popupCheckBox.AccessibleName = popupCheckLabel.Text;
+
             statusLabel = MakeLabel();
             statusLabel.Text = "";
             privacyLabel = MakeLabel();
@@ -3754,6 +3887,8 @@ namespace IPbind
             Controls.Add(licenseLink);
             Controls.Add(launchCheckBox);
             Controls.Add(launchCheckLabel);
+            Controls.Add(popupCheckBox);
+            Controls.Add(popupCheckLabel);
             Controls.Add(statusLabel);
             Controls.Add(privacyLabel);
             Controls.Add(footer);
@@ -3859,16 +3994,22 @@ namespace IPbind
         // TextRenderer as the rest of About (and stays clickable).
         int LayoutLaunchCheck(int x, int y, int textW, int chkBox, Size textNeed)
         {
-            int firstH = MeasureLine(launchCheckLabel.Text ?? "Ag", launchCheckLabel.Font).Height;
+            return LayoutCheckRow(launchCheckBox, launchCheckLabel, x, y, textW, chkBox, textNeed);
+        }
+
+        // One check box row: same glyph size, gap and caption font for every row.
+        int LayoutCheckRow(RoundCheckBox box, Label caption, int x, int y, int textW, int chkBox, Size textNeed)
+        {
+            int firstH = MeasureLine(caption.Text ?? "Ag", caption.Font).Height;
             int rowH = Math.Max(chkBox, textNeed.Height + U(6));
-            launchCheckLabel.Location = new Point(x + chkBox + U(12), y);
-            launchCheckLabel.Size = new Size(textW, rowH);
+            caption.Location = new Point(x + chkBox + U(12), y);
+            caption.Size = new Size(textW, rowH);
             int boxY = y + (firstH - chkBox) / 2;
             int ring = RoundCheckBox.RingFor(sc);
-            launchCheckBox.Size = new Size(chkBox + 2 * ring, chkBox + 2 * ring);
-            launchCheckBox.Location = new Point(x - ring, boxY - ring);
-            launchCheckBox.Visible = true;
-            launchCheckLabel.Visible = true;
+            box.Size = new Size(chkBox + 2 * ring, chkBox + 2 * ring);
+            box.Location = new Point(x - ring, boxY - ring);
+            box.Visible = true;
+            caption.Visible = true;
             return rowH;
         }
 
@@ -3909,6 +4050,15 @@ namespace IPbind
                 launchCheckLabel.ForeColor = fore;
                 launchCheckLabel.BackColor = Color.Transparent;
                 launchCheckBox.AccessibleName = launchCheckLabel.Text;
+                popupCheckBox.Font = fontBody;
+                popupCheckBox.ForeColor = fore;
+                popupCheckBox.BackColor = bodyBack;
+                popupCheckBox.Text = "";
+                popupCheckBox.ApplyDialogColors(bodyBack, fore, primaryBack, primaryFore, dark);
+                popupCheckLabel.Font = fontBody;
+                popupCheckLabel.ForeColor = fore;
+                popupCheckLabel.BackColor = Color.Transparent;
+                popupCheckBox.AccessibleName = popupCheckLabel.Text;
                 statusLabel.Font = fontStatus; statusLabel.ForeColor = quiet;
                 privacyLabel.Font = fontPrivacy; privacyLabel.ForeColor = quiet;
                 checkButton.Font = fontButton;
@@ -4016,6 +4166,17 @@ namespace IPbind
                 int chkBox = U(20);
                 Size boxNeed = MeasureWrap(launchCheckLabel.Text, fontBody, inner - chkBox - U(12));
                 y += LayoutLaunchCheck(padX, y, inner - chkBox - U(12), chkBox, boxNeed);
+                if (adapterPopupOffFile != null)
+                {
+                    y += U(GapBetweenCheckboxes);
+                    Size popupNeed = MeasureWrap(popupCheckLabel.Text, fontBody, inner - chkBox - U(12));
+                    y += LayoutCheckRow(popupCheckBox, popupCheckLabel, padX, y, inner - chkBox - U(12), chkBox, popupNeed);
+                }
+                else
+                {
+                    popupCheckBox.Visible = false;
+                    popupCheckLabel.Visible = false;
+                }
                 if (!string.IsNullOrEmpty(statusLabel.Text))
                 {
                     y += U(GapCheckboxToStatus);
@@ -4220,6 +4381,45 @@ namespace IPbind
             });
             thread.IsBackground = true;
             thread.Start();
+        }
+
+        public const string PopupCheckCaption = "Show the missing-adapter popup at launch";
+
+        bool ReadAdapterPopupEnabled()
+        {
+            try { return adapterPopupOffFile == null || !File.Exists(adapterPopupOffFile); }
+            catch { return true; }
+        }
+
+        // Ticked deletes adapter-popup-off.txt; unticked writes it (same file the
+        // popup's "Don't remind me again" writes). A failed write puts the box back.
+        void PopupCheckChanged(object sender, EventArgs e)
+        {
+            if (settingPopupCheck || adapterPopupOffFile == null) return;
+            try
+            {
+                if (popupCheckBox.Checked)
+                {
+                    if (File.Exists(adapterPopupOffFile)) File.Delete(adapterPopupOffFile);
+                    DebugLog.LogSettingsFile(adapterPopupOffFile, "about-adapter-popup-on");
+                    SetStatus("The missing-adapter popup will show at launch again.");
+                }
+                else
+                {
+                    string dir = Path.GetDirectoryName(adapterPopupOffFile);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    File.WriteAllText(adapterPopupOffFile, "Adapter-missing popup turned off in About in v" + BuildInfo.DisplayVersion + "\r\n");
+                    DebugLog.LogSettingsFile(adapterPopupOffFile, "about-adapter-popup-off");
+                    SetStatus("The missing-adapter popup is off. The console still logs a WARN.");
+                }
+            }
+            catch (Exception ex)
+            {
+                settingPopupCheck = true;
+                try { popupCheckBox.Checked = !popupCheckBox.Checked; }
+                finally { settingPopupCheck = false; }
+                SetStatus("Could not save the popup setting: " + ex.Message);
+            }
         }
 
         bool ReadLaunchCheckEnabled()
@@ -4513,11 +4713,16 @@ namespace IPbind
         // `text` is the already-built MissingMessage (or any body string). The
         // four-argument form is also what TitleBarTest constructs.
         public AdapterMissingForm(Form owner, bool dark, float scale, string text)
+            : this(owner, dark, scale, AdapterMemory.Heading("missing"), text) { }
+
+        // 2.3.152: the heading follows the reason (not connected, MAC shared,
+        // hidden, changed); the window title is "<app> - <heading>".
+        public AdapterMissingForm(Form owner, bool dark, float scale, string heading, string text)
         {
             DebugLog.WatchForm(this);
             this.dark = dark;
             InitScale(scale);
-            Text = BuildInfo.AppName + " - Adapter not connected";
+            Text = BuildInfo.AppName + " - " + heading;
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -4549,9 +4754,9 @@ namespace IPbind
             Font = MakeFont(9f, FontStyle.Regular, false);
 
             title = MakeLabel();
-            title.Text = "Adapter not connected";
+            title.Text = heading;
             message = MakeLabel();
-            message.Text = text;
+            message.Text = KeepMacsTogether(text);
             Controls.Add(title);
             Controls.Add(message);
 
@@ -4584,6 +4789,16 @@ namespace IPbind
 
             LayoutContent();
             Shown += delegate { FitOnScreen(); okButton.Focus(); };
+        }
+
+        // Display only (2.3.152): "MAC" never ends a line apart from its address
+        // (no-break space). Non-breaking hyphens and word joiners inside the
+        // address were tried and dropped: Segoe UI Variable has no glyph for
+        // them, so the fallback font drew gaps. The console WARN keeps plain text.
+        public static string KeepMacsTogether(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            return Regex.Replace(text, @"MAC ((?:[0-9A-F]{2}-){5}[0-9A-F]{2})", m => "MAC\u00A0" + m.Groups[1].Value);
         }
 
         Label MakeLabel()
@@ -6708,6 +6923,8 @@ namespace IPbind
         Rectangle fittedWorkingArea = Rectangle.Empty;
         Color BgCol, PanelCol, FgCol, SubCol, BorderCol, InputCol;
         readonly List<Adapter> adapters = new List<Adapter>();
+        // Adapters the wired-only / virtual filter left out of the list (2.3.152).
+        readonly List<Adapter> hiddenAdapters = new List<Adapter>();
 
         public MainForm()
         {
@@ -7228,6 +7445,7 @@ namespace IPbind
         {
             combo.Items.Clear();
             adapters.Clear();
+            hiddenAdapters.Clear();
             NetworkInterface[] nics;
             try { nics = NetworkInterface.GetAllNetworkInterfaces(); }
             catch (Exception ex) { Log("Could not list adapters: " + ex.Message, "ERR"); return; }
@@ -7240,18 +7458,21 @@ namespace IPbind
                     ni.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet ||
                     ni.NetworkInterfaceType == NetworkInterfaceType.FastEthernetT ||
                     ni.NetworkInterfaceType == NetworkInterfaceType.FastEthernetFx;
-                if (!chkAll.Checked)
-                {
-                    if (!isEthernet) continue;
-                    if (VirtualRe.IsMatch(ni.Description ?? "")) continue;
-                }
-                adapters.Add(new Adapter
+                Adapter entry = new Adapter
                 {
                     Name = ni.Name,
                     Description = ni.Description,
                     Status = ni.OperationalStatus.ToString(),
                     Mac = SafeMac(ni)
-                });
+                };
+                if (!chkAll.Checked && (!isEthernet || VirtualRe.IsMatch(ni.Description ?? "")))
+                {
+                    // Kept aside only so a remembered adapter that the filter hides
+                    // gets the "hidden" wording instead of "isn't connected".
+                    hiddenAdapters.Add(entry);
+                    continue;
+                }
+                adapters.Add(entry);
             }
             adapters.Sort(delegate (Adapter a, Adapter b)
             {
@@ -7271,14 +7492,19 @@ namespace IPbind
                 dropDownWidth = Math.Max(dropDownWidth, itemWidth);
             }
             combo.DropDownWidth = dropDownWidth;
+            FinishAdapterList();
+        }
 
+        // 2.3.152 (gilfoyle audit M1): an empty list still runs the remembered-
+        // adapter resolution, so a missing adapter gets its WARN and launch popup
+        // even when no wired adapter is listed at all.
+        void FinishAdapterList()
+        {
             if (combo.Items.Count == 0)
-            {
                 Log("No wired LAN interfaces found. Tick 'Show all' to list every adapter.", "WARN");
-                return;
-            }
             SelectRemembered();
-            Log("Listed " + adapters.Count + " interface(s)" + (chkAll.Checked ? " (all)" : " (wired only)") + ".");
+            if (combo.Items.Count > 0)
+                Log("Listed " + adapters.Count + " interface(s)" + (chkAll != null && chkAll.Checked ? " (all)" : " (wired only)") + ".");
         }
 
         // Picks the remembered adapter after the list is (re)built, without
@@ -7293,18 +7519,39 @@ namespace IPbind
         {
             string savedName, savedMac, savedDesc, reason;
             AdapterMemory.Parse(GetSavedAdapterText(), out savedName, out savedMac, out savedDesc);
-            int idx = AdapterMemory.Resolve(savedName, savedMac, adapters, out reason);
+            List<Adapter> hidden = hiddenAdapters;
+            int idx = AdapterMemory.Resolve(savedName, savedMac, adapters, hidden, out reason);
+            if (idx >= combo.Items.Count) idx = -1;
             selectingRemembered = true;
             try { combo.SelectedIndex = idx; }
             finally { selectingRemembered = false; }
             if (idx < 0)
             {
                 RefreshKeepDhcp(null);
-                if (reason == "missing")
+                if (reason == "first-run") return;
+                string warn;
+                if (reason == "duplicate")
+                    warn = AdapterMemory.DuplicateMacMessage(savedName, savedDesc, savedMac);
+                else if (reason == "hidden")
+                    warn = AdapterMemory.HiddenMessage(savedName, savedDesc, savedMac);
+                else if (reason == "conflict")
                 {
-                    string warn = AdapterMemory.MissingMessage(savedName, savedDesc, savedMac);
-                    Log(warn, "WARN");
-                    if (!launchAdapterPopupHandled) pendingMissingAdapter = warn;
+                    Adapter now = null;
+                    foreach (Adapter a in adapters) if (a.Name == savedName) { now = a; break; }
+                    warn = AdapterMemory.ConflictMessage(savedName, savedDesc, savedMac,
+                        now == null ? null : now.Description, now == null ? null : now.Mac);
+                }
+                else
+                {
+                    reason = "missing";
+                    warn = AdapterMemory.MissingMessage(savedName, savedDesc, savedMac);
+                }
+                // Always logged; the popup is once per launch and can be turned off.
+                Log(warn, "WARN");
+                if (!launchAdapterPopupHandled)
+                {
+                    pendingMissingAdapter = warn;
+                    pendingMissingHeading = AdapterMemory.Heading(reason);
                 }
                 return;
             }
@@ -7312,15 +7559,25 @@ namespace IPbind
             if (reason == "mac")
             {
                 SaveAdapter(chosen.Name, chosen.Mac, chosen.Description);
-                Log("Found your remembered adapter under its new name '" + chosen.Name + "' (was '" + savedName + "'). Selected it.", "OK");
+                bool nameTaken = false;
+                foreach (Adapter a in adapters) if (a != chosen && a.Name == savedName) { nameTaken = true; break; }
+                if (nameTaken)
+                    Log("Found your remembered adapter by its MAC under the name '" + chosen.Name + "'. The name '" + savedName
+                        + "' now belongs to a different adapter. Selected '" + chosen.Name + "'.", "OK");
+                else
+                    Log("Found your remembered adapter under its new name '" + chosen.Name + "' (was '" + savedName + "'). Selected it.", "OK");
             }
             else
             {
                 if (reason == "name")
                 {
                     Log("Interface set to '" + chosen.Name + "' (remembered).");
-                    if (AdapterMemory.SanitizeDesc(savedDesc) != AdapterMemory.SanitizeDesc(chosen.Description))
-                        SaveAdapter(chosen.Name, chosen.Mac, chosen.Description);
+                    // Backfill only. The MACs agree here, or one side has none; a
+                    // saved MAC is never replaced by a different adapter's MAC.
+                    string keepMac = AdapterMemory.NormalizeMac(savedMac) ?? chosen.Mac;
+                    if (AdapterMemory.SanitizeDesc(savedDesc) != AdapterMemory.SanitizeDesc(chosen.Description)
+                        || AdapterMemory.NormalizeMac(savedMac) == null && AdapterMemory.NormalizeMac(chosen.Mac) != null)
+                        SaveAdapter(chosen.Name, keepMac, chosen.Description);
                 }
                 else Log("Interface set to '" + chosen.Name + "'.");
             }
@@ -7334,6 +7591,7 @@ namespace IPbind
         // WARN line. Tests replace the real dialog through AdapterMissingPrompt
         // (message -> "don't remind me again" ticked).
         string pendingMissingAdapter;
+        string pendingMissingHeading;
         bool launchAdapterPopupHandled;
         internal Func<string, bool> AdapterMissingPrompt = null;
 
@@ -7341,13 +7599,15 @@ namespace IPbind
         {
             launchAdapterPopupHandled = true;
             string message = pendingMissingAdapter;
+            string heading = pendingMissingHeading ?? AdapterMemory.Heading("missing");
             pendingMissingAdapter = null;
+            pendingMissingHeading = null;
             if (message == null) return;
             try { if (File.Exists(AdapterPopupOffFile)) return; } catch { }
             bool dontRemind;
             if (AdapterMissingPrompt != null) dontRemind = AdapterMissingPrompt(message);
             else
-                using (AdapterMissingForm popup = new AdapterMissingForm(this, dark, sc, message))
+                using (AdapterMissingForm popup = new AdapterMissingForm(this, dark, sc, heading, message))
                 {
                     popup.ShowDialog(this);
                     dontRemind = popup.DontRemindAgain;
@@ -9329,7 +9589,7 @@ namespace IPbind
             btnAbout.Click += delegate
             {
                 using (DebugLog.Time("About"))
-                using (AboutForm about = new AboutForm(this, dark, sc, UpdateCheckFile))
+                using (AboutForm about = new AboutForm(this, dark, sc, UpdateCheckFile, AdapterPopupOffFile))
                     about.ShowDialog(this);
             };
             Controls.Add(btnAbout);

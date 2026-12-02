@@ -50,6 +50,35 @@ namespace IPbindTest
                 UpdateChecker.InstallerFileName("2.3.142", true),
                 "IPbind-Installer-v2.3.142-beta.exe",
                 "beta installer filename");
+            // 2.3.152: the Beta 'b' (version-b.txt, b-named installer). The updater
+            // ignores a trailing b when comparing, and old numeric inputs keep the
+            // legacy names that Beta 2.3.151 and older download.
+            ExpectEq(
+                UpdateChecker.InstallerFileName("2.3.152b", true),
+                "IPbind-Installer-v2.3.152b-beta.exe",
+                "beta installer filename from a b version");
+            ExpectEq(
+                UpdateChecker.InstallerFileName("2.3.152", true),
+                "IPbind-Installer-v2.3.152-beta.exe",
+                "beta installer filename from a numeric version (legacy name)");
+            ExpectEq(
+                UpdateChecker.InstallerFileName("2.3.152b", false),
+                "IPbind-Installer-v2.3.152.exe",
+                "prod installer filename never carries a b");
+            Expect(UpdateChecker.IsNewerVersion("2.3.152b", "2.3.151"), "2.3.152b > 2.3.151");
+            Expect(UpdateChecker.IsNewerVersion("2.3.152b", "2.3.151b"), "2.3.152b > 2.3.151b");
+            Expect(UpdateChecker.IsNewerVersion("2.3.152", "2.3.151b"), "2.3.152 (numeric version.txt) > 2.3.151b");
+            Expect(!UpdateChecker.IsNewerVersion("2.3.152b", "2.3.152"), "2.3.152b is not newer than 2.3.152 (equal)");
+            Expect(!UpdateChecker.IsNewerVersion("2.3.152", "2.3.152b"), "2.3.152 is not newer than 2.3.152b (equal)");
+            Expect(!UpdateChecker.IsNewerVersion("2.3.152b", "2.3.152b"), "2.3.152b equals 2.3.152b");
+            Expect(UpdateChecker.IsNewerVersion("2.3.149", "2.3.148"), "prod format: 2.3.149 > 2.3.148");
+            Expect(!UpdateChecker.IsNewerVersion("2.3.148", "2.3.148"), "prod format: equal is not newer");
+            Expect(!UpdateChecker.IsNewerVersion("2.3.151b", "2.3.152"), "older b version is not newer");
+            Expect(!UpdateChecker.IsNewerVersion("garbage", "2.3.151"), "unreadable remote is never newer");
+            Expect(!UpdateChecker.IsNewerVersion("2.3.152bb", "2.3.151"), "only one trailing b is accepted");
+            System.Version legacy;
+            Expect(System.Version.TryParse("2.3.152", out legacy) && !System.Version.TryParse("2.3.152b", out legacy),
+                "Beta 2.3.151 parses version.txt with plain Version.TryParse: numeric reads, b does not (so version.txt stays numeric)");
             ExpectThrows("empty version", delegate
             {
                 UpdateChecker.InstallerFileName("", false);

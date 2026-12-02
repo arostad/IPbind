@@ -14,6 +14,14 @@ name: Beta
 # nothing unsigned is ever uploaded to the release. Signing works only on a push
 # to the beta branch: the Azure federated credential matches
 # repo:arostad/IPbind:ref:refs/heads/beta, so other refs fail OIDC by design.
+#
+# The Beta "b" (Andy, Dec 1 2026, from 2.3.152): the release title, a permanent
+# git tag v<ver>b, version-b.txt and IPbind-Installer-v<ver>b-beta.exe carry it.
+# Old Beta copies (2.3.151 and older) read beta/version.txt with a plain numeric
+# parse and download IPbind-Installer-v<ver>-beta.exe, so version.txt stays
+# numeric and the legacy installer name is published alongside (same signed
+# bytes). The moving "beta" tag stays the channel pointer. Beta 2.3.152+ reads
+# version-b.txt first and downloads the b installer.
 on:
   push:
     branches: [beta]
@@ -57,6 +65,8 @@ jobs:
           $versionMatch = [regex]::Match($script, "(?m)^\`$Version\s*=\s*'([^']+)'")
           if (-not $versionMatch.Success) { throw 'Could not read $Version from Build-Exe.ps1.' }
           Set-Content -Path .\version.txt -Value $versionMatch.Groups[1].Value -NoNewline
+          # b form for Beta 2.3.152+; version.txt stays numeric for older copies.
+          Set-Content -Path .\version-b.txt -Value ($versionMatch.Groups[1].Value + 'b') -NoNewline
 
       # Compile check only. The installer is rebuilt in the sign job from the
       # signed exe, and this unsigned one is never uploaded.
@@ -79,6 +89,7 @@ jobs:
           path: |
             IPbind.exe
             version.txt
+            version-b.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -235,10 +246,15 @@ jobs:
             if (-not $sig.TimeStamperCertificate) { $errors.Add("$label has no timestamp") }
           }
           $installer = "IPbind-Installer-v$env:VERSION-beta.exe"
+          # Same signed bytes under the b name (Beta 2.3.152+ downloads this one).
+          $installerB = "IPbind-Installer-v$($env:VERSION)b-beta.exe"
+          Copy-Item ".\release\dist\$installer" ".\release\dist\$installerB" -Force
+          if ((Get-Content -Raw .\release\version-b.txt).Trim() -ne "$($env:VERSION)b") { $errors.Add('version-b.txt is not the version plus b') }
           $files = [ordered]@{
             'IPbind.exe'               = '.\release\IPbind.exe'
             'IPbind-Portable-beta.exe' = '.\release\IPbind-Portable-beta.exe'
             $installer                 = ".\release\dist\$installer"
+            $installerB                = ".\release\dist\$installerB"
           }
           foreach ($name in $files.Keys) {
             $path = $files[$name]
@@ -283,6 +299,7 @@ jobs:
             release/IPbind.exe
             release/IPbind.exe.sha256
             release/version.txt
+            release/version-b.txt
             release/IPbind-Portable-beta.exe
             release/IPbind-Portable-beta.exe.sha256
             release/dist/IPbind-Installer-v*-beta.exe
@@ -313,6 +330,9 @@ jobs:
           VERSION="$(tr -d '\r\n' < release/version.txt)"
           [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){2,3}$ ]] || { echo "Bad version '$VERSION'"; exit 1; }
           INSTALLER="IPbind-Installer-v${VERSION}-beta.exe"
+          INSTALLER_B="IPbind-Installer-v${VERSION}b-beta.exe"
+          [[ "$(tr -d '\r\n' < release/version-b.txt)" == "${VERSION}b" ]] || { echo "::error::version-b.txt is not ${VERSION}b"; exit 1; }
+          [[ -f "release/dist/${INSTALLER_B}" && -f "release/dist/${INSTALLER}" ]] || { echo "::error::missing installer"; exit 1; }
           # Publish-job only: never republish a version that is already on the
           # beta release (different contents under the same number). This is
           # not run on PRs, where a previously shipped version would trip it.
@@ -327,17 +347,24 @@ jobs:
           fi
           BASE="https://github.com/${REPO}/releases/download/beta"
           NOTES="$(cat <<NOTES_EOF
-          **Pre-release test build. Not for general use.** This is IPbind Beta ${VERSION}, built from commit ${SHA}.
+          **Pre-release test build. Not for general use.** This is IPbind Beta ${VERSION}b, built from commit ${SHA}.
 
-          IPbind Beta is a separate app: its own name, dark-gray and amber icon, install folder, shortcuts and settings (%APPDATA%\\IPbind Beta). It installs side by side with IPbind and never changes it. Beta copies update only from this pre-release; IPbind (prod) updates only from the Latest release.
+          IPbind Beta is a separate app: its own name, dark-gray and amber icon, install folder, shortcuts and settings (%APPDATA%\\IPbind Beta). It installs side by side with IPbind and never changes it. Beta copies update only from this pre-release; IPbind (prod) updates only from the Latest release. Every file is signed (Andrew Rostad), including the installer and the uninstaller.
 
-          This build is signed (Andrew Rostad), including the installer and the uninstaller. IPbind now finds your remembered adapter again if Windows renames it, for example when a USB Ethernet adapter moves to another port. If the remembered adapter is not connected, nothing is selected and Apply is blocked until you plug it in and click Refresh or pick an interface. The status line shows "Pick an interface first" in amber instead of a red failure.
+          **What's new since IPbind 2.3.148 (Betas 2.3.149 to ${VERSION}b)**
 
-          Keep DHCP and Gateway support now sit together above Refresh, so turning on Gateway support no longer squeezes the gateway fields. Uninstall now stops first and asks whether to also remove your saved data. Nothing is removed until you click Uninstall, and Cancel leaves everything as it was.
+          - Built on IPbind 2.3.148, so it has all of that release's fixes.
+          - IPbind remembers your adapter by its Windows name and its MAC address, and saves its description. If Windows renames it, for example when a USB Ethernet adapter moves to another port, IPbind finds it by the MAC.
+          - If the remembered adapter isn't found, nothing is selected. Apply and Return to DHCP show "Pick an interface first" in amber, and the console logs a WARN line every time.
+          - A popup at launch says which adapter is missing, with its name, description and MAC. "Don't remind me again" turns off only the popup; the WARN line still appears. To turn the popup back on, open About and tick "Show the missing-adapter popup at launch".
+          - New in ${VERSION}b: separate messages for an adapter that isn't connected, one whose MAC is shared by two adapters, one hidden because the list shows only wired adapters (tick Show all adapters), and one whose name now belongs to a different adapter. In that last case IPbind looks for the adapter by its MAC. If it can't find exactly one match, it selects nothing and the warning names both MACs. The warning and popup now also appear when no wired adapter is listed at all.
+          - The version reads ${VERSION}b in the release title, the installer name, version-b.txt and the program's product version.
 
-          **Installer:** [${INSTALLER}](${BASE}/${INSTALLER})
+          **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 
           <sub>Portable: [IPbind-Portable-beta.exe](${BASE}/IPbind-Portable-beta.exe)</sub>
+
+          <sub>${INSTALLER} and version.txt are the same build under the older names, so Beta 2.3.151 and older can still update in the app.</sub>
           NOTES_EOF
           )"
           NOTES="$(printf '%s\n' "$NOTES" | sed 's/^          //')"
@@ -352,28 +379,37 @@ jobs:
 
           if gh release view beta -R "$REPO" >/dev/null 2>&1; then
             gh release edit beta -R "$REPO" --prerelease --latest=false --target "${SHA}" \
-              --title "IPbind Beta ${VERSION} (pre-release)" --notes "$NOTES"
+              --title "IPbind Beta ${VERSION}b (pre-release)" --notes "$NOTES"
           else
             gh release create beta -R "$REPO" --verify-tag --prerelease --latest=false --target "${SHA}" \
-              --title "IPbind Beta ${VERSION} (pre-release)" --notes "$NOTES"
+              --title "IPbind Beta ${VERSION}b (pre-release)" --notes "$NOTES"
           fi
 
           gh release upload beta -R "$REPO" --clobber \
             release/IPbind.exe \
             release/IPbind.exe.sha256 \
             release/version.txt \
+            release/version-b.txt \
             release/IPbind-Portable-beta.exe \
             release/IPbind-Portable-beta.exe.sha256 \
             "release/dist/${INSTALLER}" \
-            "release/dist/${INSTALLER}.sha256"
+            "release/dist/${INSTALLER}.sha256" \
+            "release/dist/${INSTALLER_B}" \
+            "release/dist/${INSTALLER_B}.sha256"
 
           # Remove beta installers from earlier versions.
           gh release view beta -R "$REPO" --json assets --jq '.assets[].name' | while read -r name; do
-            if [[ "$name" =~ ^IPbind-Installer-v.*-beta\.exe(\.sha256)?$ && "$name" != "$INSTALLER" && "$name" != "$INSTALLER.sha256" ]]; then
+            if [[ "$name" =~ ^IPbind-Installer-v.*-beta\.exe(\.sha256)?$ && "$name" != "$INSTALLER" && "$name" != "$INSTALLER.sha256" && "$name" != "$INSTALLER_B" && "$name" != "$INSTALLER_B.sha256" ]]; then
               echo "Deleting stale asset $name"
               gh release delete-asset beta "$name" -R "$REPO" --yes
             fi
           done
+
+          # Permanent per-version tag with the b (never moved; the beta tag above
+          # stays the channel pointer old copies download from).
+          if ! gh api "repos/${REPO}/git/ref/tags/v${VERSION}b" >/dev/null 2>&1; then
+            gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/tags/v${VERSION}b" -f sha="${SHA}" >/dev/null
+          fi
 
           # Safety: the prod release must still be GitHub's Latest.
           LATEST_TAG="$(gh api "repos/${REPO}/releases/latest" --jq .tag_name)"
