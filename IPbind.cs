@@ -1516,6 +1516,7 @@ namespace IPbind
 
         static HttpResponseMessage GetTrusted(string url)
         {
+            if (RequestForTest != null) return RequestForTest(url);
             Uri current = new Uri(FreshUrl(url), UriKind.Absolute);
             for (int redirect = 0; ; redirect++)
             {
@@ -1744,12 +1745,27 @@ namespace IPbind
             return remote.CompareTo(current) == 0;
         }
 
+        // 2.3.155 (Andy, Dec 2 2026): CI and tests set IPBIND_SKIP_UPDATE_PING=1 so
+        // GitHub runners and test launches never count as usage. With it set, the
+        // update check skips the ping Worker and reads only GitHub's version.txt.
+        // Unset (every real user), nothing changes.
+        public static bool SkipUpdatePing
+        {
+            get { return Environment.GetEnvironmentVariable("IPBIND_SKIP_UPDATE_PING") == "1"; }
+        }
+
+        // Test seam: replaces every version-check request (null in production).
+        internal static Func<string, HttpResponseMessage> RequestForTest { get; set; }
+
         public static UpdateInfo Check()
         {
             string remoteText;
             Version remote;
             string error;
-            if (TryReadVersion(PingVersionUrl, out remoteText, out remote, out error)
+            bool skipPing = SkipUpdatePing;
+            if (skipPing)
+                DebugLog.Info("update check: ping Worker skipped (IPBIND_SKIP_UPDATE_PING=1), reading GitHub only");
+            if ((!skipPing && TryReadVersion(PingVersionUrl, out remoteText, out remote, out error))
                 || TryReadChannelVersion(out remoteText, out remote, out error))
             {
                 bool newer = IsNewerVersion(remoteText, BuildInfo.Version);

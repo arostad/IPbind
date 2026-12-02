@@ -101,6 +101,13 @@ try {
   $datHashBefore = Sha256 $uninsDat
   $uninsTimeBefore = (Get-Item $unins).LastWriteTimeUtc
 
+  # 2.3.155: the 2.3.128 installer wrote update-check.txt = auto. The helper restarts
+  # the new exe, so set manual here (IPBIND_SKIP_UPDATE_PING covers it too); a test
+  # restart must never count as usage on the prod Worker.
+  $settings = Join-Path $env:APPDATA 'IPbind'
+  New-Item -ItemType Directory -Force $settings | Out-Null
+  Set-Content (Join-Path $settings 'update-check.txt') 'manual'
+
   # Simulate the old in-app updater: replace only IPbind.exe.
   Copy-Item -Path $NewExe -Destination $exe128 -Force
   $afterSwap = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe128).ProductVersion

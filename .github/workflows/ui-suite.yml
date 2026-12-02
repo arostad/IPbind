@@ -25,8 +25,22 @@ jobs:
   prepare:
     runs-on: windows-2025
     timeout-minutes: 30
+    env:
+      # 2.3.155: test launches must never count as usage. With this set the app's
+      # update check skips the ping Worker and reads GitHub only.
+      IPBIND_SKIP_UPDATE_PING: '1'
     steps:
       - uses: actions/checkout@v4
+      # 2.3.155: shipped exes (which do not know IPBIND_SKIP_UPDATE_PING) read
+      # update-check.txt, so write "manual" before anything launches.
+      - name: Skip update pings in CI
+        shell: pwsh
+        run: |
+          foreach ($n in 'IPbind Beta', 'IPbind') {
+            $d = Join-Path $env:APPDATA $n
+            New-Item -ItemType Directory -Force $d | Out-Null
+            Set-Content (Join-Path $d 'update-check.txt') 'manual'
+          }
       - name: Build IPbind Beta (warnings as errors)
         shell: pwsh
         run: |
@@ -78,6 +92,10 @@ jobs:
     needs: prepare
     runs-on: windows-2025
     timeout-minutes: 45
+    env:
+      # 2.3.155: test launches must never count as usage. With this set the app's
+      # update check skips the ping Worker and reads GitHub only.
+      IPBIND_SKIP_UPDATE_PING: '1'
     strategy:
       fail-fast: false
       matrix:
@@ -108,7 +126,11 @@ jobs:
           $d = Join-Path $env:APPDATA 'IPbind Beta'
           New-Item -ItemType Directory -Force $d | Out-Null
           Set-Content (Join-Path $d 'dhcp-reminder-dismissed.txt') 'test'
-          Set-Content (Join-Path $d 'update-check.txt') 'auto'
+          # 2.3.155: was 'auto', which made every MainForm shot ping the Worker.
+          Set-Content (Join-Path $d 'update-check.txt') 'manual'
+          $p = Join-Path $env:APPDATA 'IPbind'
+          New-Item -ItemType Directory -Force $p | Out-Null
+          Set-Content (Join-Path $p 'update-check.txt') 'manual'
       - name: Run ${{ matrix.suite }}
         shell: pwsh
         run: |
@@ -311,8 +333,22 @@ jobs:
   upgrade-uninstaller:
     runs-on: windows-2025
     timeout-minutes: 30
+    env:
+      # 2.3.155: test launches must never count as usage. With this set the app's
+      # update check skips the ping Worker and reads GitHub only.
+      IPBIND_SKIP_UPDATE_PING: '1'
     steps:
       - uses: actions/checkout@v4
+      # 2.3.155: shipped exes (which do not know IPBIND_SKIP_UPDATE_PING) read
+      # update-check.txt, so write "manual" before anything launches.
+      - name: Skip update pings in CI
+        shell: pwsh
+        run: |
+          foreach ($n in 'IPbind Beta', 'IPbind') {
+            $d = Join-Path $env:APPDATA $n
+            New-Item -ItemType Directory -Force $d | Out-Null
+            Set-Content (Join-Path $d 'update-check.txt') 'manual'
+          }
       - name: Build prod exe and installer
         shell: pwsh
         run: |
