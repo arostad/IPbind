@@ -23,6 +23,13 @@
 //   name+desc+mac: '<name>' (<desc>, MAC AA-BB-CC-DD-EE-FF)
 //   name+mac:      '<name>' (MAC AA-BB-CC-DD-EE-FF)
 //   name only:     '<name>' (also when the MAC is missing, even if a desc exists)
+// 2.3.152 (gilfoyle audit of 2.3.151, Andy via gilfoyle Dec 1 2026):
+//  - M1: an empty adapter list still runs the resolution, WARN and popup.
+//  - M2: a name match whose MAC differs from the saved MAC never wins; a unique
+//    MAC match is preferred, else nothing is selected, a WARN names both MACs,
+//    and adapter.txt is not rewritten.
+//  - L4: About has "Show the missing-adapter popup at launch" to turn it back on.
+//  - L5: separate wording for not connected / MAC shared / hidden / changed.
 using System;
 using System.Drawing;
 using System.Collections;
@@ -72,7 +79,10 @@ namespace IPbindTest
 
         static int Resolve(string name, string mac, IList adapters, out string reason)
         {
-            MethodInfo m = MemT == null ? null : MemT.GetMethod("Resolve", F);
+            MethodInfo m = null;
+            if (MemT != null)
+                foreach (MethodInfo c in MemT.GetMethods(F))
+                    if (c.Name == "Resolve" && c.GetParameters().Length == 4) m = c;
             reason = "(helper missing)";
             if (m == null) return -2;
             object[] args = new object[] { name, mac, adapters, null };
@@ -156,8 +166,18 @@ namespace IPbindTest
             Expect(i == 1 && r == "name", "exact name wins (" + i + "," + r + ")");
             i = Resolve("Ethernet 3", MacA, list, out r);
             Expect(i == 1 && r == "mac", "renamed adapter found by MAC (" + i + "," + r + ")");
+            // M2 (was "name match beats a MAC that points elsewhere", a silent re-pin):
+            // the saved MAC is unique elsewhere, so that adapter wins.
             i = Resolve("Ethernet 4", MacB, list, out r);
-            Expect(i == 1 && r == "name", "name match beats a MAC that points elsewhere (" + i + "," + r + ")");
+            Expect(i == 0 && r == "mac", "M2: name match with a different MAC prefers the unique MAC match (" + i + "," + r + ")");
+            i = Resolve("Ethernet 4", "0102030405FF", list, out r);
+            Expect(i == -1 && r == "conflict", "M2: name match with a different MAC and no MAC match selects nothing (" + i + "," + r + ")");
+            i = Resolve("Ethernet 4", MacB, List(Ad("Ethernet 4", MacA, "Up"), Ad("X", MacB, "Up"), Ad("Y", MacB, "Up")), out r);
+            Expect(i == -1 && r == "conflict", "M2: name match with a different MAC and two MAC matches selects nothing (" + i + "," + r + ")");
+            i = Resolve("Ethernet 4", null, list, out r);
+            Expect(i == 1 && r == "name", "old name-only file still matches by name (" + i + "," + r + ")");
+            i = Resolve("Ethernet 4", MacA, List(Ad("Ethernet 4", null, "Up")), out r);
+            Expect(i == 0 && r == "name", "adapter with no readable MAC still matches by name (" + i + "," + r + ")");
             i = Resolve("Ethernet 3", "0102030405FF", list, out r);
             Expect(i == -1 && r == "missing", "neither matches: select nothing, not the first Up adapter (" + i + "," + r + ")");
             i = Resolve("Ethernet 3", null, list, out r);
@@ -169,9 +189,49 @@ namespace IPbindTest
             i = Resolve(null, null, List(Ad("A", MacA, "Down")), out r);
             Expect(i == 0 && r == "first-run", "first run with nothing Up picks the first one (" + i + "," + r + ")");
             i = Resolve("X", MacA, List(), out r);
-            Expect(i == -1, "no adapters selects nothing (" + i + ")");
+            Expect(i == -1 && r == "missing", "M1: no adapters at all is still a missing remembered adapter (" + i + "," + r + ")");
+            i = Resolve(null, null, List(), out r);
+            Expect(i == -1 && r == "first-run", "M1: first run with no adapters is not a missing adapter (" + i + "," + r + ")");
             i = Resolve("Ethernet 3", MacA, List(Ad("A", MacA, "Up"), Ad("B", MacA, "Up")), out r);
-            Expect(i == -1 && r == "missing", "two adapters share the MAC: ambiguous, select nothing (" + i + "," + r + ")");
+            Expect(i == -1 && r == "duplicate", "L5: two adapters share the MAC: ambiguous, select nothing, own reason (" + i + "," + r + ")");
+            i = Resolve4("Wi-Fi", MacC, List(Ad("Ethernet", MacB, "Up")), List(Ad("Wi-Fi", MacC, "Up")), out r);
+            Expect(i == -1 && r == "hidden", "L5: remembered adapter hidden by the filter (by name) (" + i + "," + r + ")");
+            i = Resolve4("Old name", MacC, List(Ad("Ethernet", MacB, "Up")), List(Ad("Wi-Fi", MacC, "Up")), out r);
+            Expect(i == -1 && r == "hidden", "L5: remembered adapter hidden by the filter (by MAC) (" + i + "," + r + ")");
+            i = Resolve4("Ethernet 9", MacA, List(), List(Ad("Wi-Fi", MacC, "Up")), out r);
+            Expect(i == -1 && r == "missing", "L5: hidden list without it is still not connected (" + i + "," + r + ")");
+
+            // L5 wording, one per case, and headings.
+            string dup = Call("DuplicateMacMessage", "Ethernet 9", DescA, MacA);
+            Expect(dup == "IPbind didn\u2019t pick the remembered adapter 'Ethernet 9' (" + DescA + ", MAC 00-11-22-33-44-55) because more than one adapter in the list has that MAC address. Pick the right interface from the list.",
+                "L5 duplicate-MAC wording (got '" + dup + "')");
+            string hid = Call("HiddenMessage", "Wi-Fi", "Intel(R) Wi-Fi 6 AX201", MacC);
+            Expect(hid == "The remembered adapter 'Wi-Fi' (Intel(R) Wi-Fi 6 AX201, MAC 0A-0B-0C-0D-0E-0F) is hidden because the list shows only wired, non-virtual adapters. Tick 'Show all adapters' to list it, or pick a different interface.",
+                "L5 hidden wording points at Show all adapters (got '" + hid + "')");
+            string con = Call("ConflictMessage", "Ethernet 4", DescA, MacB, "Realtek USB GbE Family Controller", MacA);
+            Expect(con == "The name 'Ethernet 4' now belongs to a different adapter (Realtek USB GbE Family Controller, MAC 00-11-22-33-44-55) than the one IPbind remembers (" + DescA + ", MAC AA-BB-CC-DD-EE-FF), so nothing was selected. Plug in the remembered adapter and click Refresh, or pick an interface.",
+                "M2/L5 conflict wording names both MACs (got '" + con + "')");
+            string con2 = Call("ConflictMessage", "Ethernet 4", null, MacB, null, null);
+            Expect(con2.Contains("(MAC unknown)") && con2.Contains("(MAC AA-BB-CC-DD-EE-FF)"), "conflict wording still names both MACs when one is unknown (got '" + con2 + "')");
+            Expect(dup != both && hid != both && con != both && dup != hid, "L5: the four cases read differently");
+            Expect(Call("Heading", "missing") == "Adapter not connected", "heading: missing");
+            Expect(Call("Heading", "duplicate") == "Adapter MAC is shared", "heading: duplicate");
+            Expect(Call("Heading", "hidden") == "Adapter is hidden", "heading: hidden");
+            Expect(Call("Heading", "conflict") == "Adapter has changed", "heading: conflict");
+        }
+
+        static int Resolve4(string name, string mac, IList adapters, IList hidden, out string reason)
+        {
+            reason = "(helper missing)";
+            MethodInfo m = null;
+            if (MemT != null)
+                foreach (MethodInfo c in MemT.GetMethods(F))
+                    if (c.Name == "Resolve" && c.GetParameters().Length == 5) m = c;
+            if (m == null) return -2;
+            object[] args = new object[] { name, mac, adapters, hidden, null };
+            int idx = (int)m.Invoke(null, args);
+            reason = (string)args[4];
+            return idx;
         }
 
         // ---- the real MainForm methods, driven without any real adapters ----
@@ -343,6 +403,77 @@ namespace IPbindTest
                 combo.Items.Add("Ethernet 9");
                 sel.Invoke(f5, null);
                 Expect(combo.SelectedIndex == 1, "refresh after plug-in selects the remembered adapter");
+
+                // 8. M2: the saved name now belongs to a different NIC and no adapter
+                // has the saved MAC: nothing selected, WARN names both MACs, file untouched.
+                string d6 = Path.Combine(root, "conflict"); Directory.CreateDirectory(d6);
+                string savedConflict = Call("Format", "Ethernet 4", MacB, "Old USB adapter");
+                object f6 = NewForm(d6, savedConflict, List(Ad("Ethernet", MacC, "Up"), Ad("Ethernet 4", MacA, "Up", "Other NIC")), out combo, out console);
+                sel.Invoke(f6, null);
+                Expect(combo.SelectedIndex == -1, "M2: name reused by another NIC: nothing selected (index " + combo.SelectedIndex + ")");
+                Expect(FileText(d6) == savedConflict, "M2: adapter.txt is not re-pinned");
+                Expect(console.Text.Contains(Call("ConflictMessage", "Ethernet 4", "Old USB adapter", MacB, "Other NIC", MacA)) && console.Text.Contains("WARN"),
+                    "M2: WARN with the conflict wording");
+                Expect(console.Text.Contains("AA-BB-CC-DD-EE-FF") && console.Text.Contains("00-11-22-33-44-55"), "M2: WARN names both MACs");
+                Expect((string)mf.GetField("pendingMissingHeading", F).GetValue(f6) == "Adapter has changed", "M2: popup heading is 'Adapter has changed'");
+
+                // 9. M2: the saved MAC is unique under another name: that one is
+                // selected, re-saved with an OK line that says what happened.
+                string d7 = Path.Combine(root, "conflict-mac"); Directory.CreateDirectory(d7);
+                object f7 = NewForm(d7, Call("Format", "Ethernet 4", MacB, "Old USB adapter"),
+                    List(Ad("Ethernet 4", MacA, "Up", "Other NIC"), Ad("Ethernet 7", MacB, "Up", "Old USB adapter")), out combo, out console);
+                sel.Invoke(f7, null);
+                Expect(combo.SelectedIndex == 1, "M2: unique MAC match under another name is selected");
+                string[] cv = Parse(FileText(d7));
+                Expect(cv[0] == "Ethernet 7" && cv[1] == MacB, "M2: file follows the MAC, not the reused name");
+                Expect(console.Text.Contains("now belongs to a different adapter") && console.Text.Contains("OK"), "M2: OK line explains the reused name");
+
+                // 10. name match never swaps the saved MAC for another adapter's MAC.
+                string d8 = Path.Combine(root, "name-nomac"); Directory.CreateDirectory(d8);
+                object f8 = NewForm(d8, Call("Format", "Ethernet 4", MacA, "Old"), List(Ad("Ethernet 4", null, "Up", "New desc")), out combo, out console);
+                sel.Invoke(f8, null);
+                cv = Parse(FileText(d8));
+                Expect(combo.SelectedIndex == 0 && cv[1] == MacA && cv[2] == "New desc", "name match on an adapter with no MAC keeps the saved MAC");
+
+                // 11. L5: duplicate MAC and hidden wording reach the WARN line.
+                string d9 = Path.Combine(root, "dup"); Directory.CreateDirectory(d9);
+                object f9 = NewForm(d9, "Ethernet 9\r\nmac=" + MacA, List(Ad("A", MacA, "Up"), Ad("B", MacA, "Up")), out combo, out console);
+                sel.Invoke(f9, null);
+                Expect(combo.SelectedIndex == -1 && console.Text.Contains(Call("DuplicateMacMessage", "Ethernet 9", null, MacA)),
+                    "L5: duplicate MAC: nothing selected, duplicate wording in the WARN");
+                Expect((string)mf.GetField("pendingMissingHeading", F).GetValue(f9) == "Adapter MAC is shared", "L5: duplicate heading");
+                string d10 = Path.Combine(root, "hidden"); Directory.CreateDirectory(d10);
+                object f10 = NewForm(d10, "Wi-Fi\r\nmac=" + MacC, List(Ad("Ethernet", MacB, "Up")), out combo, out console);
+                mf.GetField("hiddenAdapters", F).SetValue(f10, List(Ad("Wi-Fi", MacC, "Up")));
+                sel.Invoke(f10, null);
+                Expect(combo.SelectedIndex == -1 && console.Text.Contains(Call("HiddenMessage", "Wi-Fi", null, MacC)),
+                    "L5: hidden: nothing selected, hidden wording in the WARN");
+                Expect(!console.Text.Contains("isn\u2019t connected"), "L5: hidden is not called 'isn't connected'");
+
+                // 12. M1: an empty list still warns and queues the popup.
+                MethodInfo finish = mf.GetMethod("FinishAdapterList", F);
+                Expect(finish != null, "M1: MainForm.FinishAdapterList exists");
+                if (finish != null)
+                {
+                    string d11 = Path.Combine(root, "empty"); Directory.CreateDirectory(d11);
+                    string savedEmpty = Call("Format", "Test-LAN", MacA, "Realtek USB GbE Family Controller");
+                    object f11 = NewForm(d11, savedEmpty, List(), out combo, out console);
+                    MethodInfo show11 = WirePopup(f11);
+                    hookCalls = new List<string>(); hookTick = false;
+                    finish.Invoke(f11, null);
+                    string emptyWarn = Call("MissingMessage", "Test-LAN", "Realtek USB GbE Family Controller", MacA);
+                    Expect(console.Text.Contains("No wired LAN interfaces found."), "M1: empty list still says no wired interfaces");
+                    Expect(console.Text.Contains(emptyWarn), "M1: empty list logs the missing-adapter WARN");
+                    show11.Invoke(f11, null);
+                    Expect(hookCalls.Count == 1 && hookCalls[0] == emptyWarn, "M1: empty list shows the launch popup once");
+                    Expect(FileText(d11) == savedEmpty, "M1: empty list leaves adapter.txt alone");
+                    string d12 = Path.Combine(root, "empty-first"); Directory.CreateDirectory(d12);
+                    object f12 = NewForm(d12, null, List(), out combo, out console);
+                    MethodInfo show12 = WirePopup(f12);
+                    hookCalls = new List<string>();
+                    finish.Invoke(f12, null); show12.Invoke(f12, null);
+                    Expect(hookCalls.Count == 0 && !console.Text.Contains("remembered adapter"), "M1: empty list on first run: no popup, no missing WARN");
+                }
             }
             finally { try { Directory.Delete(root, true); } catch { } }
         }
@@ -361,6 +492,13 @@ namespace IPbindTest
             if (hf == null) return null;
             hf.SetValue(form, new Func<string, bool>(Prompt));
             return mf.GetMethod("ShowAdapterMissingPopupIfNeeded", F);
+        }
+
+        // Own Visible flag (the form is never shown, so Control.Visible is false).
+        static bool Vis(Control c)
+        {
+            MethodInfo g = typeof(Control).GetMethod("GetState", BindingFlags.Instance | BindingFlags.NonPublic, null, new Type[] { typeof(int) }, null);
+            return g != null ? (bool)g.Invoke(c, new object[] { 0x2 }) : c.Visible;
         }
 
         static bool Exists(string dir) { return File.Exists(Path.Combine(dir, "adapter-popup-off.txt")); }
@@ -475,9 +613,56 @@ namespace IPbindTest
                     using (Form d2 = (Form)Activator.CreateInstance(dlg, F, null, new object[] { owner2, true, 1f, "Ethernet 9", "Realtek USB GbE Family Controller", MacA }, null))
                     {
                         Label msg2 = (Label)dlg.GetField("message", F).GetValue(d2);
-                        Expect(msg2.Text == Call("MissingMessage", "Ethernet 9", "Realtek USB GbE Family Controller", MacA),
+                        Expect(msg2.Text.Replace('\u00A0', ' ') == Call("MissingMessage", "Ethernet 9", "Realtek USB GbE Family Controller", MacA),
                             "dialog text for name, desc and MAC (got '" + msg2.Text + "')");
+                        Expect(msg2.Text.Contains("MAC\u00A000-11-22-33-44-55"),
+                            "2.3.152: the dialog keeps 'MAC' with its address (no-break space)");
                     }
+
+                // H. 2.3.152 L5: the dialog heading and window title follow the reason.
+                if (dlg != null)
+                    using (Form owner3 = new Form())
+                    using (Form d3 = (Form)Activator.CreateInstance(dlg, F, null, new object[] { owner3, true, 1f, "Adapter has changed", "body" }, null))
+                    {
+                        Label t3 = (Label)dlg.GetField("title", F).GetValue(d3);
+                        Expect(t3.Text == "Adapter has changed" && d3.Text == IPbind.BuildInfo.AppName + " - Adapter has changed",
+                            "dialog heading and title follow the reason (got '" + t3.Text + "' / '" + d3.Text + "')");
+                    }
+
+                // I. 2.3.152 L4: About turns the popup back on (and off).
+                Type about = mf.Assembly.GetType("IPbind.AboutForm");
+                string dI = Path.Combine(root, "i"); Directory.CreateDirectory(dI);
+                string flag = Path.Combine(dI, "adapter-popup-off.txt");
+                string upd = Path.Combine(dI, "update-check.txt");
+                File.WriteAllText(flag, "Adapter-missing popup turned off in v2.3.151b\r\n");
+                using (Form owner4 = new Form())
+                using (Form a = (Form)Activator.CreateInstance(about, F, null, new object[] { owner4, true, 1f, upd, flag }, null))
+                {
+                    CheckBox pb = (CheckBox)about.GetField("popupCheckBox", F).GetValue(a);
+                    Label pl = (Label)about.GetField("popupCheckLabel", F).GetValue(a);
+                    Label ll = (Label)about.GetField("launchCheckLabel", F).GetValue(a);
+                    CheckBox lb = (CheckBox)about.GetField("launchCheckBox", F).GetValue(a);
+                    Expect(Vis(pb) && Vis(pl), "L4: About shows the popup check box");
+                    Expect(pl.Text == "Show the missing-adapter popup at launch", "L4: caption (got '" + pl.Text + "')");
+                    Expect(!pb.Checked, "L4: with adapter-popup-off.txt the box starts unticked");
+                    pb.Checked = true;
+                    Expect(!File.Exists(flag), "L4: ticking it deletes adapter-popup-off.txt (popup back on)");
+                    pb.Checked = false;
+                    Expect(File.Exists(flag), "L4: unticking it writes adapter-popup-off.txt again");
+                    Expect(!File.Exists(upd), "L4: the popup box never touches update-check.txt");
+                    Expect(pl.Font.Name == ll.Font.Name && pl.Font.Size == ll.Font.Size && pl.Font.Style == ll.Font.Style && pl.ForeColor == ll.ForeColor,
+                        "L4: both About check box captions use the same font, size, weight and color");
+                    Expect(pb.Width == lb.Width && pb.Height == lb.Height && pb.Left == lb.Left && pl.Left == ll.Left,
+                        "L4: both About check boxes have the same size and alignment");
+                    Expect(pl.Top >= ll.Bottom, "L4: the popup row sits below the update row");
+                }
+                File.Delete(flag);
+                using (Form owner5 = new Form())
+                using (Form a2 = (Form)Activator.CreateInstance(about, F, null, new object[] { owner5, true, 1f, upd, flag }, null))
+                    Expect(((CheckBox)about.GetField("popupCheckBox", F).GetValue(a2)).Checked, "L4: without the flag file the box starts ticked");
+                using (Form owner6 = new Form())
+                using (Form a3 = (Form)Activator.CreateInstance(about, F, null, new object[] { owner6, true, 1f, upd }, null))
+                    Expect(!Vis((CheckBox)about.GetField("popupCheckBox", F).GetValue(a3)), "L4: the 4-argument About (no file) hides the box");
             }
             finally { try { Directory.Delete(root, true); } catch { } }
         }
