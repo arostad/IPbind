@@ -62,7 +62,11 @@ SetupIconFile={#SetupIcon}
 UninstallDisplayName={#AppTitle}
 UninstallDisplayIcon={app}\{#ExeName}
 LicenseFile=..\LICENSE
+#if Channel == "beta"
+InfoBeforeFile=privacy-beta.txt
+#else
 InfoBeforeFile=privacy.txt
+#endif
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -101,6 +105,15 @@ Name: "{userdesktop}\{#AppTitle}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{a
 ; Verb: open + shellexec = ShellExecute so UAC can prompt from unelevated Setup
 ; (Inno Setup 6.7 renamed the old shellexecute flag to shellexec)
 Filename: "{app}\{#ExeName}"; Description: "Launch {#AppTitle}"; Flags: nowait postinstall skipifsilent shellexec; Verb: open
+#if Channel == "beta"
+; 2.3.153 (Beta only): update helpers from Beta 2.3.152b and older look for
+; IPbind.exe after a silent update, not "IPbind Beta.exe", so they never restart
+; the app. When this silent install was started by such a helper (its
+; .IPbind-update-helper-*.exe is in {app}) and the helper did not pass
+; /IPBINDHELPERRELAUNCHES (Beta 2.3.153b and newer do, and restart it
+; themselves), start the app here. Prod never has this entry.
+Filename: "{app}\{#ExeName}"; Parameters: "--cleanup-update-helper ""{code:OldBetaHelperPath}"""; Flags: nowait skipifnotsilent shellexec; Verb: open; Check: OldBetaHelperNeedsRelaunch
+#endif
 
 [Code]
 var
@@ -169,6 +182,31 @@ begin
     end;
   end;
 end;
+
+#if Channel == "beta"
+{ 2.3.153: see the Beta-only [Run] entry. }
+function OldBetaHelperPath(Param: String): String;
+var
+  FindRec: TFindRec;
+begin
+  Result := '';
+  if FindFirst(ExpandConstant('{app}\.IPbind-update-helper-*.exe'), FindRec) then
+  begin
+    try
+      Result := ExpandConstant('{app}\') + FindRec.Name;
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+function OldBetaHelperNeedsRelaunch: Boolean;
+begin
+  Result := WizardSilent and (not CmdLineParamExists('/IPBINDHELPERRELAUNCHES'))
+    and (OldBetaHelperPath('') <> '');
+  Log('Old Beta helper relaunch: ' + IntToStr(Ord(Result)));
+end;
+#endif
 
 function RemoveDataCommandLineRequested: Boolean;
 begin

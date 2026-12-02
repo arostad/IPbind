@@ -15,13 +15,16 @@ name: Beta
 # to the beta branch: the Azure federated credential matches
 # repo:arostad/IPbind:ref:refs/heads/beta, so other refs fail OIDC by design.
 #
-# The Beta "b" (Andy, Dec 1 2026, from 2.3.152): the release title, a permanent
-# git tag v<ver>b, version-b.txt and IPbind-Installer-v<ver>b-beta.exe carry it.
-# Old Beta copies (2.3.151 and older) read beta/version.txt with a plain numeric
-# parse and download IPbind-Installer-v<ver>-beta.exe, so version.txt stays
-# numeric and the legacy installer name is published alongside (same signed
-# bytes). The moving "beta" tag stays the channel pointer. Beta 2.3.152+ reads
-# version-b.txt first and downloads the b installer.
+# The Beta "b" (Andy, Dec 1 2026; simplified in 2.3.153): the release title, a
+# permanent git tag v<ver>b, beta/version.txt ("2.3.153b") and the only
+# installer, IPbind-Installer-v<ver>b-beta.exe, all carry it. version-b.txt and
+# the numeric installer name are no longer published, and version-b.txt is
+# deleted from the release: Beta 2.3.152b asks for version-b.txt first, gets a
+# 404, falls back to version.txt (it parses the b) and downloads the b
+# installer. Beta 2.3.151 and older can't parse the b and stop updating (Andy
+# accepted that). The moving "beta" tag stays the channel pointer. The
+# intermediate version.txt between jobs stays numeric; the sign job writes the
+# b form after the installer is renamed and verified.
 on:
   push:
     branches: [beta]
@@ -64,9 +67,8 @@ jobs:
           $script = Get-Content -Raw .\Build-Exe.ps1
           $versionMatch = [regex]::Match($script, "(?m)^\`$Version\s*=\s*'([^']+)'")
           if (-not $versionMatch.Success) { throw 'Could not read $Version from Build-Exe.ps1.' }
+          # Numeric here (the sign job checks it); the published version.txt gets the b.
           Set-Content -Path .\version.txt -Value $versionMatch.Groups[1].Value -NoNewline
-          # b form for Beta 2.3.152+; version.txt stays numeric for older copies.
-          Set-Content -Path .\version-b.txt -Value ($versionMatch.Groups[1].Value + 'b') -NoNewline
 
       # Compile check only. The installer is rebuilt in the sign job from the
       # signed exe, and this unsigned one is never uploaded.
@@ -89,7 +91,6 @@ jobs:
           path: |
             IPbind.exe
             version.txt
-            version-b.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -136,7 +137,9 @@ jobs:
           New-Item -ItemType Directory -Force $dir | Out-Null
           gh release download beta -R $repo --pattern version.txt --dir $dir --clobber 2>$null
           if ($LASTEXITCODE -ne 0) { Write-Host 'Beta release has no version.txt.'; exit 0 }
+          # Published text may carry the b (2.3.153+) or not (2.3.152 and older).
           $published = (Get-Content -Raw (Join-Path $dir 'version.txt')).Trim()
+          if ($published -match 'b$') { $published = $published.Substring(0, $published.Length - 1) }
           if ($published -eq $env:VERSION) {
             throw "Beta $env:VERSION is already on the beta release. Bump the version; never republish."
           }
@@ -245,16 +248,16 @@ jobs:
             if ($subject -notmatch 'CN=Andrew Rostad') { $errors.Add("$label signer is '$subject', expected Andrew Rostad") }
             if (-not $sig.TimeStamperCertificate) { $errors.Add("$label has no timestamp") }
           }
-          $installer = "IPbind-Installer-v$env:VERSION-beta.exe"
-          # Same signed bytes under the b name (Beta 2.3.152+ downloads this one).
-          $installerB = "IPbind-Installer-v$($env:VERSION)b-beta.exe"
-          Copy-Item ".\release\dist\$installer" ".\release\dist\$installerB" -Force
-          if ((Get-Content -Raw .\release\version-b.txt).Trim() -ne "$($env:VERSION)b") { $errors.Add('version-b.txt is not the version plus b') }
+          # 2.3.153: only the b-named installer is published. Rename (not copy)
+          # the signed installer so nothing under the numeric name leaves this job.
+          $numericInstaller = "IPbind-Installer-v$env:VERSION-beta.exe"
+          $installer = "IPbind-Installer-v$($env:VERSION)b-beta.exe"
+          Move-Item ".\release\dist\$numericInstaller" ".\release\dist\$installer" -Force
+          if (Test-Path ".\release\dist\$numericInstaller") { $errors.Add("$numericInstaller still exists") }
           $files = [ordered]@{
             'IPbind.exe'               = '.\release\IPbind.exe'
             'IPbind-Portable-beta.exe' = '.\release\IPbind-Portable-beta.exe'
             $installer                 = ".\release\dist\$installer"
-            $installerB                = ".\release\dist\$installerB"
           }
           foreach ($name in $files.Keys) {
             $path = $files[$name]
@@ -288,6 +291,8 @@ jobs:
           }
 
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+          # The published version.txt carries the b (Beta 2.3.152b+ parse it).
+          Set-Content -Path .\release\version.txt -Value "$($env:VERSION)b" -NoNewline
           Write-Host 'IPbind.exe, Portable, the installer, and the installed exe + unins000.exe are signed by Andrew Rostad and timestamped.'
 
       # Only signed, verified files leave this job.
@@ -299,11 +304,10 @@ jobs:
             release/IPbind.exe
             release/IPbind.exe.sha256
             release/version.txt
-            release/version-b.txt
             release/IPbind-Portable-beta.exe
             release/IPbind-Portable-beta.exe.sha256
-            release/dist/IPbind-Installer-v*-beta.exe
-            release/dist/IPbind-Installer-v*-beta.exe.sha256
+            release/dist/IPbind-Installer-v*b-beta.exe
+            release/dist/IPbind-Installer-v*b-beta.exe.sha256
           if-no-files-found: error
           retention-days: 1
 
@@ -327,19 +331,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="$(tr -d '\r\n' < release/version.txt)"
-          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){2,3}$ ]] || { echo "Bad version '$VERSION'"; exit 1; }
-          INSTALLER="IPbind-Installer-v${VERSION}-beta.exe"
+          VERSION_TEXT="$(tr -d '\r\n' < release/version.txt)"
+          [[ "$VERSION_TEXT" =~ ^[0-9]+(\.[0-9]+){2,3}b$ ]] || { echo "::error::Bad beta version.txt '$VERSION_TEXT' (expected <version>b)"; exit 1; }
+          VERSION="${VERSION_TEXT%b}"
           INSTALLER_B="IPbind-Installer-v${VERSION}b-beta.exe"
-          [[ "$(tr -d '\r\n' < release/version-b.txt)" == "${VERSION}b" ]] || { echo "::error::version-b.txt is not ${VERSION}b"; exit 1; }
-          [[ -f "release/dist/${INSTALLER_B}" && -f "release/dist/${INSTALLER}" ]] || { echo "::error::missing installer"; exit 1; }
+          [[ -f "release/dist/${INSTALLER_B}" ]] || { echo "::error::missing installer ${INSTALLER_B}"; exit 1; }
+          [[ ! -e "release/dist/IPbind-Installer-v${VERSION}-beta.exe" ]] || { echo "::error::numeric-name installer must not be published"; exit 1; }
           # Publish-job only: never republish a version that is already on the
           # beta release (different contents under the same number). This is
           # not run on PRs, where a previously shipped version would trip it.
           if gh release view beta -R "$REPO" >/dev/null 2>&1; then
             if gh release download beta -R "$REPO" --pattern version.txt --dir /tmp/pub-beta >/dev/null 2>&1; then
               PUB="$(tr -d '\r\n' < /tmp/pub-beta/version.txt)"
-              if [[ "$PUB" == "$VERSION" ]]; then
+              if [[ "${PUB%b}" == "$VERSION" ]]; then
                 echo "::error::Beta $VERSION is already on the beta release. Bump the version; never republish."
                 exit 1
               fi
@@ -356,15 +360,18 @@ jobs:
           - Built on IPbind 2.3.148, so it has all of that release's fixes.
           - IPbind remembers your adapter by its Windows name and its MAC address, and saves its description. If Windows renames it, for example when a USB Ethernet adapter moves to another port, IPbind finds it by the MAC.
           - If the remembered adapter isn't found, nothing is selected. Apply and Return to DHCP show "Pick an interface first" in amber, and the console logs a WARN line every time.
-          - A popup at launch says which adapter is missing, with its name, description and MAC. "Don't remind me again" turns off only the popup; the WARN line still appears. To turn the popup back on, open About and tick "Show the missing-adapter popup at launch".
-          - New in ${VERSION}b: separate messages for an adapter that isn't connected, one whose MAC is shared by two adapters, one hidden because the list shows only wired adapters (tick Show all adapters), and one whose name now belongs to a different adapter. In that last case IPbind looks for the adapter by its MAC. If it can't find exactly one match, it selects nothing and the warning names both MACs. The warning and popup now also appear when no wired adapter is listed at all.
-          - The version reads ${VERSION}b in the release title, the installer name, version-b.txt and the program's product version.
+          - A popup at launch says which adapter is missing, with its name, description and MAC. "Don't remind me again" turns off only the popup; the WARN line still appears. To get it back, open About and click "Reset dismissed warning popups".
+          - Since 2.3.152b: separate messages for an adapter that isn't connected, one whose MAC is shared by two adapters, one hidden because the list shows only wired adapters (tick Show all adapters), and one whose name now belongs to a different adapter. In that last case IPbind looks for the adapter by its MAC. If it can't find exactly one match, it selects nothing and the warning names both MACs. The warning and popup now also appear when no wired adapter is listed at all.
+          - New in ${VERSION}b: About has a "Reset dismissed warning popups" button in place of the popup check box. It brings back every warning you turned off (the "Before you start" Return to DHCP reminder and the missing-adapter popup), and it's grayed out when nothing is turned off.
+          - New in ${VERSION}b: after an in-app update, IPbind Beta restarts by itself again. Before, the update installed but the app stayed closed.
+          - New in ${VERSION}b: the Beta has its own update-check counter. Like prod's, it keeps no IP address or identifier; it also counts the state or province the request came from.
+          - The version reads ${VERSION}b in the release title, the installer name, version.txt and the program's product version. Only the b installer is published.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 
           <sub>Portable: [IPbind-Portable-beta.exe](${BASE}/IPbind-Portable-beta.exe)</sub>
 
-          <sub>${INSTALLER} and version.txt are the same build under the older names, so Beta 2.3.151 and older can still update in the app.</sub>
+          <sub>Beta 2.3.151 and older can't read the b in version.txt and won't update in the app; install this one by hand.</sub>
           NOTES_EOF
           )"
           NOTES="$(printf '%s\n' "$NOTES" | sed 's/^          //')"
@@ -389,17 +396,15 @@ jobs:
             release/IPbind.exe \
             release/IPbind.exe.sha256 \
             release/version.txt \
-            release/version-b.txt \
             release/IPbind-Portable-beta.exe \
             release/IPbind-Portable-beta.exe.sha256 \
-            "release/dist/${INSTALLER}" \
-            "release/dist/${INSTALLER}.sha256" \
             "release/dist/${INSTALLER_B}" \
             "release/dist/${INSTALLER_B}.sha256"
 
-          # Remove beta installers from earlier versions.
+          # Remove every other installer and version-b.txt (2.3.153: with
+          # version-b.txt gone, Beta 2.3.152b falls back to the b version.txt).
           gh release view beta -R "$REPO" --json assets --jq '.assets[].name' | while read -r name; do
-            if [[ "$name" =~ ^IPbind-Installer-v.*-beta\.exe(\.sha256)?$ && "$name" != "$INSTALLER" && "$name" != "$INSTALLER.sha256" && "$name" != "$INSTALLER_B" && "$name" != "$INSTALLER_B.sha256" ]]; then
+            if [[ ( "$name" =~ ^IPbind-Installer-v.*-beta\.exe(\.sha256)?$ && "$name" != "$INSTALLER_B" && "$name" != "$INSTALLER_B.sha256" ) || "$name" == "version-b.txt" ]]; then
               echo "Deleting stale asset $name"
               gh release delete-asset beta "$name" -R "$REPO" --yes
             fi
