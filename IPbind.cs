@@ -1247,9 +1247,11 @@ namespace IPbind
 
     static class UpdateChecker
     {
-        // Prod reads the Worker (usage count) and falls back to the latest release.
-        // Beta builds never touch the Worker and read only the beta pre-release, so
-        // a beta copy only ever updates from beta and a prod copy only from prod.
+        // Each channel asks its own ping Worker first (usage count) and falls back
+        // to its own GitHub release: prod uses ipbind-update-pings and "latest";
+        // since 2.3.153 the Beta uses ipbind-beta-update-pings and the "beta"
+        // pre-release. So a Beta copy only ever updates from beta and a prod copy
+        // only from prod. IPBIND_SKIP_UPDATE_PING=1 skips the Worker (CI/tests).
         const string WorkerVersionUrl =
             "https://ipbind-update-pings.dataspike.workers.dev/version.txt";
         const string ReleaseBaseUrl =
@@ -1351,7 +1353,11 @@ namespace IPbind
             string fileName = InstallerFileName(version);
             // Prod uses the permanent v<version> release so a first-launch
             // uninstaller refresh for this build still works after a later
-            // Latest publish. Beta keeps using the moving beta tag.
+            // Latest publish. The Beta has no per-version release (the one
+            // "beta" pre-release is edited in place; v<ver>b is only a git tag),
+            // so it uses the moving beta tag. Once a newer Beta is published
+            // that 404s; since 2.3.156 a failed refresh is not retried for the
+            // same version (see RefreshFailedFile).
             if (BuildInfo.IsBeta)
                 return ReleaseBaseUrl + fileName;
             return "https://github.com/arostad/IPbind/releases/download/v"
@@ -2243,6 +2249,40 @@ namespace IPbind
             string version, string installDirectory, out string expectedHash);
         internal static InstallerDownloader RefreshDownloader { get; set; }
 
+        // Test seam: the settings folder (%APPDATA%\<AppName>) the refresh reads
+        // update-check.txt from and writes its failure marker to.
+        internal static string SettingsDirOverride { get; set; }
+
+        static string SettingsDir
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(SettingsDirOverride)) return SettingsDirOverride;
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    BuildInfo.AppName);
+            }
+        }
+
+        // 2.3.156 (gilfoyle L3): holds the version whose refresh failed, so a
+        // failed download is tried once per version, not on every launch.
+        public const string RefreshFailedFileName = "uninstaller-refresh-failed.txt";
+
+        // update-check.txt is written by the installer: "auto" (default) or
+        // "manual". Only an explicit "manual" turns off the launch check; a
+        // missing or unreadable file keeps automatic checks, so portable copies
+        // behave as before. Manual checks from About always work.
+        public static bool LaunchCheckEnabled(string updateCheckFile)
+        {
+            try
+            {
+                if (!File.Exists(updateCheckFile)) return true;
+                string mode = File.ReadAllText(updateCheckFile).Trim();
+                return !string.Equals(mode, "manual", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return true; }
+        }
+
         public static bool TryStartUninstallerRefresh()
         {
             string directory;
@@ -2257,6 +2297,28 @@ namespace IPbind
             }
             if (string.IsNullOrEmpty(directory) || !UninstallerNeedsRefresh(directory))
                 return false;
+
+            // 2.3.156 (gilfoyle M2): the privacy page promises no network calls on
+            // its own when the launch check is off, so the refresh download obeys
+            // that setting too. The old uninstaller still works, and the next
+            // in-app update (which runs the full installer) replaces it anyway.
+            string settings = SettingsDir;
+            if (!LaunchCheckEnabled(Path.Combine(settings, "update-check.txt")))
+            {
+                DebugLog.Info("uninstaller refresh skipped: update checks at launch are off");
+                return false;
+            }
+            string failedFile = Path.Combine(settings, RefreshFailedFileName);
+            try
+            {
+                if (File.Exists(failedFile)
+                    && string.Equals(File.ReadAllText(failedFile).Trim(), BuildInfo.Version, StringComparison.Ordinal))
+                {
+                    DebugLog.Info("uninstaller refresh skipped: it already failed once for " + BuildInfo.Version);
+                    return false;
+                }
+            }
+            catch { }
 
             Form status = null;
             try
@@ -2283,9 +2345,16 @@ namespace IPbind
             }
             catch (Exception ex)
             {
-                // Not fatal: the app starts normally and the refresh is retried
-                // on the next launch.
+                // Not fatal: the app starts normally. Since 2.3.156 the version is
+                // recorded so the next launch does not retry (no window flash and
+                // no GitHub request on every launch).
                 DebugLog.Warn("uninstaller refresh failed, starting normally: " + MostSpecificMessage(ex));
+                try
+                {
+                    Directory.CreateDirectory(settings);
+                    File.WriteAllText(failedFile, BuildInfo.Version);
+                }
+                catch { }
                 return false;
             }
             finally
@@ -3842,16 +3911,23 @@ namespace IPbind
         bool settingLaunchCheck;
         UpdateInfo availableUpdate;
 
+        // PROD WORDING IS BASELINE-LOCKED: PrivacyLine1 + "\r\n" + PrivacyLine2 must
+        // stay exactly as in prod 2.3.148 (.github/test/prod-privacy-baseline/
+        // about.txt). build.yml's "Prod privacy guard" fails a prod build that
+        // differs or mentions state/province/region. Beta-only wording lives in
+        // PrivacyLine2Beta and is used only when isBeta is true.
         const string PrivacyLine1 = "Each update check sends one anonymous request to the IPbind update server.";
         const string PrivacyLine2 = "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
-        // 2.3.153 Beta only: the Beta counter also keeps the state or province.
-        public const string PrivacyLineBeta = "The Beta also counts the state or province the request came from.";
+        // 2.3.156 Beta only: one paragraph that names country and state/province
+        // from the start (the Beta Worker keeps both). Replaces 2.3.153's
+        // separate "The Beta also counts..." sentence.
+        public const string PrivacyLine2Beta = "It counts only the country and state or province the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
         public const string ResetPopupsCaption = "Reset dismissed warning popups";
         public const string ResetPopupsDone = "Warning popups will show again.";
 
         public static string PrivacyText(bool isBeta)
         {
-            return PrivacyLine1 + "\r\n" + PrivacyLine2 + (isBeta ? "\r\n" + PrivacyLineBeta : "");
+            return PrivacyLine1 + "\r\n" + (isBeta ? PrivacyLine2Beta : PrivacyLine2);
         }
 
         // Fixed design-pixel gaps (Andy, 2.3.136). If the privacy note needs
@@ -7302,13 +7378,7 @@ namespace IPbind
         // checks from About always work.
         bool LaunchUpdateCheckEnabled()
         {
-            try
-            {
-                if (!File.Exists(UpdateCheckFile)) return true;
-                string mode = File.ReadAllText(UpdateCheckFile).Trim();
-                return !string.Equals(mode, "manual", StringComparison.OrdinalIgnoreCase);
-            }
-            catch { return true; }
+            return UpdateChecker.LaunchCheckEnabled(UpdateCheckFile);
         }
 
         // ---------------- gateway support ----------------

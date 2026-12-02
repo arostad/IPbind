@@ -41,8 +41,13 @@ namespace IPbindTest
                 try
                 {
                     IPbind.DebugLog.SetLogDirectoryForTest(Path.Combine(dir, "logs"));
+                    // 2.3.156: the refresh obeys update-check.txt and a failure
+                    // marker in the settings folder. Use an empty private folder
+                    // (launch check on) so CI's real "manual" file can't skip it.
+                    IPbind.UpdateChecker.SettingsDirOverride = Path.Combine(dir, "settings");
                     IPbind.UpdateChecker.RefreshDownloader = delegate(string v, string d, out string h)
                     {
+                        File.WriteAllText(Path.Combine(dir, "download-tried.txt"), "ok");
                         h = "";
                         throw new HttpRequestException("Response status code does not indicate success: 404 (Not Found).");
                     };
@@ -81,6 +86,8 @@ namespace IPbindTest
                 Expect(File.Exists(Path.Combine(work, "main-window-reached.txt")),
                     "startup goes on to the main window after the refresh fails");
                 Expect(code == 0, "the child exits cleanly (exit code " + code + ")");
+                Expect(File.Exists(Path.Combine(work, "download-tried.txt")),
+                    "the refresh really ran and its download failed (not skipped)");
                 if (IPbind.BuildInfo.IsBeta)
                 {
                     string logs = Path.Combine(work, "logs");

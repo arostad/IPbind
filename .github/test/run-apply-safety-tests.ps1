@@ -180,6 +180,18 @@ foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-pr
   if ($LASTEXITCODE -ne 0) { throw "RefreshCrashTest ($($pair[0])) failed" }
 }
 
+# 2.3.156: the first-launch uninstaller refresh obeys update-check.txt ("manual"
+# means no download) and is not retried after a failure for the same version.
+foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-prod-test.cs'))) {
+  $out = "refresh-gate-$($pair[0])-tests.exe"
+  & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.UninstallerRefreshGateTest `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+    IPbind.cs $pair[1] .github\test\UninstallerRefreshGateTest.cs
+  if ($LASTEXITCODE -ne 0) { throw "UninstallerRefreshGateTest ($($pair[0])) compile failed" }
+  & ".\$out"
+  if ($LASTEXITCODE -ne 0) { throw "UninstallerRefreshGateTest ($($pair[0])) failed" }
+}
+
 # 2.3.155: IPBIND_SKIP_UPDATE_PING=1 makes the update check skip the ping Worker
 # (CI and test launches must not count as usage); unset, it still pings.
 foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-prod-test.cs'))) {

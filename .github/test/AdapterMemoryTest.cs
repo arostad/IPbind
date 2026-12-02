@@ -683,13 +683,15 @@ namespace IPbindTest
                 using (Form owner7 = new Form())
                 using (Form a3 = (Form)Activator.CreateInstance(about, F, null, new object[] { owner7, true, 1f, upd }, null))
                     Expect(!Vis((Button)about.GetField("resetPopupsButton", F).GetValue(a3)), "reset: the 4-argument About (no files) hides the button");
-                // Beta privacy note: one extra line about the state or province.
+                // 2.3.156: the Beta note is one paragraph naming country and state or
+                // province from the start (no bolted-on sentence); prod is country-only.
                 MethodInfo pt = about.GetMethod("PrivacyText", F);
                 string pb = (string)pt.Invoke(null, new object[] { true });
                 string pp = (string)pt.Invoke(null, new object[] { false });
                 string[] pbl = pb.Split(new string[] { "\r\n" }, StringSplitOptions.None);
-                Expect(pbl.Length == 3 && pbl[2] == "The Beta also counts the state or province the request came from.",
-                    "privacy: Beta adds the state/province line (got '" + pb + "')");
+                Expect(pbl.Length == 2 && pbl[1].StartsWith("It counts only the country and state or province the request came from,", StringComparison.Ordinal)
+                    && pb.IndexOf("The Beta also counts", StringComparison.Ordinal) < 0,
+                    "privacy: Beta names country and state/province in one paragraph (got '" + pb + "')");
                 Expect(pp.Split(new string[] { "\r\n" }, StringSplitOptions.None).Length == 2 && pp.IndexOf("state", StringComparison.Ordinal) < 0,
                     "privacy: prod text is unchanged (two lines, no state/province)");
             }
