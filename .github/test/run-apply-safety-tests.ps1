@@ -155,3 +155,15 @@ foreach ($t in 'TitleBarTest', 'ApplyListTest', 'AdapterMemoryTest') {
   & ".\$out"
   if ($LASTEXITCODE -ne 0) { throw "$t failed" }
 }
+
+# 2.3.153: the installer-update helper restarts the installed exe of its own
+# channel ("IPbind Beta.exe" for the Beta, "IPbind.exe" for prod).
+foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-prod-test.cs'))) {
+  $out = "relaunch-$($pair[0])-tests.exe"
+  & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.RelaunchTest `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+    IPbind.cs $pair[1] .github\test\RelaunchTest.cs
+  if ($LASTEXITCODE -ne 0) { throw "RelaunchTest ($($pair[0])) compile failed" }
+  & ".\$out"
+  if ($LASTEXITCODE -ne 0) { throw "RelaunchTest ($($pair[0])) failed" }
+}

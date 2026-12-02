@@ -571,9 +571,11 @@ namespace IPbindTest
                 Label priv = (Label)typeof(IPbind.AboutForm).GetField("privacyLabel", F).GetValue(f);
                 string[] privLines = (priv.Text ?? "").Replace("\r\n", "\n").Split('\n');
                 lines.Add("privacy lines=" + privLines.Length + " text=" + (priv.Text ?? "").Replace("\r\n", " | ") + " bounds=" + priv.Bounds);
-                if (privLines.Length != 2
+                // 2.3.153: the Beta adds one line (its Worker also counts the state or province).
+                if (privLines.Length != (IPbind.BuildInfo.IsBeta ? 3 : 2)
                     || privLines[0] != "Each update check sends one anonymous request to the IPbind update server."
-                    || privLines[1] != "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.")
+                    || privLines[1] != "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used."
+                    || (IPbind.BuildInfo.IsBeta && privLines[2] != "The Beta also counts the state or province the request came from."))
                     lines.Add("PRIVACY WORDING");
                 Size privNeed = TextRenderer.MeasureText(priv.Text ?? "", priv.Font, new Size(priv.Width, int.MaxValue),
                     TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
@@ -1522,8 +1524,9 @@ namespace IPbindTest
         }
 
 
-        // 2.3.152: About gets the adapter-popup file so its second check box row is laid out and checked.
-        static readonly string AboutPopupFile = Path.Combine(Path.GetTempPath(), "ipb-about-adapter-popup-off.txt");
+        // 2.3.153: About gets the dismissed-popup flag files so the "Reset dismissed
+        // warning popups" button row is laid out and checked.
+        static readonly string[] AboutPopupFile = IPbind.DismissedPopups.FilesIn(Path.Combine(Path.GetTempPath(), "ipb-about-popups"));
 
         static int CheckAboutGaps(IPbind.AboutForm f, List<string> lines, float scale)
         {
@@ -1533,10 +1536,10 @@ namespace IPbindTest
             Label credit = (Label)typeof(IPbind.AboutForm).GetField("creditLink", F).GetValue(f);
             Label lic = (Label)typeof(IPbind.AboutForm).GetField("licenseLink", F).GetValue(f);
             Label cap = (Label)typeof(IPbind.AboutForm).GetField("launchCheckLabel", F).GetValue(f);
-            // 2.3.152: the "Show the missing-adapter popup at launch" row sits under
-            // the update row; the privacy gap is measured from the last row.
-            Label popupCap = (Label)typeof(IPbind.AboutForm).GetField("popupCheckLabel", F).GetValue(f);
-            Label lastCap = popupCap != null && popupCap.Visible ? popupCap : cap;
+            // 2.3.153: the "Reset dismissed warning popups" button sits under the
+            // update row; the privacy gap is measured from the last row.
+            Control reset = (Control)typeof(IPbind.AboutForm).GetField("resetPopupsButton", F).GetValue(f);
+            Control lastCap = reset != null && reset.Visible ? reset : (Control)cap;
             Label status = (Label)typeof(IPbind.AboutForm).GetField("statusLabel", F).GetValue(f);
             Label priv = (Label)typeof(IPbind.AboutForm).GetField("privacyLabel", F).GetValue(f);
             Panel footer = (Panel)typeof(IPbind.AboutForm).GetField("footer", F).GetValue(f);

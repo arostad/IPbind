@@ -48,19 +48,19 @@ namespace IPbindTest
                 "prod installer filename");
             ExpectEq(
                 UpdateChecker.InstallerFileName("2.3.142", true),
-                "IPbind-Installer-v2.3.142-beta.exe",
-                "beta installer filename");
-            // 2.3.152: the Beta 'b' (version-b.txt, b-named installer). The updater
-            // ignores a trailing b when comparing, and old numeric inputs keep the
-            // legacy names that Beta 2.3.151 and older download.
+                "IPbind-Installer-v2.3.142b-beta.exe",
+                "beta installer filename (2.3.153: always the b name)");
+            // 2.3.153: the Beta publishes only the b-named installer and a b
+            // version.txt (no version-b.txt). The updater ignores a trailing b when
+            // comparing. Prod names never change.
             ExpectEq(
                 UpdateChecker.InstallerFileName("2.3.152b", true),
                 "IPbind-Installer-v2.3.152b-beta.exe",
                 "beta installer filename from a b version");
             ExpectEq(
                 UpdateChecker.InstallerFileName("2.3.152", true),
-                "IPbind-Installer-v2.3.152-beta.exe",
-                "beta installer filename from a numeric version (legacy name)");
+                "IPbind-Installer-v2.3.152b-beta.exe",
+                "beta installer filename from a numeric version (2.3.153: b name too)");
             ExpectEq(
                 UpdateChecker.InstallerFileName("2.3.152b", false),
                 "IPbind-Installer-v2.3.152.exe",
@@ -76,9 +76,11 @@ namespace IPbindTest
             Expect(!UpdateChecker.IsNewerVersion("2.3.151b", "2.3.152"), "older b version is not newer");
             Expect(!UpdateChecker.IsNewerVersion("garbage", "2.3.151"), "unreadable remote is never newer");
             Expect(!UpdateChecker.IsNewerVersion("2.3.152bb", "2.3.151"), "only one trailing b is accepted");
-            System.Version legacy;
-            Expect(System.Version.TryParse("2.3.152", out legacy) && !System.Version.TryParse("2.3.152b", out legacy),
-                "Beta 2.3.151 parses version.txt with plain Version.TryParse: numeric reads, b does not (so version.txt stays numeric)");
+            Expect(UpdateChecker.IsNewerVersion("2.3.153b", "2.3.152b"), "2.3.153b > 2.3.152b");
+            ExpectEq(UpdateChecker.InstallerFileName("2.3.153b", true), "IPbind-Installer-v2.3.153b-beta.exe",
+                "Beta 2.3.152b reads beta/version.txt = 2.3.153b (after its version-b.txt 404) and gets this name");
+            ExpectEq(UpdateChecker.InstallerFileName("2.3.148", false), "IPbind-Installer-v2.3.148.exe",
+                "prod name unchanged");
             ExpectThrows("empty version", delegate
             {
                 UpdateChecker.InstallerFileName("", false);

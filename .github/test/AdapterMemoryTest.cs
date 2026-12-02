@@ -28,7 +28,8 @@
 //  - M2: a name match whose MAC differs from the saved MAC never wins; a unique
 //    MAC match is preferred, else nothing is selected, a WARN names both MACs,
 //    and adapter.txt is not rewritten.
-//  - L4: About has "Show the missing-adapter popup at launch" to turn it back on.
+//  - L4: About has "Show the missing-adapter popup at launch" to turn it back on
+//    (2.3.153: replaced by "Reset dismissed warning popups", section I).
 //  - L5: separate wording for not connected / MAC shared / hidden / changed.
 using System;
 using System.Drawing;
@@ -629,40 +630,68 @@ namespace IPbindTest
                             "dialog heading and title follow the reason (got '" + t3.Text + "' / '" + d3.Text + "')");
                     }
 
-                // I. 2.3.152 L4: About turns the popup back on (and off).
+                // I. 2.3.153: About "Reset dismissed warning popups" replaces the 2.3.152
+                // popup check box. It clears every dismissed-popup flag file.
                 Type about = mf.Assembly.GetType("IPbind.AboutForm");
+                Type dp = mf.Assembly.GetType("IPbind.DismissedPopups");
+                string[] names = (string[])dp.GetField("FileNames", F).GetValue(null);
+                Expect(names.Length == 2 && names[0] == "dhcp-reminder-dismissed.txt" && names[1] == "adapter-popup-off.txt",
+                    "reset: the dismissable popups are the DHCP reminder and the missing-adapter popup (got " + string.Join(",", names) + ")");
                 string dI = Path.Combine(root, "i"); Directory.CreateDirectory(dI);
-                string flag = Path.Combine(dI, "adapter-popup-off.txt");
+                string[] flags = (string[])dp.GetMethod("FilesIn", F).Invoke(null, new object[] { dI });
                 string upd = Path.Combine(dI, "update-check.txt");
-                File.WriteAllText(flag, "Adapter-missing popup turned off in v2.3.151b\r\n");
+                File.WriteAllText(flags[0], "Return to DHCP reminder dismissed in v2.3.152b\r\n");
+                File.WriteAllText(flags[1], "Adapter-missing popup turned off in v2.3.152b\r\n");
                 using (Form owner4 = new Form())
-                using (Form a = (Form)Activator.CreateInstance(about, F, null, new object[] { owner4, true, 1f, upd, flag }, null))
+                using (Form a = (Form)Activator.CreateInstance(about, F, null, new object[] { owner4, true, 1f, upd, flags }, null))
                 {
-                    CheckBox pb = (CheckBox)about.GetField("popupCheckBox", F).GetValue(a);
-                    Label pl = (Label)about.GetField("popupCheckLabel", F).GetValue(a);
+                    Button rb = (Button)about.GetField("resetPopupsButton", F).GetValue(a);
+                    Button cb = (Button)about.GetField("checkButton", F).GetValue(a);
                     Label ll = (Label)about.GetField("launchCheckLabel", F).GetValue(a);
-                    CheckBox lb = (CheckBox)about.GetField("launchCheckBox", F).GetValue(a);
-                    Expect(Vis(pb) && Vis(pl), "L4: About shows the popup check box");
-                    Expect(pl.Text == "Show the missing-adapter popup at launch", "L4: caption (got '" + pl.Text + "')");
-                    Expect(!pb.Checked, "L4: with adapter-popup-off.txt the box starts unticked");
-                    pb.Checked = true;
-                    Expect(!File.Exists(flag), "L4: ticking it deletes adapter-popup-off.txt (popup back on)");
-                    pb.Checked = false;
-                    Expect(File.Exists(flag), "L4: unticking it writes adapter-popup-off.txt again");
-                    Expect(!File.Exists(upd), "L4: the popup box never touches update-check.txt");
-                    Expect(pl.Font.Name == ll.Font.Name && pl.Font.Size == ll.Font.Size && pl.Font.Style == ll.Font.Style && pl.ForeColor == ll.ForeColor,
-                        "L4: both About check box captions use the same font, size, weight and color");
-                    Expect(pb.Width == lb.Width && pb.Height == lb.Height && pb.Left == lb.Left && pl.Left == ll.Left,
-                        "L4: both About check boxes have the same size and alignment");
-                    Expect(pl.Top >= ll.Bottom, "L4: the popup row sits below the update row");
+                    Label tl = (Label)about.GetField("tagline", F).GetValue(a);
+                    Label st = (Label)about.GetField("statusLabel", F).GetValue(a);
+                    Expect(about.GetField("popupCheckBox", F) == null, "reset: the 2.3.152 popup check box is gone");
+                    Expect(Vis(rb) && rb.Enabled, "reset: with dismissed popups the button is shown and enabled");
+                    Expect(rb.Text == "Reset dismissed warning popups", "reset: caption (got '" + rb.Text + "')");
+                    Expect(rb.Font.Name == cb.Font.Name && rb.Font.Size == cb.Font.Size && rb.Font.Style == cb.Font.Style,
+                        "reset: same font, size and weight as Check for updates");
+                    Expect(rb.BackColor == cb.BackColor && rb.ForeColor == cb.ForeColor && rb.FlatStyle == cb.FlatStyle
+                        && rb.FlatAppearance.BorderColor == cb.FlatAppearance.BorderColor && rb.Height == cb.Height,
+                        "reset: same style, colors and height as Check for updates");
+                    Expect(rb.Left == tl.Left && rb.Top >= ll.Bottom, "reset: left-aligned with the body, below the update row");
+                    about.GetMethod("ResetPopupsClicked", F).Invoke(a, new object[] { rb, EventArgs.Empty });
+                    Expect(!File.Exists(flags[0]) && !File.Exists(flags[1]), "reset: clicking deletes both flag files");
+                    Expect(!rb.Enabled, "reset: the button is disabled once nothing is dismissed");
+                    Expect(st.Text == "Warning popups will show again.", "reset: status line (got '" + st.Text + "')");
+                    Expect(!File.Exists(upd), "reset: never touches update-check.txt");
                 }
-                File.Delete(flag);
                 using (Form owner5 = new Form())
-                using (Form a2 = (Form)Activator.CreateInstance(about, F, null, new object[] { owner5, true, 1f, upd, flag }, null))
-                    Expect(((CheckBox)about.GetField("popupCheckBox", F).GetValue(a2)).Checked, "L4: without the flag file the box starts ticked");
+                using (Form a2 = (Form)Activator.CreateInstance(about, F, null, new object[] { owner5, true, 1f, upd, flags }, null))
+                {
+                    Button rb2 = (Button)about.GetField("resetPopupsButton", F).GetValue(a2);
+                    Expect(Vis(rb2) && !rb2.Enabled, "reset: with nothing dismissed the button is shown but disabled");
+                }
+                File.WriteAllText(flags[1], "x");
                 using (Form owner6 = new Form())
-                using (Form a3 = (Form)Activator.CreateInstance(about, F, null, new object[] { owner6, true, 1f, upd }, null))
-                    Expect(!Vis((CheckBox)about.GetField("popupCheckBox", F).GetValue(a3)), "L4: the 4-argument About (no file) hides the box");
+                using (Form a4 = (Form)Activator.CreateInstance(about, F, null, new object[] { owner6, true, 1f, upd, flags }, null))
+                {
+                    Button rb4 = (Button)about.GetField("resetPopupsButton", F).GetValue(a4);
+                    Expect(rb4.Enabled, "reset: one dismissed popup is enough to enable it");
+                    about.GetMethod("ResetPopupsClicked", F).Invoke(a4, new object[] { rb4, EventArgs.Empty });
+                    Expect(!File.Exists(flags[1]) && !rb4.Enabled, "reset: clears the single flag and disables");
+                }
+                using (Form owner7 = new Form())
+                using (Form a3 = (Form)Activator.CreateInstance(about, F, null, new object[] { owner7, true, 1f, upd }, null))
+                    Expect(!Vis((Button)about.GetField("resetPopupsButton", F).GetValue(a3)), "reset: the 4-argument About (no files) hides the button");
+                // Beta privacy note: one extra line about the state or province.
+                MethodInfo pt = about.GetMethod("PrivacyText", F);
+                string pb = (string)pt.Invoke(null, new object[] { true });
+                string pp = (string)pt.Invoke(null, new object[] { false });
+                string[] pbl = pb.Split(new string[] { "\r\n" }, StringSplitOptions.None);
+                Expect(pbl.Length == 3 && pbl[2] == "The Beta also counts the state or province the request came from.",
+                    "privacy: Beta adds the state/province line (got '" + pb + "')");
+                Expect(pp.Split(new string[] { "\r\n" }, StringSplitOptions.None).Length == 2 && pp.IndexOf("state", StringComparison.Ordinal) < 0,
+                    "privacy: prod text is unchanged (two lines, no state/province)");
             }
             finally { try { Directory.Delete(root, true); } catch { } }
         }

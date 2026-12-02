@@ -44,11 +44,11 @@ using System.Windows.Forms;
 // DisplayVersion is Version plus a trailing "b" in Beta, and every on-screen
 // version in Beta must use it (title bar, About, main-window update text,
 // console, prompts, installer wizard, and Apps & Features). Since 2.3.152 the
-// Beta ProductVersion string, release title, version-b.txt, the v<ver>b tag and
-// the IPbind-Installer-v<ver>b-beta.exe asset carry the b too. File versions
-// stay four numeric integers, and beta/version.txt plus the legacy installer
-// name stay numeric for Beta 2.3.151 and older. Updater comparisons strip a
-// trailing b (VersionText / UpdateChecker.IsNewerVersion). Prod is unchanged.
+// Beta ProductVersion string, release title and the v<ver>b tag carry the b;
+// since 2.3.153 beta/version.txt ("2.3.153b") and the only Beta installer
+// (IPbind-Installer-v<ver>b-beta.exe) do too. File versions stay four numeric
+// integers. Updater comparisons strip a trailing b (VersionText /
+// UpdateChecker.IsNewerVersion). Prod is unchanged (numeric everywhere).
 
 namespace IPbind
 {
@@ -806,7 +806,7 @@ namespace IPbind
     }
 
     // Beta "b" suffix. File versions and compares stay numeric; strip a
-    // trailing "b" before parsing (version-b.txt, display strings).
+    // trailing "b" before parsing (beta/version.txt, display strings).
     internal static class VersionText
     {
         public static string Numeric(string version)
@@ -1225,26 +1225,41 @@ namespace IPbind
         const string ReleaseBaseUrl =
             "https://github.com/arostad/IPbind/releases/download/" + BuildInfo.ReleaseTag + "/";
         const string VersionUrl = ReleaseBaseUrl + "version.txt";
-        // 2.3.152 Beta: the beta release also carries version-b.txt ("2.3.152b").
-        // Beta 2.3.152+ reads it first and falls back to the numeric version.txt,
-        // which stays numeric so 2.3.151 and older (plain Version.TryParse) still
-        // find updates. Prod never reads it.
-        const string VersionBUrl = ReleaseBaseUrl + "version-b.txt";
+        // 2.3.153 Beta: beta/version.txt carries the b ("2.3.153b") and only the
+        // b-named installer is published. Prod's version.txt stays numeric.
+        // Beta's privacy ping (country + state/province); prod never calls it.
+        const string BetaWorkerVersionUrl =
+            "https://ipbind-beta-update-pings.dataspike.workers.dev/version.txt";
         const string ExeUrl = ReleaseBaseUrl + "IPbind.exe";
         const string ChecksumUrl = ReleaseBaseUrl + "IPbind.exe.sha256";
         const string ExeFileName = "IPbind.exe";
+
+        // The exe the installer puts in the install folder: "IPbind Beta.exe" for
+        // the Beta (installer ExeName), "IPbind.exe" for prod. The installer-update
+        // helper checks and restarts this file (2.3.153: it used ExeFileName, so
+        // Beta updates installed but never restarted).
+        public static string InstalledExeFileName
+        {
+            get { return BuildInfo.IsBeta ? "IPbind Beta.exe" : "IPbind.exe"; }
+        }
         const long MinExeBytes = 20L * 1024L;
         const long MaxExeBytes = 500L * 1024L * 1024L;
         const int MaxRedirects = 5;
 
-        static readonly HashSet<string> TrustedDownloadHosts =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        static readonly HashSet<string> TrustedDownloadHosts = CreateTrustedHosts();
+
+        static HashSet<string> CreateTrustedHosts()
+        {
+            HashSet<string> hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 "ipbind-update-pings.dataspike.workers.dev",
                 "github.com",
                 "objects.githubusercontent.com",
                 "release-assets.githubusercontent.com"
             };
+            if (BuildInfo.IsBeta) hosts.Add("ipbind-beta-update-pings.dataspike.workers.dev");
+            return hosts;
+        }
 
         static readonly HttpClient Http = CreateClient();
         // sha256sum format: "<hash>  <filename>". Filename is IPbind.exe for
@@ -1264,9 +1279,9 @@ namespace IPbind
             return InstallerFileName(version, BuildInfo.IsBeta);
         }
 
-        // A Beta version text with the trailing "b" (from version-b.txt) maps to
-        // the b-named installer, IPbind-Installer-v2.3.152b-beta.exe; a numeric one
-        // to the legacy name that 2.3.151 and older download. Prod is always numeric.
+        // 2.3.153: the Beta publishes only the b-named installer
+        // (IPbind-Installer-v2.3.153b-beta.exe), whether or not the version text
+        // has the b. Prod is always numeric (IPbind-Installer-v2.3.148.exe).
         public static string InstallerFileName(string version, bool isBeta)
         {
             Version parsed;
@@ -1274,7 +1289,7 @@ namespace IPbind
                 throw new ArgumentException("version");
             string numeric = VersionText.Numeric(version);
             if (isBeta)
-                return "IPbind-Installer-v" + numeric + (numeric != version ? "b" : "") + "-beta.exe";
+                return "IPbind-Installer-v" + numeric + "b-beta.exe";
             return "IPbind-Installer-v" + numeric + ".exe";
         }
 
@@ -1288,12 +1303,17 @@ namespace IPbind
             return r.CompareTo(c) > 0;
         }
 
-        // Beta: version-b.txt first, then version.txt. Prod: version.txt.
+        // GitHub version.txt of this channel (latest or beta).
         static bool TryReadChannelVersion(out string remoteText, out Version remote, out string error)
         {
-            if (BuildInfo.IsBeta && TryReadVersion(VersionBUrl, out remoteText, out remote, out error))
-                return true;
             return TryReadVersion(VersionUrl, out remoteText, out remote, out error);
+        }
+
+        // The privacy ping Worker for this channel (prod: country; Beta since
+        // 2.3.153: country + state/province). GitHub is the fallback.
+        public static string PingVersionUrl
+        {
+            get { return BuildInfo.IsBeta ? BetaWorkerVersionUrl : WorkerVersionUrl; }
         }
 
         public static string InstallerUrl(string version)
@@ -1699,8 +1719,7 @@ namespace IPbind
             string remoteText;
             Version remote;
             string error;
-            if ((!BuildInfo.IsBeta
-                    && TryReadVersion(WorkerVersionUrl, out remoteText, out remote, out error))
+            if (TryReadVersion(PingVersionUrl, out remoteText, out remote, out error)
                 || TryReadChannelVersion(out remoteText, out remote, out error))
             {
                 bool newer = IsNewerVersion(remoteText, BuildInfo.Version);
@@ -1927,6 +1946,11 @@ namespace IPbind
             setup.FileName = pending;
             setup.Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART "
                 + "/NORESTARTAPPLICATIONS /DIR=" + QuoteArgument(installDir);
+            // 2.3.153 (Beta only): tell the Beta installer this helper restarts the
+            // app itself, so its old-helper relaunch entry stays off. Prod's
+            // arguments are unchanged.
+            if (BuildInfo.IsBeta)
+                setup.Arguments += " /IPBINDHELPERRELAUNCHES";
             setup.UseShellExecute = false;
             setup.CreateNoWindow = true;
             using (Process process = Process.Start(setup))
@@ -1940,7 +1964,7 @@ namespace IPbind
                         + process.ExitCode.ToString() + ".");
             }
 
-            string target = Path.Combine(installDir, ExeFileName);
+            string target = Path.Combine(installDir, InstalledExeFileName);
             if (!File.Exists(target))
                 throw new InvalidOperationException("The updated executable is missing.");
         }
@@ -1966,7 +1990,7 @@ namespace IPbind
                     if (args.Length > 2)
                     {
                         string installDir = Path.GetFullPath(args[2]);
-                        target = Path.Combine(installDir, ExeFileName);
+                        target = Path.Combine(installDir, InstalledExeFileName);
                         errorFile = Path.Combine(installDir, "update-error.txt");
                     }
                     ApplyInstallerUpdate(args);
@@ -3684,6 +3708,49 @@ namespace IPbind
         }
     }
 
+    // 2.3.153: every warning popup the user can switch off for good, and the
+    // flag file that does it (in the settings folder):
+    //  - "Before you start" (Return to DHCP reminder), "Don't show this again"
+    //    -> dhcp-reminder-dismissed.txt
+    //  - missing remembered adapter popup, "Don't remind me again"
+    //    -> adapter-popup-off.txt
+    // The update banner's Later lasts only for the session (nothing on disk), and
+    // update-check.txt is a setting, not a popup, so neither is reset here.
+    internal static class DismissedPopups
+    {
+        public static readonly string[] FileNames = { "dhcp-reminder-dismissed.txt", "adapter-popup-off.txt" };
+
+        public static string[] FilesIn(string appDir)
+        {
+            string[] files = new string[FileNames.Length];
+            for (int i = 0; i < FileNames.Length; i++) files[i] = Path.Combine(appDir, FileNames[i]);
+            return files;
+        }
+
+        public static bool AnyDismissed(string[] files)
+        {
+            if (files == null) return false;
+            foreach (string f in files)
+            {
+                try { if (!string.IsNullOrEmpty(f) && File.Exists(f)) return true; }
+                catch { }
+            }
+            return false;
+        }
+
+        // Returns how many flag files were deleted.
+        public static int Reset(string[] files)
+        {
+            int n = 0;
+            if (files == null) return 0;
+            foreach (string f in files)
+            {
+                if (!string.IsNullOrEmpty(f) && File.Exists(f)) { File.Delete(f); n++; }
+            }
+            return n;
+        }
+    }
+
     sealed class AboutForm : PerMonitorDialog
     {
         readonly bool dark;
@@ -3704,13 +3771,10 @@ namespace IPbind
         readonly LinkLabel licenseLink;
         readonly RoundCheckBox launchCheckBox;
         readonly Label launchCheckLabel;
-        // 2.3.152 (gilfoyle audit L4): turns the missing-adapter launch popup back
-        // on (or off). Ticked = no adapter-popup-off.txt. The console WARN is
-        // logged either way.
-        readonly string adapterPopupOffFile;
-        readonly RoundCheckBox popupCheckBox;
-        readonly Label popupCheckLabel;
-        bool settingPopupCheck;
+        // 2.3.153: one button clears every "don't show again" choice (the flag
+        // files in DismissedPopups.FileNames). Disabled when nothing is dismissed.
+        readonly string[] dismissedPopupFiles;
+        readonly Button resetPopupsButton;
         readonly Label statusLabel;
         readonly Label privacyLabel;
         readonly Panel footer;
@@ -3726,6 +3790,15 @@ namespace IPbind
 
         const string PrivacyLine1 = "Each update check sends one anonymous request to the IPbind update server.";
         const string PrivacyLine2 = "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
+        // 2.3.153 Beta only: the Beta counter also keeps the state or province.
+        public const string PrivacyLineBeta = "The Beta also counts the state or province the request came from.";
+        public const string ResetPopupsCaption = "Reset dismissed warning popups";
+        public const string ResetPopupsDone = "Warning popups will show again.";
+
+        public static string PrivacyText(bool isBeta)
+        {
+            return PrivacyLine1 + "\r\n" + PrivacyLine2 + (isBeta ? "\r\n" + PrivacyLineBeta : "");
+        }
 
         // Fixed design-pixel gaps (Andy, 2.3.136). If the privacy note needs
         // more room, only the window height grows. These are never reduced.
@@ -3733,7 +3806,7 @@ namespace IPbind
         const int GapCreditToLicense = 8;
         const int GapLicenseToCheckbox = 16;
         const int GapCheckboxToStatus = 16;
-        const int GapBetweenCheckboxes = 10;
+        const int GapCheckboxToReset = 12;
         const int GapAbovePrivacy = 18;
         const int GapPrivacyToFooter = 20;
         const int FooterPadX = 28, FooterPadTop = 16, FooterPadBot = 18, FooterBtnH = 32;
@@ -3741,11 +3814,11 @@ namespace IPbind
         public AboutForm(Form owner, bool dark, float scale, string updateCheckFile)
             : this(owner, dark, scale, updateCheckFile, null) { }
 
-        public AboutForm(Form owner, bool dark, float scale, string updateCheckFile, string adapterPopupOffFile)
+        public AboutForm(Form owner, bool dark, float scale, string updateCheckFile, string[] dismissedPopupFiles)
         {
             DebugLog.WatchForm(this);
             this.updateCheckFile = updateCheckFile;
-            this.adapterPopupOffFile = adapterPopupOffFile;
+            this.dismissedPopupFiles = dismissedPopupFiles;
             this.dark = dark;
             InitScale(scale);
             Text = "About " + BuildInfo.AppName;
@@ -3832,24 +3905,21 @@ namespace IPbind
             launchCheckLabel.Click += delegate { launchCheckBox.Checked = !launchCheckBox.Checked; };
             launchCheckBox.AccessibleName = launchCheckLabel.Text;
 
-            popupCheckBox = new RoundCheckBox();
-            popupCheckBox.UseMnemonic = false;
-            popupCheckBox.AutoSize = false;
-            popupCheckBox.Checked = ReadAdapterPopupEnabled();
-            popupCheckBox.Visible = adapterPopupOffFile != null;
-            popupCheckBox.CheckedChanged += PopupCheckChanged;
-            popupCheckLabel = MakeLabel();
-            popupCheckLabel.Text = PopupCheckCaption;
-            popupCheckLabel.UseMnemonic = false;
-            popupCheckLabel.Cursor = Cursors.Hand;
-            popupCheckLabel.Visible = adapterPopupOffFile != null;
-            popupCheckLabel.Click += delegate { popupCheckBox.Checked = !popupCheckBox.Checked; };
-            popupCheckBox.AccessibleName = popupCheckLabel.Text;
+            resetPopupsButton = new Button();
+            resetPopupsButton.Text = ResetPopupsCaption;
+            resetPopupsButton.UseMnemonic = false;
+            resetPopupsButton.FlatStyle = FlatStyle.Flat;
+            resetPopupsButton.FlatAppearance.BorderSize = 1;
+            resetPopupsButton.Cursor = Cursors.Hand;
+            resetPopupsButton.AccessibleName = ResetPopupsCaption;
+            resetPopupsButton.Visible = dismissedPopupFiles != null;
+            resetPopupsButton.Enabled = DismissedPopups.AnyDismissed(dismissedPopupFiles);
+            resetPopupsButton.Click += ResetPopupsClicked;
 
             statusLabel = MakeLabel();
             statusLabel.Text = "";
             privacyLabel = MakeLabel();
-            privacyLabel.Text = PrivacyLine1 + "\r\n" + PrivacyLine2;
+            privacyLabel.Text = PrivacyText(BuildInfo.IsBeta);
 
             footer = new Panel();
             footer.BackColor = footerBack;
@@ -3887,8 +3957,7 @@ namespace IPbind
             Controls.Add(licenseLink);
             Controls.Add(launchCheckBox);
             Controls.Add(launchCheckLabel);
-            Controls.Add(popupCheckBox);
-            Controls.Add(popupCheckLabel);
+            Controls.Add(resetPopupsButton);
             Controls.Add(statusLabel);
             Controls.Add(privacyLabel);
             Controls.Add(footer);
@@ -4050,15 +4119,11 @@ namespace IPbind
                 launchCheckLabel.ForeColor = fore;
                 launchCheckLabel.BackColor = Color.Transparent;
                 launchCheckBox.AccessibleName = launchCheckLabel.Text;
-                popupCheckBox.Font = fontBody;
-                popupCheckBox.ForeColor = fore;
-                popupCheckBox.BackColor = bodyBack;
-                popupCheckBox.Text = "";
-                popupCheckBox.ApplyDialogColors(bodyBack, fore, primaryBack, primaryFore, dark);
-                popupCheckLabel.Font = fontBody;
-                popupCheckLabel.ForeColor = fore;
-                popupCheckLabel.BackColor = Color.Transparent;
-                popupCheckBox.AccessibleName = popupCheckLabel.Text;
+                // Same font and secondary colors as "Check for updates".
+                resetPopupsButton.Font = fontButton;
+                resetPopupsButton.BackColor = secondaryBack;
+                resetPopupsButton.ForeColor = secondaryFore;
+                resetPopupsButton.FlatAppearance.BorderColor = secondaryBorder;
                 statusLabel.Font = fontStatus; statusLabel.ForeColor = quiet;
                 privacyLabel.Font = fontPrivacy; privacyLabel.ForeColor = quiet;
                 checkButton.Font = fontButton;
@@ -4166,16 +4231,19 @@ namespace IPbind
                 int chkBox = U(20);
                 Size boxNeed = MeasureWrap(launchCheckLabel.Text, fontBody, inner - chkBox - U(12));
                 y += LayoutLaunchCheck(padX, y, inner - chkBox - U(12), chkBox, boxNeed);
-                if (adapterPopupOffFile != null)
+                if (dismissedPopupFiles != null)
                 {
-                    y += U(GapBetweenCheckboxes);
-                    Size popupNeed = MeasureWrap(popupCheckLabel.Text, fontBody, inner - chkBox - U(12));
-                    y += LayoutCheckRow(popupCheckBox, popupCheckLabel, padX, y, inner - chkBox - U(12), chkBox, popupNeed);
+                    y += U(GapCheckboxToReset);
+                    Size resetNeed = MeasureLine(resetPopupsButton.Text, fontButton);
+                    int resetW = Math.Min(inner, Math.Max(U(96), resetNeed.Width + U(32)));
+                    resetPopupsButton.Location = new Point(padX, y);
+                    resetPopupsButton.Size = new Size(resetW, U(FooterBtnH));
+                    resetPopupsButton.Visible = true;
+                    y = resetPopupsButton.Bottom;
                 }
                 else
                 {
-                    popupCheckBox.Visible = false;
-                    popupCheckLabel.Visible = false;
+                    resetPopupsButton.Visible = false;
                 }
                 if (!string.IsNullOrEmpty(statusLabel.Text))
                 {
@@ -4383,42 +4451,22 @@ namespace IPbind
             thread.Start();
         }
 
-        public const string PopupCheckCaption = "Show the missing-adapter popup at launch";
-
-        bool ReadAdapterPopupEnabled()
+        // Deletes every dismissed-popup flag file. The button stays disabled
+        // until something is dismissed again (in a later session).
+        void ResetPopupsClicked(object sender, EventArgs e)
         {
-            try { return adapterPopupOffFile == null || !File.Exists(adapterPopupOffFile); }
-            catch { return true; }
-        }
-
-        // Ticked deletes adapter-popup-off.txt; unticked writes it (same file the
-        // popup's "Don't remind me again" writes). A failed write puts the box back.
-        void PopupCheckChanged(object sender, EventArgs e)
-        {
-            if (settingPopupCheck || adapterPopupOffFile == null) return;
             try
             {
-                if (popupCheckBox.Checked)
-                {
-                    if (File.Exists(adapterPopupOffFile)) File.Delete(adapterPopupOffFile);
-                    DebugLog.LogSettingsFile(adapterPopupOffFile, "about-adapter-popup-on");
-                    SetStatus("The missing-adapter popup will show at launch again.");
-                }
-                else
-                {
-                    string dir = Path.GetDirectoryName(adapterPopupOffFile);
-                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    File.WriteAllText(adapterPopupOffFile, "Adapter-missing popup turned off in About in v" + BuildInfo.DisplayVersion + "\r\n");
-                    DebugLog.LogSettingsFile(adapterPopupOffFile, "about-adapter-popup-off");
-                    SetStatus("The missing-adapter popup is off. The console still logs a WARN.");
-                }
+                DismissedPopups.Reset(dismissedPopupFiles);
+                foreach (string f in dismissedPopupFiles ?? new string[0])
+                    DebugLog.LogSettingsFile(f, "about-reset-dismissed-popups");
+                resetPopupsButton.Enabled = DismissedPopups.AnyDismissed(dismissedPopupFiles);
+                SetStatus(ResetPopupsDone);
             }
             catch (Exception ex)
             {
-                settingPopupCheck = true;
-                try { popupCheckBox.Checked = !popupCheckBox.Checked; }
-                finally { settingPopupCheck = false; }
-                SetStatus("Could not save the popup setting: " + ex.Message);
+                resetPopupsButton.Enabled = DismissedPopups.AnyDismissed(dismissedPopupFiles);
+                SetStatus("Could not reset the popups: " + ex.Message);
             }
         }
 
@@ -9589,7 +9637,7 @@ namespace IPbind
             btnAbout.Click += delegate
             {
                 using (DebugLog.Time("About"))
-                using (AboutForm about = new AboutForm(this, dark, sc, UpdateCheckFile, AdapterPopupOffFile))
+                using (AboutForm about = new AboutForm(this, dark, sc, UpdateCheckFile, new string[] { DhcpReminderFile, AdapterPopupOffFile }))
                     about.ShowDialog(this);
             };
             Controls.Add(btnAbout);
