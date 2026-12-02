@@ -11,9 +11,24 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # 2.3.155: test launches must never count as usage. With this set the app's
+      # update check skips the ping Worker and reads GitHub only.
+      IPBIND_SKIP_UPDATE_PING: '1'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # 2.3.155: shipped exes (which do not know IPBIND_SKIP_UPDATE_PING) read
+      # update-check.txt, so write "manual" before anything launches.
+      - name: Skip update pings in CI
+        shell: pwsh
+        run: |
+          foreach ($n in 'IPbind Beta', 'IPbind') {
+            $d = Join-Path $env:APPDATA $n
+            New-Item -ItemType Directory -Force $d | Out-Null
+            Set-Content (Join-Path $d 'update-check.txt') 'manual'
+          }
 
       # Andy's rule: the installer download is always versioned. Fail if any
       # upload list in this workflow would publish a generic installer name.
