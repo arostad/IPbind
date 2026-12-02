@@ -1,0 +1,108 @@
+// 2.3.154 (Andy, Dec 2 2026): the launch crashed when the first-launch
+// "uninstaller refresh" download failed. Program.Main ran
+// UpdateChecker.TryStartUninstallerRefresh() BEFORE
+// Application.SetCompatibleTextRenderingDefault(false). The refresh shows a
+// "Finishing the IPbind update..." window first, so when the download then
+// failed and returned false, Main went on to SetCompatibleTextRenderingDefault,
+// which throws "SetCompatibleTextRenderingDefault must be called before the
+// first IWin32Window object is created in the application." and killed the app.
+//
+// This test runs the real startup sequence (Program.Run) in a child process (the
+// call can only be made once per process) from a folder that looks installer-
+// managed (an unins000.exe beside the exe, no matching uninstall key), with the
+// installer download replaced by one that fails. Expected: the child reaches the
+// main window step, exits 0, and (Beta, which logs) the log has a WARN for the
+// failed refresh. Compiled for Beta and prod by run-apply-safety-tests.ps1.
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Threading;
+
+namespace IPbindTest
+{
+    static class RefreshCrashTest
+    {
+        static int fails;
+
+        static void Expect(bool ok, string what)
+        {
+            Console.WriteLine((ok ? "PASS " : "FAIL ") + what);
+            if (!ok) fails++;
+        }
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            string self = System.Reflection.Assembly.GetExecutingAssembly().Location;
+            if (args.Length > 1 && args[0] == "--child")
+            {
+                string dir = args[1];
+                try
+                {
+                    IPbind.DebugLog.SetLogDirectoryForTest(Path.Combine(dir, "logs"));
+                    IPbind.UpdateChecker.RefreshDownloader = delegate(string v, string d, out string h)
+                    {
+                        h = "";
+                        throw new HttpRequestException("Response status code does not indicate success: 404 (Not Found).");
+                    };
+                    IPbind.Program.Run(new string[0], delegate
+                    {
+                        File.WriteAllText(Path.Combine(dir, "main-window-reached.txt"), "ok");
+                    });
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    File.WriteAllText(Path.Combine(dir, "child-crash.txt"), ex.GetType().Name + ": " + ex.Message);
+                    return 1;
+                }
+            }
+
+            string work = Path.Combine(Path.GetTempPath(), "ipbind-refresh-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(work);
+            try
+            {
+                string exe = Path.Combine(work, "refresh-child.exe");
+                File.Copy(self, exe, true);
+                File.WriteAllText(Path.Combine(work, "unins000.exe"), "stand-in uninstaller");
+                ProcessStartInfo psi = new ProcessStartInfo(exe, "--child \"" + work + "\"");
+                psi.UseShellExecute = false;
+                psi.WorkingDirectory = work;
+                int code;
+                using (Process p = Process.Start(psi))
+                {
+                    if (!p.WaitForExit(60000)) { try { p.Kill(); } catch { } code = -1; }
+                    else code = p.ExitCode;
+                }
+                string crash = Path.Combine(work, "child-crash.txt");
+                Expect(!File.Exists(crash), "a failed uninstaller-refresh download does not crash startup"
+                    + (File.Exists(crash) ? " (got: " + File.ReadAllText(crash) + ")" : ""));
+                Expect(File.Exists(Path.Combine(work, "main-window-reached.txt")),
+                    "startup goes on to the main window after the refresh fails");
+                Expect(code == 0, "the child exits cleanly (exit code " + code + ")");
+                if (IPbind.BuildInfo.IsBeta)
+                {
+                    string logs = Path.Combine(work, "logs");
+                    string text = "";
+                    if (Directory.Exists(logs))
+                        foreach (string f in Directory.GetFiles(logs, "*.log"))
+                            text += File.ReadAllText(f);
+                    bool warn = false;
+                    foreach (string line in text.Split('\n'))
+                        if (line.Contains(" WARN ") && line.Contains("uninstaller refresh")) warn = true;
+                    Expect(warn, "the failed refresh is logged as a WARN");
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < 20; i++)
+                {
+                    try { Directory.Delete(work, true); break; } catch { Thread.Sleep(250); }
+                }
+            }
+            Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAIL");
+            return fails == 0 ? 0 : 1;
+        }
+    }
+}
