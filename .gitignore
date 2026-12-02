@@ -9,3 +9,6 @@ dist/
 .vs/
 bin/
 obj/
+
+# test and mutant work dirs (MateBookX: C:\dev\IPbind\scratch)
+scratch/

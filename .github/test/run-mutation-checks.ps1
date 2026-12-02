@@ -1,6 +1,6 @@
 # Mutation checks (2.3.156, gilfoyle L2): each test must FAIL on a known-bad
 # copy of the code, so "it catches the bug" is reproducible from the repo and
-# visible in CI logs. Every mutant is built in a temp copy; the repo is never
+# visible in CI logs. Every mutant is built in a scratch copy; the repo is never
 # changed. A mutant whose target text is missing fails this script (so a stale
 # mutation can't pass silently). Run after run-apply-safety-tests.ps1 (it needs
 # Version-beta-test.cs / Version-prod-test.cs) from the repo root:
@@ -12,8 +12,8 @@ $root = (Get-Location).Path
 foreach ($f in 'IPbind.cs', 'Version-beta-test.cs', 'Version-prod-test.cs') {
   if (-not (Test-Path (Join-Path $root $f))) { throw "missing $f (run run-apply-safety-tests.ps1 first)" }
 }
-$work = Join-Path $env:TEMP ('ipbind-mutants-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-New-Item -ItemType Directory -Force $work | Out-Null
+. (Join-Path $PSScriptRoot 'TestScratch.ps1')
+$work = New-IPbindScratchDir -Name 'mutants'
 $script:bad = 0
 $src = ([IO.File]::ReadAllText((Join-Path $root 'IPbind.cs'))) -replace "`r`n", "`n"
 
@@ -33,7 +33,7 @@ function Expect-Killed([string]$name, [string]$test, [string]$chan, [string]$mut
   Copy-Item (Join-Path $root ".github\test\$test.cs") $d
   $exe = Join-Path $d 'mutant.exe'
   $null = & $csc /nologo /target:exe "/out:$exe" "/main:IPbindTest.$test" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
-    (Join-Path $d 'IPbind.cs') (Join-Path $d "Version-$chan-test.cs") (Join-Path $d "$test.cs") 2>&1
+    (Join-Path $d 'IPbind.cs') (Join-Path $d "Version-$chan-test.cs") (Join-Path $d "$test.cs") (Join-Path $root '.github\test\TestScratch.cs') 2>&1
   if ($LASTEXITCODE -ne 0) { Write-Host "ERROR mutant '$name' did not compile"; $script:bad++; return }
   Push-Location $d
   try { $null = & $exe 2>&1; $code = $LASTEXITCODE } finally { Pop-Location }

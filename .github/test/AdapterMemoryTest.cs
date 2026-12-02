@@ -271,7 +271,7 @@ namespace IPbindTest
         static void Form()
         {
             Type mf = typeof(IPbind.MainForm);
-            string root = Path.Combine(Path.GetTempPath(), "ipbind-adaptermem-" + Guid.NewGuid().ToString("N"));
+            string root = TestScratch.Create("adaptermem");
             Directory.CreateDirectory(root);
             try
             {
@@ -511,7 +511,7 @@ namespace IPbindTest
             Expect(dlg != null, "AdapterMissingForm exists");
             Expect(mf.GetField("AdapterMissingPrompt", F) != null, "MainForm has the AdapterMissingPrompt test seam");
             MethodInfo sel = mf.GetMethod("SelectRemembered", F);
-            string root = Path.Combine(Path.GetTempPath(), "ipbind-adapterpopup-" + Guid.NewGuid().ToString("N"));
+            string root = TestScratch.Create("adapterpopup");
             Directory.CreateDirectory(root);
             try
             {

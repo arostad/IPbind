@@ -131,7 +131,7 @@ namespace IPbindTest
                 !UpdateChecker.UninstallStringIsCurrent(null),
                 "null UninstallString is not current");
 
-            string temp = Path.Combine(Path.GetTempPath(), "ipbind-unins-unit-" + Guid.NewGuid().ToString("N"));
+            string temp = TestScratch.Create("unins-unit");
             Directory.CreateDirectory(temp);
             try
             {

@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+powershell -NoProfile -File (Join-Path $PSScriptRoot 'check-test-scratch.ps1')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 if (-not (Test-Path .\Version.cs)) {
   powershell -ExecutionPolicy Bypass -File .\Build-Exe.ps1 -Channel beta
@@ -11,7 +13,7 @@ $cargs = @(
   '/main:IPbindTest.ApplySafetyTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\ApplySafetyTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\ApplySafetyTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @cargs
 if ($LASTEXITCODE -ne 0) { throw 'Apply safety test compile failed' }
@@ -23,7 +25,7 @@ $displayArgs = @(
   '/main:IPbindTest.AdapterDisplayTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\AdapterDisplayTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\AdapterDisplayTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @displayArgs
 if ($LASTEXITCODE -ne 0) { throw 'Adapter display test compile failed' }
@@ -36,7 +38,7 @@ $sortArgs = @(
   '/main:IPbindTest.IpListSortTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\IpListSortTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\IpListSortTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @sortArgs
 if ($LASTEXITCODE -ne 0) { throw 'IP list sort test compile failed' }
@@ -49,7 +51,7 @@ $colorArgs = @(
   '/main:IPbindTest.ConsoleColorTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\ConsoleColorTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\ConsoleColorTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @colorArgs
 if ($LASTEXITCODE -ne 0) { throw 'Console color test compile failed' }
@@ -83,7 +85,7 @@ $logArgs = @(
   '/main:IPbindTest.DebugLogTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version-prod-test.cs', '.github\test\DebugLogTest.cs'
+  'IPbind.cs', 'Version-prod-test.cs', '.github\test\DebugLogTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @logArgs
 if ($LASTEXITCODE -ne 0) { throw 'Prod debug-log test compile failed' }
@@ -119,7 +121,7 @@ $logBetaArgs = @(
   '/main:IPbindTest.DebugLogBatchTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version-beta-test.cs', '.github\test\DebugLogBatchTest.cs'
+  'IPbind.cs', 'Version-beta-test.cs', '.github\test\DebugLogBatchTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @logBetaArgs
 if ($LASTEXITCODE -ne 0) { throw 'Beta debug-log batch test compile failed' }
@@ -132,7 +134,7 @@ $upgradeArgs = @(
   '/main:IPbindTest.UpgradeUninstallerTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\UpgradeUninstallerTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\UpgradeUninstallerTest.cs', '.github\test\TestScratch.cs'
 )
 if (-not (Test-Path .\Version.cs)) {
   powershell -ExecutionPolicy Bypass -File .\Build-Exe.ps1
@@ -150,7 +152,7 @@ foreach ($t in 'TitleBarTest', 'ApplyListTest', 'AdapterMemoryTest') {
   $out = "$($t.ToLower())s.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" "/main:IPbindTest.$t" `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
-    IPbind.cs Version.cs ".github\test\$t.cs"
+    IPbind.cs Version.cs ".github\test\$t.cs" .github\test\TestScratch.cs
   if ($LASTEXITCODE -ne 0) { throw "$t compile failed" }
   & ".\$out"
   if ($LASTEXITCODE -ne 0) { throw "$t failed" }
@@ -162,7 +164,7 @@ foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-pr
   $out = "relaunch-$($pair[0])-tests.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.RelaunchTest `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
-    IPbind.cs $pair[1] .github\test\RelaunchTest.cs
+    IPbind.cs $pair[1] .github\test\RelaunchTest.cs .github\test\TestScratch.cs
   if ($LASTEXITCODE -ne 0) { throw "RelaunchTest ($($pair[0])) compile failed" }
   & ".\$out"
   if ($LASTEXITCODE -ne 0) { throw "RelaunchTest ($($pair[0])) failed" }
@@ -174,7 +176,7 @@ foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-pr
   $out = "refresh-crash-$($pair[0])-tests.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.RefreshCrashTest `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
-    IPbind.cs $pair[1] .github\test\RefreshCrashTest.cs
+    IPbind.cs $pair[1] .github\test\RefreshCrashTest.cs .github\test\TestScratch.cs
   if ($LASTEXITCODE -ne 0) { throw "RefreshCrashTest ($($pair[0])) compile failed" }
   & ".\$out"
   if ($LASTEXITCODE -ne 0) { throw "RefreshCrashTest ($($pair[0])) failed" }
@@ -186,7 +188,7 @@ foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-pr
   $out = "refresh-gate-$($pair[0])-tests.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.UninstallerRefreshGateTest `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
-    IPbind.cs $pair[1] .github\test\UninstallerRefreshGateTest.cs
+    IPbind.cs $pair[1] .github\test\UninstallerRefreshGateTest.cs .github\test\TestScratch.cs
   if ($LASTEXITCODE -ne 0) { throw "UninstallerRefreshGateTest ($($pair[0])) compile failed" }
   & ".\$out"
   if ($LASTEXITCODE -ne 0) { throw "UninstallerRefreshGateTest ($($pair[0])) failed" }
@@ -198,7 +200,7 @@ foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-pr
   $out = "update-ping-skip-$($pair[0])-tests.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.UpdatePingSkipTest `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
-    IPbind.cs $pair[1] .github\test\UpdatePingSkipTest.cs
+    IPbind.cs $pair[1] .github\test\UpdatePingSkipTest.cs .github\test\TestScratch.cs
   if ($LASTEXITCODE -ne 0) { throw "UpdatePingSkipTest ($($pair[0])) compile failed" }
   & ".\$out"
   if ($LASTEXITCODE -ne 0) { throw "UpdatePingSkipTest ($($pair[0])) failed" }
