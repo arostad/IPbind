@@ -61,7 +61,7 @@ jobs:
             '/resource:installer\privacy.txt,IPbind.privacy.txt',
             '/resource:app-beta.ico,IPbind.app.ico','/out:uishot.exe'
           )
-          & $csc @cargs IPbind.cs Version.cs .github\test\UiShot.cs .github\test\ScaleControl.cs
+          & $csc @cargs IPbind.cs Version.cs .github\test\UiShot.cs .github\test\ScaleControl.cs .github\test\TestScratch.cs
           if ($LASTEXITCODE -ne 0) { throw 'uishot compile failed' }
       - name: Unit, display-version, and copy checks
         shell: pwsh

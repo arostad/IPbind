@@ -148,6 +148,12 @@ jobs:
       # if the prod exe's About note or embedded privacy text, or the prod
       # installer privacy page, differs from .github/test/prod-privacy-baseline
       # or mentions state/province/region.
+      - name: Test scratch path guard
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\.github\test\check-test-scratch.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Prod privacy guard
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File .\.github\test\check-prod-privacy.ps1 -Exe .\IPbind.exe

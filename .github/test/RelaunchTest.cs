@@ -63,7 +63,7 @@ namespace IPbindTest
                 return 0;
             }
 
-            string work = Path.Combine(Path.GetTempPath(), "ipbind-relaunch-" + Guid.NewGuid().ToString("N"));
+            string work = TestScratch.Create("relaunch");
             string inst = Path.Combine(work, "inst");
             Directory.CreateDirectory(inst);
             try

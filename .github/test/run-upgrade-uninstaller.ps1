@@ -14,7 +14,8 @@ $OldVersion = '2.3.128'
 $OldUrl = "https://github.com/arostad/IPbind/releases/download/v$OldVersion/IPbind-Installer-v$OldVersion.exe"
 $OldSha = '3009AB6CB4F571765D3DC24E53BDE218C5724151007C60169C9CAA8F8B02EF5B'
 $Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{A42A329A-EDE5-4D63-B2C7-92947FE79E14}_is1'
-$Work = Join-Path $env:TEMP ("ipbind-upgrade-uninstaller-" + [guid]::NewGuid().ToString('N'))
+. (Join-Path $PSScriptRoot 'TestScratch.ps1')
+$Work = New-IPbindScratchDir -Name 'upgrade-uninstaller'
 $InstDir = Join-Path $Work 'inst'
 $OldSetup = Join-Path $Work "IPbind-Installer-v$OldVersion.exe"
 $Pending = Join-Path $Work 'pending-setup.exe'

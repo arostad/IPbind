@@ -81,7 +81,7 @@ $cargs = @(
   '/resource:installer\privacy.txt,IPbind.privacy.txt',
   '/resource:app-beta.ico,IPbind.app.ico',"/out:$out"
 )
-& $csc @cargs $tmp Version.cs .github\test\UiShot.cs .github\test\ScaleControl.cs
+& $csc @cargs $tmp Version.cs .github\test\UiShot.cs .github\test\ScaleControl.cs .github\test\TestScratch.cs
 if ($LASTEXITCODE -ne 0) { throw 'uishot-139-regress compile failed' }
 $dir = Join-Path $root 'shots\dpirtrip-139'
 $report = Join-Path $root 'shots\dpirtrip-139.txt'

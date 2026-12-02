@@ -64,7 +64,7 @@ namespace IPbindTest
                 }
             }
 
-            string work = Path.Combine(Path.GetTempPath(), "ipbind-refresh-" + Guid.NewGuid().ToString("N"));
+            string work = TestScratch.Create("refresh");
             Directory.CreateDirectory(work);
             try
             {

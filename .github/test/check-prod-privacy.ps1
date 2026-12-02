@@ -70,7 +70,8 @@ else {
   $tag = [guid]::NewGuid().ToString('N').Substring(0, 8)
   $wrap = Join-Path $issDir "_privacy-guard-$tag.iss"
   $pp = Join-Path $issDir "_privacy-guard-$tag.out.iss"
-  $outDir = Join-Path $env:TEMP "ipbind-privacy-guard-$tag"
+  . (Join-Path $PSScriptRoot 'TestScratch.ps1')
+  $outDir = New-IPbindScratchDir -Name 'privacy-guard'
   try {
     Set-Content -Path $wrap -Encoding ASCII -Value @(
       "#include `"$(Split-Path -Leaf $Iss)`"",

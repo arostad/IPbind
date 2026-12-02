@@ -290,7 +290,7 @@ namespace IPbindTest
             for (int w = 0; w < whichList.Length; w++)
             {
                 string which = whichList[w];
-                string updateFile = Path.Combine(Path.GetTempPath(), "ipb-rtrip-update-check.txt");
+                string updateFile = TestScratch.File("uishot", "ipb-rtrip-update-check.txt");
                 File.WriteAllText(updateFile, "auto");
                 Form f = which == "popup" ? (Form)new IPbind.DhcpReminderForm(owner, true, 2f)
                     : new IPbind.AboutForm(owner, true, 2f, updateFile, AboutPopupFile);
@@ -375,7 +375,7 @@ namespace IPbindTest
             lines.Add("system dpi " + GetDpiForSystem());
             foreach (string which in new string[] { "popup", "about" })
             {
-                string updateFile = Path.Combine(Path.GetTempPath(), "ipb-sim-update-check.txt");
+                string updateFile = TestScratch.File("uishot", "ipb-sim-update-check.txt");
                 File.WriteAllText(updateFile, "auto");
                 Form f = which == "popup" ? (Form)new IPbind.DhcpReminderForm(owner, true, 1.5f)
                     : new IPbind.AboutForm(owner, true, 1.5f, updateFile, AboutPopupFile);
@@ -430,7 +430,7 @@ namespace IPbindTest
                 Pump(1500);
                 lines.Add("reset to system scale: " + start);
                 float sc = sys / 96f;
-                string updateFile = Path.Combine(Path.GetTempPath(), "ipb-real-update-check.txt");
+                string updateFile = TestScratch.File("uishot", "ipb-real-update-check.txt");
                 File.WriteAllText(updateFile, "auto");
                 Form f = which == "popup" ? (Form)new IPbind.DhcpReminderForm(owner, true, sc)
                     : new IPbind.AboutForm(owner, true, sc, updateFile, AboutPopupFile);
@@ -530,7 +530,7 @@ namespace IPbindTest
         {
             Form owner = new Form(); owner.ShowInTaskbar = false; owner.StartPosition = FormStartPosition.Manual;
             owner.Location = new Point(40, 40); owner.Size = new Size(800, 700); owner.Show();
-            IPbind.AboutForm f = new IPbind.AboutForm(owner, dark, scale, Path.Combine(Path.GetTempPath(), "ipb-about-update-check.txt"), AboutPopupFile);
+            IPbind.AboutForm f = new IPbind.AboutForm(owner, dark, scale, TestScratch.File("uishot", "ipb-about-update-check.txt"), AboutPopupFile);
             f.StartPosition = FormStartPosition.Manual; f.Location = new Point(0, 0);
             List<string> lines = new List<string>();
             int rc = 0;
@@ -1320,14 +1320,14 @@ namespace IPbindTest
                 }
                 DestroyIcon(h[0]);
             }
-            File.WriteAllText(Path.Combine(Path.GetTempPath(), "ipb-icons-update-check.txt"), "manual");
+            File.WriteAllText(TestScratch.File("uishot", "ipb-icons-update-check.txt"), "manual");
             IPbind.MainForm main = new IPbind.MainForm();
             main.StartPosition = FormStartPosition.Manual; main.Location = new Point(20, 20);
             main.Show(); Pump(1500);
             Form popup = new IPbind.DhcpReminderForm(main, true, 1f);
             popup.StartPosition = FormStartPosition.Manual; popup.Location = new Point(60, 60);
             popup.Show(main); Pump(600);
-            Form about = new IPbind.AboutForm(main, true, 1f, Path.Combine(Path.GetTempPath(), "ipb-icons-update-check.txt"), AboutPopupFile);
+            Form about = new IPbind.AboutForm(main, true, 1f, TestScratch.File("uishot", "ipb-icons-update-check.txt"), AboutPopupFile);
             about.StartPosition = FormStartPosition.Manual; about.Location = new Point(100, 100);
             about.Show(main); Pump(600);
             foreach (Form f in new Form[] { main, popup, about })
@@ -1445,7 +1445,7 @@ namespace IPbindTest
             Directory.CreateDirectory(outDir);
             List<string> lines = new List<string>();
             int bad = 0;
-            string file = Path.Combine(Path.GetTempPath(), "ipb-aboutcheck-update-check.txt");
+            string file = TestScratch.File("uishot", "ipb-aboutcheck-update-check.txt");
             Form owner = new Form(); owner.ShowInTaskbar = false; owner.StartPosition = FormStartPosition.Manual;
             owner.Location = new Point(40, 40); owner.Size = new Size(400, 200); owner.Show();
             foreach (string start in new string[] { "manual", "auto" })
@@ -1528,7 +1528,7 @@ namespace IPbindTest
 
         // 2.3.153: About gets the dismissed-popup flag files so the "Reset dismissed
         // warning popups" button row is laid out and checked.
-        static readonly string[] AboutPopupFile = IPbind.DismissedPopups.FilesIn(Path.Combine(Path.GetTempPath(), "ipb-about-popups"));
+        static readonly string[] AboutPopupFile = IPbind.DismissedPopups.FilesIn(TestScratch.Dir("uishot/ipb-about-popups"));
 
         static int CheckAboutGaps(IPbind.AboutForm f, List<string> lines, float scale)
         {

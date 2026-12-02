@@ -65,7 +65,7 @@ namespace IPbindTest
         {
             string worker = IPbind.UpdateChecker.PingVersionUrl;
             Console.WriteLine("channel=" + (IPbind.BuildInfo.IsBeta ? "beta" : "prod") + " worker=" + worker);
-            string tmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ipbind-pingskip-" + Guid.NewGuid().ToString("N"));
+            string tmp = TestScratch.Create("pingskip");
             IPbind.DebugLog.SetLogDirectoryForTest(tmp);
             IPbind.UpdateChecker.RequestForTest = Fake;
             try

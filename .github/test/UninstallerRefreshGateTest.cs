@@ -78,7 +78,7 @@ namespace IPbindTest
                 }
             }
 
-            string work = Path.Combine(Path.GetTempPath(), "ipbind-refresh-gate-" + Guid.NewGuid().ToString("N"));
+            string work = TestScratch.Create("refresh-gate");
             string settings = Path.Combine(work, "settings");
             Directory.CreateDirectory(settings);
             try
