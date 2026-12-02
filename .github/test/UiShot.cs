@@ -571,11 +571,13 @@ namespace IPbindTest
                 Label priv = (Label)typeof(IPbind.AboutForm).GetField("privacyLabel", F).GetValue(f);
                 string[] privLines = (priv.Text ?? "").Replace("\r\n", "\n").Split('\n');
                 lines.Add("privacy lines=" + privLines.Length + " text=" + (priv.Text ?? "").Replace("\r\n", " | ") + " bounds=" + priv.Bounds);
-                // 2.3.153: the Beta adds one line (its Worker also counts the state or province).
-                if (privLines.Length != (IPbind.BuildInfo.IsBeta ? 3 : 2)
+                // 2.3.156: two lines in both channels. The Beta's second line names
+                // country and state or province from the start; prod stays country-only.
+                if (privLines.Length != 2
                     || privLines[0] != "Each update check sends one anonymous request to the IPbind update server."
-                    || privLines[1] != "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used."
-                    || (IPbind.BuildInfo.IsBeta && privLines[2] != "The Beta also counts the state or province the request came from."))
+                    || privLines[1] != (IPbind.BuildInfo.IsBeta
+                        ? "It counts only the country and state or province the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used."
+                        : "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used."))
                     lines.Add("PRIVACY WORDING");
                 Size privNeed = TextRenderer.MeasureText(priv.Text ?? "", priv.Font, new Size(priv.Width, int.MaxValue),
                     TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);

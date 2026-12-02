@@ -619,6 +619,14 @@ begin
       Mode := 'auto'
     else
       Mode := 'manual';
+    { 2.3.156 (gilfoyle L1): CI and test runs set IPBIND_SKIP_UPDATE_PING=1.
+      Every install used to write 'auto' here and undo the CI 'manual' guard,
+      so with that variable set the installer writes 'manual' instead. }
+    if GetEnv('IPBIND_SKIP_UPDATE_PING') = '1' then
+    begin
+      Mode := 'manual';
+      Log('IPBIND_SKIP_UPDATE_PING=1: saving update-check.txt as manual');
+    end;
     if not ForceDirectories(SettingsDir) or
        not SaveStringToFile(SettingsDir + '\update-check.txt', Mode, False) then
       Log('Could not save update-check.txt in ' + SettingsDir);

@@ -1,0 +1,2 @@
+Each update check sends one anonymous request to the IPbind update server.
+It counts only the country the request came from, for a rough guesstimate of the app’s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.

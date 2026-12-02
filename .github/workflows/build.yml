@@ -144,6 +144,21 @@ jobs:
           $hash = (Get-FileHash -Path ".\dist\$installer" -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -Path ".\dist\$installer.sha256" -Value "$hash  $installer" -NoNewline
 
+      # 2.3.156: prod privacy wording is baseline-locked and country-only. Fails
+      # if the prod exe's About note or embedded privacy text, or the prod
+      # installer privacy page, differs from .github/test/prod-privacy-baseline
+      # or mentions state/province/region.
+      - name: Prod privacy guard
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File .\.github\test\check-prod-privacy.ps1 -Exe .\IPbind.exe
+
+      # 2.3.156: each regression test must fail on a known-bad copy of the code
+      # (old 2.3.153 Main order, refresh gate removed, ping skip removed) and the
+      # prod privacy guard must fail on injected wording.
+      - name: Mutation checks
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File .\.github\test\run-mutation-checks.ps1
+
       # 128 install + exe-only swap + new installer helper must refresh
       # unins000.exe/.dat and write /IPBINDPROMPT. File/registry assertions
       # here; the UI suite checks the pre-uninstall prompt itself.

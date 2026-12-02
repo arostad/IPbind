@@ -382,7 +382,9 @@ jobs:
           - New in 2.3.153b: the Beta has its own update-check counter. Like prod's, it keeps no IP address or identifier; it also counts the state or province the request came from.
           - The version reads ${VERSION}b in the release title, the installer name, version.txt and the program's product version. Only the b installer is published.
           - New in 2.3.154b: fixed a crash at launch ("SetCompatibleTextRenderingDefault must be called before...") that could happen when the first-launch uninstaller refresh failed to download. IPbind Beta now logs a warning and starts normally.
-          - New in ${VERSION}b: nothing changes for you. Test runs of IPbind no longer count as update checks (an internal switch skips the counter); real installs are counted as before.
+          - New in 2.3.155b: test runs of IPbind no longer count as update checks (an internal switch skips the counter); real installs are counted as before.
+          - New in ${VERSION}b: the Beta privacy text (installer page and About) now says in one place that the counter keeps the country and the state or province.
+          - New in ${VERSION}b: with "Check for updates at launch" turned off, IPbind Beta no longer downloads the one-time uninstaller repair on its own, so it makes no network calls unless you ask. If that repair download fails, it isn't retried at every launch.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 
