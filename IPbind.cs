@@ -57,9 +57,26 @@ namespace IPbind
         [STAThread]
         static void Main(string[] args)
         {
+            Run(args, delegate
+            {
+                WindowTheme.ApplyPreferredAppMode();
+                Application.Run(new MainForm());
+            });
+        }
+
+        // The whole startup sequence. runMainWindow stands in for the main window
+        // so RefreshCrashTest can run the real sequence without opening one.
+        internal static void Run(string[] args, Action runMainWindow)
+        {
             DebugLog.Start();
             try
             {
+                // 2.3.154: before ANY window exists. The first-launch uninstaller
+                // refresh below shows a "Finishing the IPbind update..." window,
+                // and a failed refresh used to fall through to
+                // SetCompatibleTextRenderingDefault after that window, which
+                // throws and killed the app at launch.
+                InitWinForms();
                 if (UpdateChecker.TryRunApplyUpdate(args)) return;
                 UpdateChecker.BeginHelperCleanup(args);
                 InstalledVersionSync.Run();
@@ -70,14 +87,27 @@ namespace IPbind
                 // started and this process should exit.
                 if (UpdateChecker.TryStartUninstallerRefresh()) return;
 
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                WindowTheme.ApplyPreferredAppMode();
-                Application.Run(new MainForm());
+                runMainWindow();
             }
             finally
             {
                 DebugLog.Stop();
+            }
+        }
+
+        // Both calls must come before the first window is created. If a window
+        // somehow exists already, start anyway (default text rendering) and log a
+        // WARN instead of dying.
+        static void InitWinForms()
+        {
+            try
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Warn("WinForms setup after a window was created; continuing: " + ex.Message);
             }
         }
     }
@@ -2192,6 +2222,11 @@ namespace IPbind
         // uninstaller (no /IPBINDPROMPT). Downloads this build's installer
         // and lets a helper run it silently after this process exits.
         // Returns true when the helper was started and Main should return.
+        // Test seam: replaces the installer download in TryStartUninstallerRefresh.
+        internal delegate string InstallerDownloader(
+            string version, string installDirectory, out string expectedHash);
+        internal static InstallerDownloader RefreshDownloader { get; set; }
+
         public static bool TryStartUninstallerRefresh()
         {
             string directory;
@@ -2222,8 +2257,9 @@ namespace IPbind
                 }
 
                 string expectedHash;
-                string pending = DownloadVerifiedInstaller(
-                    BuildInfo.Version, directory, out expectedHash);
+                string pending = RefreshDownloader != null
+                    ? RefreshDownloader(BuildInfo.Version, directory, out expectedHash)
+                    : DownloadVerifiedInstaller(BuildInfo.Version, directory, out expectedHash);
                 StartInstallerHelper(pending, directory, expectedHash);
                 DebugLog.Info(
                     "uninstaller refresh helper started version=" + BuildInfo.Version);
@@ -2231,7 +2267,9 @@ namespace IPbind
             }
             catch (Exception ex)
             {
-                DebugLog.Exception("uninstaller refresh", ex);
+                // Not fatal: the app starts normally and the refresh is retried
+                // on the next launch.
+                DebugLog.Warn("uninstaller refresh failed, starting normally: " + MostSpecificMessage(ex));
                 return false;
             }
             finally

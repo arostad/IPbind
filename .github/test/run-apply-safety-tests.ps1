@@ -167,3 +167,15 @@ foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-pr
   & ".\$out"
   if ($LASTEXITCODE -ne 0) { throw "RelaunchTest ($($pair[0])) failed" }
 }
+
+# 2.3.154: a failed first-launch uninstaller-refresh download must not crash
+# startup (SetCompatibleTextRenderingDefault ran after the refresh window).
+foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-prod-test.cs'))) {
+  $out = "refresh-crash-$($pair[0])-tests.exe"
+  & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.RefreshCrashTest `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+    IPbind.cs $pair[1] .github\test\RefreshCrashTest.cs
+  if ($LASTEXITCODE -ne 0) { throw "RefreshCrashTest ($($pair[0])) compile failed" }
+  & ".\$out"
+  if ($LASTEXITCODE -ne 0) { throw "RefreshCrashTest ($($pair[0])) failed" }
+}

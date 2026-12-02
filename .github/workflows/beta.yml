@@ -362,10 +362,11 @@ jobs:
           - If the remembered adapter isn't found, nothing is selected. Apply and Return to DHCP show "Pick an interface first" in amber, and the console logs a WARN line every time.
           - A popup at launch says which adapter is missing, with its name, description and MAC. "Don't remind me again" turns off only the popup; the WARN line still appears. To get it back, open About and click "Reset dismissed warning popups".
           - Since 2.3.152b: separate messages for an adapter that isn't connected, one whose MAC is shared by two adapters, one hidden because the list shows only wired adapters (tick Show all adapters), and one whose name now belongs to a different adapter. In that last case IPbind looks for the adapter by its MAC. If it can't find exactly one match, it selects nothing and the warning names both MACs. The warning and popup now also appear when no wired adapter is listed at all.
-          - New in ${VERSION}b: About has a "Reset dismissed warning popups" button in place of the popup check box. It brings back every warning you turned off (the "Before you start" Return to DHCP reminder and the missing-adapter popup), and it's grayed out when nothing is turned off.
-          - New in ${VERSION}b: after an in-app update, IPbind Beta restarts by itself again. Before, the update installed but the app stayed closed.
-          - New in ${VERSION}b: the Beta has its own update-check counter. Like prod's, it keeps no IP address or identifier; it also counts the state or province the request came from.
+          - New in 2.3.153b: About has a "Reset dismissed warning popups" button in place of the popup check box. It brings back every warning you turned off (the "Before you start" Return to DHCP reminder and the missing-adapter popup), and it's grayed out when nothing is turned off.
+          - New in 2.3.153b: after an in-app update, IPbind Beta restarts by itself again. Before, the update installed but the app stayed closed.
+          - New in 2.3.153b: the Beta has its own update-check counter. Like prod's, it keeps no IP address or identifier; it also counts the state or province the request came from.
           - The version reads ${VERSION}b in the release title, the installer name, version.txt and the program's product version. Only the b installer is published.
+          - New in ${VERSION}b: fixed a crash at launch ("SetCompatibleTextRenderingDefault must be called before...") that could happen when the first-launch uninstaller refresh failed to download. IPbind Beta now logs a warning and starts normally.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 
