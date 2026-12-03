@@ -16,11 +16,13 @@ App created by [Andy Rostad](https://github.com/arostad).  Released under the [M
 
 <br clear="all">
 
-Current version: **2.3.157**
+Current version: **2.3.158**
 
 ## Download
 
-### Download installer: [IPbind-Installer-v2.3.157.exe](https://github.com/arostad/IPbind/releases/download/latest/IPbind-Installer-v2.3.157.exe)
+> **Beta line note (remove when this line is promoted to prod):** the two links below name the prod release for this version, 2.3.158, which does not exist until the Beta line is promoted, so they return 404 today. To try the Beta, use the pre-release: [IPbind Beta 2.3.158b](https://github.com/arostad/IPbind/releases/tag/beta) (installer: [IPbind-Installer-v2.3.158b-beta.exe](https://github.com/arostad/IPbind/releases/download/beta/IPbind-Installer-v2.3.158b-beta.exe)).
+
+### Download installer: [IPbind-Installer-v2.3.158.exe](https://github.com/arostad/IPbind/releases/download/latest/IPbind-Installer-v2.3.158.exe)
 
 The installer is recommended. It installs per-user under LocalAppData. IPbind asks for administrator approval when it starts, because Windows requires it to change adapter settings.
 

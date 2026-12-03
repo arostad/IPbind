@@ -1537,7 +1537,8 @@ namespace IPbind
             return url + separator + "t=" + unixMilliseconds;
         }
 
-        static HttpResponseMessage GetTrusted(string url)
+        static HttpResponseMessage GetTrusted(
+            string url, CancellationToken token = default(CancellationToken))
         {
             if (RequestForTest != null) return RequestForTest(url);
             Uri current = new Uri(FreshUrl(url), UriKind.Absolute);
@@ -1545,7 +1546,7 @@ namespace IPbind
             {
                 EnsureTrustedUri(current);
                 HttpResponseMessage response = Http.GetAsync(
-                    current, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+                    current, HttpCompletionOption.ResponseHeadersRead, token).GetAwaiter().GetResult();
                 if (!IsRedirect(response.StatusCode)) return response;
 
                 if (redirect >= MaxRedirects)
@@ -1590,9 +1591,10 @@ namespace IPbind
             return ReadChecksum(ChecksumUrl);
         }
 
-        static string ReadChecksum(string url)
+        static string ReadChecksum(string url, CancellationToken token = default(CancellationToken))
         {
-            using (HttpResponseMessage response = GetTrusted(url))
+            using (HttpResponseMessage response = GetTrusted(url, token))
+            using (token.Register(delegate { try { response.Dispose(); } catch { } }))
             {
                 EnsureDownloadStatus(response);
                 using (Stream input = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
@@ -1619,9 +1621,11 @@ namespace IPbind
             DownloadTrustedFile(ExeUrl, destination);
         }
 
-        static void DownloadTrustedFile(string url, string destination)
+        static void DownloadTrustedFile(
+            string url, string destination, CancellationToken token = default(CancellationToken))
         {
-            using (HttpResponseMessage response = GetTrusted(url))
+            using (HttpResponseMessage response = GetTrusted(url, token))
+            using (token.Register(delegate { try { response.Dispose(); } catch { } }))
             {
                 EnsureDownloadStatus(response);
                 long? contentLength = response.Content.Headers.ContentLength;
@@ -1639,6 +1643,7 @@ namespace IPbind
                     int read;
                     while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
                     {
+                        token.ThrowIfCancellationRequested();
                         total += read;
                         if (total > MaxExeBytes)
                             throw new InvalidOperationException(
@@ -2163,10 +2168,11 @@ namespace IPbind
         }
 
         static string DownloadVerifiedInstaller(
-            string version, string installDirectory, out string expectedHash)
+            string version, string installDirectory, out string expectedHash,
+            CancellationToken token = default(CancellationToken))
         {
             string url = InstallerUrl(version);
-            expectedHash = ReadChecksum(url + ".sha256");
+            expectedHash = ReadChecksum(url + ".sha256", token);
             string stagingDirectory = ChooseStagingDirectory(installDirectory);
             string fileName = InstallerFileName(version);
             for (int attempt = 0; attempt < 2; attempt++)
@@ -2176,7 +2182,7 @@ namespace IPbind
                     fileName + "." + Guid.NewGuid().ToString("N") + ".new");
                 try
                 {
-                    DownloadTrustedFile(url, pending);
+                    DownloadTrustedFile(url, pending, token);
                     long size = new FileInfo(pending).Length;
                     if (size < MinExeBytes)
                         throw new InvalidOperationException("Download failed.");
@@ -2294,10 +2300,11 @@ namespace IPbind
         //  - RefreshFailedFileName holds the version whose installer is not
         //    there (HTTP 404; the Beta's moving "beta" tag no longer has this
         //    version). Only that stops retries for the version.
-        //  - RefreshRetryFileName holds "<version>|<UTC time>" of the last other
-        //    failure, so a launch within RefreshRetryBackoff of it skips the
-        //    attempt (no window flash and no GitHub request on every launch) and
-        //    any later launch tries again.
+        //  - RefreshRetryFileName holds "<version>|<UTC time>|<failures>" (2.3.158
+        //    adds the count; older stamps count as 1) of the last other failure, so
+        //    a launch within the backoff of it skips the attempt (no window flash and
+        //    no GitHub request on every launch) and any later launch tries again.
+        //    The backoff is RefreshRetryBackoff, longer after repeated failures.
         public const string RefreshFailedFileName = "uninstaller-refresh-failed.txt";
         public const string RefreshRetryFileName = "uninstaller-refresh-retry.txt";
         internal static TimeSpan RefreshRetryBackoff = TimeSpan.FromHours(1);
@@ -2321,19 +2328,43 @@ namespace IPbind
         // another version does not count.
         internal static bool RefreshRetryIsBackedOff(string retryFile, DateTime utcNow)
         {
+            DateTime when;
+            int failures;
+            if (!TryReadRefreshRetry(retryFile, out when, out failures)) return false;
+            TimeSpan age = utcNow - when;
+            return age >= TimeSpan.Zero && age < RefreshBackoffFor(failures);
+        }
+
+        // 2.3.158: the wait grows with repeated failures for the same version (still
+        // retried, just less often): base for 1-2 failures, 6x for 3-4, 24x from 5.
+        internal static TimeSpan RefreshBackoffFor(int failures)
+        {
+            if (failures >= 5) return TimeSpan.FromTicks(RefreshRetryBackoff.Ticks * 24);
+            if (failures >= 3) return TimeSpan.FromTicks(RefreshRetryBackoff.Ticks * 6);
+            return RefreshRetryBackoff;
+        }
+
+        // Stamp: "<version>|<UTC o-format>" or "<version>|<UTC>|<failures>" (2.3.158).
+        // Another version's, a garbled or a missing stamp reads as "no stamp".
+        static bool TryReadRefreshRetry(string retryFile, out DateTime when, out int failures)
+        {
+            when = DateTime.MinValue;
+            failures = 1;
             try
             {
                 if (!File.Exists(retryFile)) return false;
                 string[] parts = File.ReadAllText(retryFile).Trim().Split('|');
-                if (parts.Length != 2
+                if ((parts.Length != 2 && parts.Length != 3)
                     || !string.Equals(parts[0], BuildInfo.Version, StringComparison.Ordinal))
                     return false;
-                DateTime when;
                 if (!DateTime.TryParse(parts[1], CultureInfo.InvariantCulture,
                     DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out when))
                     return false;
-                TimeSpan age = utcNow - when;
-                return age >= TimeSpan.Zero && age < RefreshRetryBackoff;
+                int n;
+                if (parts.Length == 3 && int.TryParse(parts[2], NumberStyles.None,
+                    CultureInfo.InvariantCulture, out n) && n >= 1)
+                    failures = n;
+                return true;
             }
             catch { return false; }
         }
@@ -2351,6 +2382,74 @@ namespace IPbind
                 return !string.Equals(mode, "manual", StringComparison.OrdinalIgnoreCase);
             }
             catch { return true; }
+        }
+
+        // 2.3.158 (gilfoyle N1): the first-launch repair runs before the main window,
+        // and the shared HttpClient allows 15 minutes (right for a user-chosen
+        // update download). A proxy or captive portal that accepts the connection and
+        // then goes silent could therefore freeze a launch for 15 minutes, once an
+        // hour, forever. The repair alone gets this overall deadline (connect,
+        // checksum and installer body together). A timeout is an ordinary transient
+        // failure: retry stamp, backoff, retried later. The normal update download
+        // does not use it and keeps the 15 minute client timeout.
+        internal static TimeSpan RefreshDownloadTimeout = TimeSpan.FromSeconds(30);
+
+        // Runs the repair download on a worker thread and waits at most
+        // RefreshDownloadTimeout, keeping the status window repainted. The worker
+        // is cancelled on timeout and a late result is deleted. The original
+        // exception (for example a 404 DownloadStatusException) is rethrown as is.
+        static string DownloadForRefresh(
+            string directory, out string expectedHash)
+        {
+            // Not disposed on the timeout path: the abandoned worker may still touch
+            // its token, and a CancellationTokenSource holds no handle until asked.
+            CancellationTokenSource cancel = new CancellationTokenSource();
+            CancellationToken token = cancel.Token;
+            string hashResult = "";
+            string version = BuildInfo.Version;
+            System.Threading.Tasks.Task<string> work = System.Threading.Tasks.Task.Factory.StartNew(
+                delegate
+                {
+                    string hash;
+                    string file = RefreshDownloader != null
+                        ? RefreshDownloader(version, directory, out hash)
+                        : DownloadVerifiedInstaller(version, directory, out hash, token);
+                    hashResult = hash;
+                    return file;
+                },
+                CancellationToken.None,
+                System.Threading.Tasks.TaskCreationOptions.LongRunning,
+                System.Threading.Tasks.TaskScheduler.Default);
+
+            DateTime deadline = DateTime.UtcNow + RefreshDownloadTimeout;
+            WaitHandle done = ((IAsyncResult)work).AsyncWaitHandle;
+            while (!done.WaitOne(100))
+            {
+                try { Application.DoEvents(); } catch { }
+                if (DateTime.UtcNow >= deadline) break;
+            }
+            if (!work.IsCompleted)
+            {
+                cancel.Cancel();
+                work.ContinueWith(delegate(System.Threading.Tasks.Task<string> late)
+                {
+                    if (late.Status == System.Threading.Tasks.TaskStatus.RanToCompletion)
+                    {
+                        try { File.Delete(late.Result); } catch { }
+                    }
+                    else
+                    {
+                        Exception ignored = late.Exception;
+                    }
+                });
+                throw new TimeoutException(string.Format(CultureInfo.InvariantCulture,
+                    "The uninstaller repair download did not finish within {0} seconds.",
+                    (int)RefreshDownloadTimeout.TotalSeconds));
+            }
+            string pending = work.GetAwaiter().GetResult();
+            expectedHash = hashResult;
+            cancel.Dispose();
+            return pending;
         }
 
         public static bool TryStartUninstallerRefresh()
@@ -2411,9 +2510,7 @@ namespace IPbind
                 }
 
                 string expectedHash;
-                string pending = RefreshDownloader != null
-                    ? RefreshDownloader(BuildInfo.Version, directory, out expectedHash)
-                    : DownloadVerifiedInstaller(BuildInfo.Version, directory, out expectedHash);
+                string pending = DownloadForRefresh(directory, out expectedHash);
                 StartInstallerHelper(pending, directory, expectedHash);
                 DebugLog.Info(
                     "uninstaller refresh helper started version=" + BuildInfo.Version);
@@ -2431,8 +2528,15 @@ namespace IPbind
                     if (IsNotFoundFailure(ex))
                         File.WriteAllText(failedFile, BuildInfo.Version);
                     else
+                    {
+                        DateTime previousWhen;
+                        int failures;
+                        if (!TryReadRefreshRetry(retryFile, out previousWhen, out failures))
+                            failures = 0;
                         File.WriteAllText(retryFile, BuildInfo.Version + "|"
-                            + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+                            + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)
+                            + "|" + (failures + 1).ToString(CultureInfo.InvariantCulture));
+                    }
                 }
                 catch { }
                 return false;

@@ -60,15 +60,7 @@ Expect-Killed 'refresh failure marker ignored' 'UninstallerRefreshGateTest' 'bet
 # 3b. 2.3.157 (gilfoyle M1): the 2.3.156 behavior, a stop-retrying marker on ANY
 # failed refresh, must fail the retry rules in both channels (the transient
 # failure must be retried at a later launch).
-$m3b = Mutate $src @'
-                    if (IsNotFoundFailure(ex))
-                        File.WriteAllText(failedFile, BuildInfo.Version);
-                    else
-                        File.WriteAllText(retryFile, BuildInfo.Version + "|"
-                            + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
-'@ @'
-                    File.WriteAllText(failedFile, BuildInfo.Version);
-'@ 'marker-on-any-error'
+$m3b = Mutate $src 'if (IsNotFoundFailure(ex))' 'if (IsNotFoundFailure(ex) || ex != null)' 'marker-on-any-error'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'refresh marker written on any error (2.3.156 behavior)' 'UninstallerRefreshGateTest' $c $m3b }
 
 # 3c. A 404 no longer stops retries.
@@ -82,6 +74,17 @@ foreach ($c in 'beta', 'prod') { Expect-Killed 'refresh backoff removed' 'Uninst
 # 3e. The real download code loses the HTTP status (plain HttpRequestException).
 $m3e = Mutate $src 'throw new DownloadStatusException(response.StatusCode);' 'throw new HttpRequestException("status " + (int)response.StatusCode);' 'status-lost'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'download loses the HTTP status' 'UninstallerRefreshGateTest' $c $m3e }
+
+# 3f. 2.3.158 (gilfoyle N1): the repair deadline. Each mutant must fail the
+# hang cases or the unchanged-normal-download checks in both channels.
+$m3f = Mutate $src 'if (DateTime.UtcNow >= deadline) break;' '' 'no-deadline'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'repair deadline removed (a silent server freezes the launch)' 'UninstallerRefreshGateTest' $c $m3f }
+$m3g = Mutate $src 'throw new TimeoutException(string.Format(' 'throw new DownloadStatusException(HttpStatusCode.NotFound); throw new TimeoutException(string.Format(' 'timeout-final'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'a repair timeout is treated as a final 404' 'UninstallerRefreshGateTest' $c $m3g }
+$m3h = Mutate $src 'client.Timeout = TimeSpan.FromMinutes(15);' 'client.Timeout = TimeSpan.FromSeconds(30);' 'client-timeout'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'shared HttpClient timeout shortened (normal update download affected)' 'UninstallerRefreshGateTest' $c $m3h }
+$m3j = Mutate $src 'age < RefreshBackoffFor(failures)' 'age < RefreshRetryBackoff' 'flat-backoff'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'repair backoff no longer grows with failures' 'UninstallerRefreshGateTest' $c $m3j }
 
 # 7. The installer's IPBIND_SKIP_UPDATE_PING block (2.3.157, gilfoyle L2): its
 # mutant needs the real wizard, so it runs in the UI suite, not here. The
