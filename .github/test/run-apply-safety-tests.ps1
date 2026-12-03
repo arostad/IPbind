@@ -183,7 +183,8 @@ foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-pr
 }
 
 # 2.3.156: the first-launch uninstaller refresh obeys update-check.txt ("manual"
-# means no download) and is not retried after a failure for the same version.
+# means no download). 2.3.157: only an HTTP 404 stops retries for a version;
+# transient failures are retried at a later launch (backoff 1 hour), both channels.
 foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-prod-test.cs'))) {
   $out = "refresh-gate-$($pair[0])-tests.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.UninstallerRefreshGateTest `

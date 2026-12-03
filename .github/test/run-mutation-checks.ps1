@@ -57,6 +57,39 @@ foreach ($c in 'beta', 'prod') { Expect-Killed 'refresh gate removed' 'Uninstall
 $m3 = Mutate $src 'if (File.Exists(failedFile)' 'if (false && File.Exists(failedFile)' 'marker-ignored'
 Expect-Killed 'refresh failure marker ignored' 'UninstallerRefreshGateTest' 'beta' $m3
 
+# 3b. 2.3.157 (gilfoyle M1): the 2.3.156 behavior, a stop-retrying marker on ANY
+# failed refresh, must fail the retry rules in both channels (the transient
+# failure must be retried at a later launch).
+$m3b = Mutate $src @'
+                    if (IsNotFoundFailure(ex))
+                        File.WriteAllText(failedFile, BuildInfo.Version);
+                    else
+                        File.WriteAllText(retryFile, BuildInfo.Version + "|"
+                            + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+'@ @'
+                    File.WriteAllText(failedFile, BuildInfo.Version);
+'@ 'marker-on-any-error'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'refresh marker written on any error (2.3.156 behavior)' 'UninstallerRefreshGateTest' $c $m3b }
+
+# 3c. A 404 no longer stops retries.
+$m3c = Mutate $src 'if (IsNotFoundFailure(ex))' 'if (false && IsNotFoundFailure(ex))' '404-not-final'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'refresh 404 does not stop retries' 'UninstallerRefreshGateTest' $c $m3c }
+
+# 3d. No backoff: every launch after a transient failure hits GitHub again.
+$m3d = Mutate $src 'if (RefreshRetryIsBackedOff(retryFile, DateTime.UtcNow))' 'if (false && RefreshRetryIsBackedOff(retryFile, DateTime.UtcNow))' 'no-backoff'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'refresh backoff removed' 'UninstallerRefreshGateTest' $c $m3d }
+
+# 3e. The real download code loses the HTTP status (plain HttpRequestException).
+$m3e = Mutate $src 'throw new DownloadStatusException(response.StatusCode);' 'throw new HttpRequestException("status " + (int)response.StatusCode);' 'status-lost'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'download loses the HTTP status' 'UninstallerRefreshGateTest' $c $m3e }
+
+# 7. The installer's IPBIND_SKIP_UPDATE_PING block (2.3.157, gilfoyle L2): its
+# mutant needs the real wizard, so it runs in the UI suite, not here. The
+# 'installer-manual-mutant' suite builds the installer from IPbind.iss with that
+# block removed (build-installer-mutant.ps1) and requires the same
+# installer-checkboxes.ps1 check that passes on the real installer to FAIL with
+# "installer saved update-check.txt = 'auto', want 'manual'".
+
 # 4. UpdatePingSkipTest: the env check removed (2.3.155).
 $m4 = Mutate $src 'get { return Environment.GetEnvironmentVariable("IPBIND_SKIP_UPDATE_PING") == "1"; }' 'get { return false; }' 'skip-removed'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'ping skip removed' 'UpdatePingSkipTest' $c $m4 }

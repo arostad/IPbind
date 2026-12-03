@@ -1245,6 +1245,22 @@ namespace IPbind
         public string Error;
     }
 
+    // 2.3.157 (gilfoyle M1): a download that got an HTTP answer other than 200
+    // carries the status, so the uninstaller refresh can tell "the file is not
+    // there" (404, stop retrying) from every transient failure (retry later).
+    internal sealed class DownloadStatusException : HttpRequestException
+    {
+        public readonly HttpStatusCode StatusCode;
+
+        public DownloadStatusException(HttpStatusCode status)
+            : base(string.Format(CultureInfo.InvariantCulture,
+                "Response status code does not indicate success: {0} ({1}).",
+                (int)status, status))
+        {
+            StatusCode = status;
+        }
+    }
+
     static class UpdateChecker
     {
         // Each channel asks its own ping Worker first (usage count) and falls back
@@ -1356,8 +1372,9 @@ namespace IPbind
             // Latest publish. The Beta has no per-version release (the one
             // "beta" pre-release is edited in place; v<ver>b is only a git tag),
             // so it uses the moving beta tag. Once a newer Beta is published
-            // that 404s; since 2.3.156 a failed refresh is not retried for the
-            // same version (see RefreshFailedFile).
+            // that 404s; since 2.3.157 only that 404 stops the refresh for the
+            // version (see RefreshFailedFileName); any other failure is retried
+            // at a later launch.
             if (BuildInfo.IsBeta)
                 return ReleaseBaseUrl + fileName;
             return "https://github.com/arostad/IPbind/releases/download/v"
@@ -1562,6 +1579,12 @@ namespace IPbind
             return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
         }
 
+        static void EnsureDownloadStatus(HttpResponseMessage response)
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new DownloadStatusException(response.StatusCode);
+        }
+
         static string ReadChecksum()
         {
             return ReadChecksum(ChecksumUrl);
@@ -1571,7 +1594,7 @@ namespace IPbind
         {
             using (HttpResponseMessage response = GetTrusted(url))
             {
-                response.EnsureSuccessStatusCode();
+                EnsureDownloadStatus(response);
                 using (Stream input = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
                 using (StreamReader reader = new StreamReader(
                     input, Encoding.ASCII, false))
@@ -1600,7 +1623,7 @@ namespace IPbind
         {
             using (HttpResponseMessage response = GetTrusted(url))
             {
-                response.EnsureSuccessStatusCode();
+                EnsureDownloadStatus(response);
                 long? contentLength = response.Content.Headers.ContentLength;
                 if (contentLength.HasValue && contentLength.Value > MaxExeBytes)
                     throw new InvalidOperationException(
@@ -2264,9 +2287,56 @@ namespace IPbind
             }
         }
 
-        // 2.3.156 (gilfoyle L3): holds the version whose refresh failed, so a
-        // failed download is tried once per version, not on every launch.
+        // 2.3.157 (gilfoyle M1). 2.3.156 wrote this marker on ANY failed refresh,
+        // so one offline first launch (proxy, captive portal, GitHub outage,
+        // timeout, 5xx) skipped the repair for that version forever, and prod
+        // would have inherited that at promotion. Now:
+        //  - RefreshFailedFileName holds the version whose installer is not
+        //    there (HTTP 404; the Beta's moving "beta" tag no longer has this
+        //    version). Only that stops retries for the version.
+        //  - RefreshRetryFileName holds "<version>|<UTC time>" of the last other
+        //    failure, so a launch within RefreshRetryBackoff of it skips the
+        //    attempt (no window flash and no GitHub request on every launch) and
+        //    any later launch tries again.
         public const string RefreshFailedFileName = "uninstaller-refresh-failed.txt";
+        public const string RefreshRetryFileName = "uninstaller-refresh-retry.txt";
+        internal static TimeSpan RefreshRetryBackoff = TimeSpan.FromHours(1);
+
+        // True when the exception (or anything it wraps) is an HTTP 404.
+        internal static bool IsNotFoundFailure(Exception exception)
+        {
+            Exception current = exception;
+            for (int depth = 0; current != null && depth < 12; depth++)
+            {
+                DownloadStatusException status = current as DownloadStatusException;
+                if (status != null && status.StatusCode == HttpStatusCode.NotFound)
+                    return true;
+                current = current.InnerException;
+            }
+            return false;
+        }
+
+        // True when a transient failure for this version was recorded less than
+        // RefreshRetryBackoff ago. A stamp in the future (clock change) or for
+        // another version does not count.
+        internal static bool RefreshRetryIsBackedOff(string retryFile, DateTime utcNow)
+        {
+            try
+            {
+                if (!File.Exists(retryFile)) return false;
+                string[] parts = File.ReadAllText(retryFile).Trim().Split('|');
+                if (parts.Length != 2
+                    || !string.Equals(parts[0], BuildInfo.Version, StringComparison.Ordinal))
+                    return false;
+                DateTime when;
+                if (!DateTime.TryParse(parts[1], CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out when))
+                    return false;
+                TimeSpan age = utcNow - when;
+                return age >= TimeSpan.Zero && age < RefreshRetryBackoff;
+            }
+            catch { return false; }
+        }
 
         // update-check.txt is written by the installer: "auto" (default) or
         // "manual". Only an explicit "manual" turns off the launch check; a
@@ -2309,16 +2379,22 @@ namespace IPbind
                 return false;
             }
             string failedFile = Path.Combine(settings, RefreshFailedFileName);
+            string retryFile = Path.Combine(settings, RefreshRetryFileName);
             try
             {
                 if (File.Exists(failedFile)
                     && string.Equals(File.ReadAllText(failedFile).Trim(), BuildInfo.Version, StringComparison.Ordinal))
                 {
-                    DebugLog.Info("uninstaller refresh skipped: it already failed once for " + BuildInfo.Version);
+                    DebugLog.Info("uninstaller refresh skipped: the installer for " + BuildInfo.Version + " was not found");
                     return false;
                 }
             }
             catch { }
+            if (RefreshRetryIsBackedOff(retryFile, DateTime.UtcNow))
+            {
+                DebugLog.Info("uninstaller refresh skipped: the last attempt for " + BuildInfo.Version + " failed less than an hour ago");
+                return false;
+            }
 
             Form status = null;
             try
@@ -2345,14 +2421,18 @@ namespace IPbind
             }
             catch (Exception ex)
             {
-                // Not fatal: the app starts normally. Since 2.3.156 the version is
-                // recorded so the next launch does not retry (no window flash and
-                // no GitHub request on every launch).
+                // Not fatal: the app starts normally. Only a 404 is final for this
+                // version; anything else (offline, proxy, captive portal, timeout,
+                // GitHub 5xx) is retried at a later launch after the backoff.
                 DebugLog.Warn("uninstaller refresh failed, starting normally: " + MostSpecificMessage(ex));
                 try
                 {
                     Directory.CreateDirectory(settings);
-                    File.WriteAllText(failedFile, BuildInfo.Version);
+                    if (IsNotFoundFailure(ex))
+                        File.WriteAllText(failedFile, BuildInfo.Version);
+                    else
+                        File.WriteAllText(retryFile, BuildInfo.Version + "|"
+                            + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
                 }
                 catch { }
                 return false;
