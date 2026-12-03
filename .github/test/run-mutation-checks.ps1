@@ -77,7 +77,7 @@ foreach ($c in 'beta', 'prod') { Expect-Killed 'download loses the HTTP status' 
 
 # 3f. 2.3.158 (gilfoyle N1): the repair deadline. Each mutant must fail the
 # hang cases or the unchanged-normal-download checks in both channels.
-$m3f = Mutate $src 'if (now - lastProgress >= RefreshDownloadTimeout) break;' '' 'no-deadline'
+$m3f = Mutate $src 'if (watch.SinceProgress >= RefreshDownloadTimeout) break;' '' 'no-deadline'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'repair deadline removed (a silent server freezes the launch)' 'UninstallerRefreshGateTest' $c $m3f }
 $m3g = Mutate $src 'throw new TimeoutException(capped' 'throw new DownloadStatusException(HttpStatusCode.NotFound); throw new TimeoutException(capped' 'timeout-final'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'a repair timeout is treated as a final 404' 'UninstallerRefreshGateTest' $c $m3g }
@@ -89,8 +89,11 @@ foreach ($c in 'beta', 'prod') { Expect-Killed 'repair backoff no longer grows w
 # 3g. 2.3.159 (gilfoyle N4): the repair limit is a stall limit with an overall cap.
 $m3k = Mutate $src 'if (watch != null) watch.Touch();' '' 'no-progress-reset'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'repair limit is total time again (progress does not reset it)' 'UninstallerRefreshGateTest' $c $m3k }
-$m3l = Mutate $src 'if (now - started >= RefreshTotalTimeout) { capped = true; break; }' '' 'no-total-cap'
+$m3l = Mutate $src 'if (watch.Elapsed >= RefreshTotalTimeout) { capped = true; break; }' '' 'no-total-cap'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'repair has no overall cap (a trickle never ends)' 'UninstallerRefreshGateTest' $c $m3l }
+# 3g2. 2.3.160 (gilfoyle N7): the cap is 2 minutes; the old 5 minute cap must fail.
+$m3m = Mutate $src 'RefreshTotalTimeout = TimeSpan.FromMinutes(2);' 'RefreshTotalTimeout = TimeSpan.FromMinutes(5);' 'cap-5min'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'repair cap back to 5 minutes (buttonless window held too long)' 'UninstallerRefreshGateTest' $c $m3m }
 
 # 3h. 2.3.159 (gilfoyle N5): the update-test verdict script. check-update-verdict.ps1
 # must fail against each broken copy (a free-text search that turns a harmless line into a
@@ -112,6 +115,12 @@ $mv2 = Mutate $vsrc 'if ($line -cmatch $m) { $bad += $line; break }' 'if ($false
 Expect-VerdictKilled 'verdict can never fail (a real FAIL is masked)' $mv2
 $mv3 = Mutate $vsrc 'if ($done.Count -eq 0)' 'if ($false)' 'no-done'
 Expect-VerdictKilled 'verdict passes a log with no closing done line' $mv3
+# 2.3.160 (gilfoyle N8): the harness's "update-error.txt: <text>" line is a failure,
+# and -ExpectVersion is required.
+$mv4 = Mutate $vsrc ",`n  (`$stamp + 'update-error\.txt: ')" '' 'no-update-error-marker'
+Expect-VerdictKilled 'verdict passes a log whose update-error.txt line has text' $mv4
+$mv5 = Mutate $vsrc '[Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][string]$ExpectVersion' '[string]$ExpectVersion' 'version-optional'
+Expect-VerdictKilled 'verdict runs without -ExpectVersion' $mv5
 
 # 7. The installer's IPBIND_SKIP_UPDATE_PING block (2.3.157, gilfoyle L2): its
 # mutant needs the real wizard, so it runs in the UI suite, not here. The
