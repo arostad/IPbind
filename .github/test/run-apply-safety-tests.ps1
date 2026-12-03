@@ -1,7 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 powershell -NoProfile -File (Join-Path $PSScriptRoot 'check-test-scratch.ps1')
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($LASTEXITCODE -ne 0) { throw 'test scratch guard failed' }
+# 2.3.159 (gilfoyle N5): the update-test verdict reads a pass as a pass and every real
+# failure marker as a fail.
+powershell -NoProfile -File (Join-Path $PSScriptRoot 'check-update-verdict.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'update verdict check failed' }
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 if (-not (Test-Path .\Version.cs)) {
   powershell -ExecutionPolicy Bypass -File .\Build-Exe.ps1 -Channel beta

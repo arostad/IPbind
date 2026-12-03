@@ -77,14 +77,41 @@ foreach ($c in 'beta', 'prod') { Expect-Killed 'download loses the HTTP status' 
 
 # 3f. 2.3.158 (gilfoyle N1): the repair deadline. Each mutant must fail the
 # hang cases or the unchanged-normal-download checks in both channels.
-$m3f = Mutate $src 'if (DateTime.UtcNow >= deadline) break;' '' 'no-deadline'
+$m3f = Mutate $src 'if (now - lastProgress >= RefreshDownloadTimeout) break;' '' 'no-deadline'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'repair deadline removed (a silent server freezes the launch)' 'UninstallerRefreshGateTest' $c $m3f }
-$m3g = Mutate $src 'throw new TimeoutException(string.Format(' 'throw new DownloadStatusException(HttpStatusCode.NotFound); throw new TimeoutException(string.Format(' 'timeout-final'
+$m3g = Mutate $src 'throw new TimeoutException(capped' 'throw new DownloadStatusException(HttpStatusCode.NotFound); throw new TimeoutException(capped' 'timeout-final'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'a repair timeout is treated as a final 404' 'UninstallerRefreshGateTest' $c $m3g }
 $m3h = Mutate $src 'client.Timeout = TimeSpan.FromMinutes(15);' 'client.Timeout = TimeSpan.FromSeconds(30);' 'client-timeout'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'shared HttpClient timeout shortened (normal update download affected)' 'UninstallerRefreshGateTest' $c $m3h }
 $m3j = Mutate $src 'age < RefreshBackoffFor(failures)' 'age < RefreshRetryBackoff' 'flat-backoff'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'repair backoff no longer grows with failures' 'UninstallerRefreshGateTest' $c $m3j }
+
+# 3g. 2.3.159 (gilfoyle N4): the repair limit is a stall limit with an overall cap.
+$m3k = Mutate $src 'if (watch != null) watch.Touch();' '' 'no-progress-reset'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'repair limit is total time again (progress does not reset it)' 'UninstallerRefreshGateTest' $c $m3k }
+$m3l = Mutate $src 'if (now - started >= RefreshTotalTimeout) { capped = true; break; }' '' 'no-total-cap'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'repair has no overall cap (a trickle never ends)' 'UninstallerRefreshGateTest' $c $m3l }
+
+# 3h. 2.3.159 (gilfoyle N5): the update-test verdict script. check-update-verdict.ps1
+# must fail against each broken copy (a free-text search that turns a harmless line into a
+# false FAIL, a verdict that can never fail, one that passes a cut-short log).
+function Expect-VerdictKilled([string]$name, [string]$mutated) {
+  if ($mutated -eq $null) { return }
+  $d = Join-Path $work ('verdict-' + ($name -replace '[^A-Za-z0-9]+', '-'))
+  New-Item -ItemType Directory -Force $d | Out-Null
+  $v = Join-Path $d 'Get-UpdateTestVerdict.ps1'
+  [IO.File]::WriteAllText($v, $mutated)
+  $null = & powershell -NoProfile -File (Join-Path $PSScriptRoot 'check-update-verdict.ps1') -Verdict $v 2>&1
+  if ($LASTEXITCODE -ne 0) { Write-Host "PASS mutant killed: $name (check-update-verdict exit $LASTEXITCODE)" }
+  else { Write-Host "FAIL mutant survived: $name"; $script:bad++ }
+}
+$vsrc = ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Get-UpdateTestVerdict.ps1'))) -replace "`r`n", "`n"
+$mv1 = Mutate $vsrc 'if ($line -cmatch $m) { $bad += $line; break }' 'if ($line -match ''NO UPDATE|FAIL'') { $bad += $line; break }' 'free-text-search'
+Expect-VerdictKilled 'verdict uses a case-insensitive free-text search (false FAIL on no update-error.txt)' $mv1
+$mv2 = Mutate $vsrc 'if ($line -cmatch $m) { $bad += $line; break }' 'if ($false) { $bad += $line; break }' 'never-fails'
+Expect-VerdictKilled 'verdict can never fail (a real FAIL is masked)' $mv2
+$mv3 = Mutate $vsrc 'if ($done.Count -eq 0)' 'if ($false)' 'no-done'
+Expect-VerdictKilled 'verdict passes a log with no closing done line' $mv3
 
 # 7. The installer's IPBIND_SKIP_UPDATE_PING block (2.3.157, gilfoyle L2): its
 # mutant needs the real wizard, so it runs in the UI suite, not here. The

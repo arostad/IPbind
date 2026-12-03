@@ -23,12 +23,19 @@
 //      update download and the shared HttpClient (15 minutes) are unchanged. The
 //      wait between retries grows with repeated failures (1 h, 6 h from the third,
 //      24 h from the fifth).
+//   4. 2.3.159 (gilfoyle N4): the repair's 30 s limit is a STALL limit, not total
+//      time: a slow server that keeps sending bytes finishes (even when the whole
+//      download takes many times the limit), a server that stops sending is cut
+//      off about one limit after its last byte, and a trickle that never ends is
+//      stopped by the overall cap (RefreshTotalTimeout).
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 
 namespace IPbindTest
@@ -60,6 +67,36 @@ namespace IPbindTest
             public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
             public override void Flush() { }
             public override int Read(byte[] buffer, int offset, int count) { Thread.Sleep(Timeout.Infinite); return 0; }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+        }
+
+        // Delivers `chunk` bytes of the payload every `delayMs` ms. After `stallAfter`
+        // chunks it goes silent for good (-1 = never). `endless` repeats the payload.
+        sealed class PacedStream : Stream
+        {
+            readonly byte[] data; readonly int chunk, delayMs, stallAfter; readonly bool endless;
+            int pos, chunks;
+            public PacedStream(byte[] data, int chunk, int delayMs, int stallAfter, bool endless)
+            { this.data = data; this.chunk = chunk; this.delayMs = delayMs; this.stallAfter = stallAfter; this.endless = endless; }
+            public override bool CanRead { get { return true; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return false; } }
+            public override long Length { get { throw new NotSupportedException(); } }
+            public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (stallAfter >= 0 && chunks >= stallAfter) Thread.Sleep(Timeout.Infinite);
+                if (!endless && pos >= data.Length) return 0;
+                Thread.Sleep(delayMs);
+                if (endless && pos >= data.Length) pos = 0;
+                int n = Math.Min(Math.Min(chunk, count), data.Length - pos);
+                Buffer.BlockCopy(data, pos, buffer, offset, n);
+                pos += n; chunks++;
+                return n;
+            }
             public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
             public override void SetLength(long value) { throw new NotSupportedException(); }
             public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
@@ -288,9 +325,11 @@ namespace IPbindTest
                     Expect(shared.Timeout == TimeSpan.FromMinutes(15), channel + " shared HttpClient timeout is still 15 min (is " + shared.Timeout + ")");
 
                     MethodInfo dl = checker.GetMethod("DownloadVerifiedInstaller", BindingFlags.NonPublic | BindingFlags.Static);
-                    object[] callArgs = dl.GetParameters().Length == 4
-                        ? new object[] { "2.3.1", work, null, default(CancellationToken) }
-                        : new object[] { "2.3.1", work, null };
+                    ParameterInfo[] dlp = dl.GetParameters();
+                    object[] callArgs = new object[dlp.Length];
+                    callArgs[0] = "2.3.1"; callArgs[1] = work;
+                    for (int pi = 3; pi < dlp.Length; pi++)
+                        callArgs[pi] = dlp[pi].ParameterType.IsValueType ? Activator.CreateInstance(dlp[pi].ParameterType) : null;
                     IPbind.UpdateChecker.RefreshDownloadTimeout = TimeSpan.FromSeconds(1);
                     IPbind.UpdateChecker.RequestForTest = delegate(string url)
                     {
@@ -306,6 +345,82 @@ namespace IPbindTest
                     IPbind.UpdateChecker.RefreshDownloadTimeout = TimeSpan.FromSeconds(30);
                     Expect(outcome == "DownloadStatusException" && took >= 3.0,
                         channel + " normal download ignores the repair deadline: a 3.5 s answer was waited for (" + outcome + " after " + took.ToString("0.0") + " s)");
+                }
+
+                // N4: the repair limit is a STALL limit. Real download code (checksum, then the
+                // installer body) over a paced fake server; 1.5 s limit, 60 s overall cap
+                // unless a case sets its own.
+                {
+                    Type checker = typeof(IPbind.UpdateChecker);
+                    BindingFlags any = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static;
+                    MethodInfo dfr = checker.GetMethod("DownloadForRefresh", any);
+                    FieldInfo capField = checker.GetField("RefreshTotalTimeout", any);
+                    Expect(capField != null, channel + " the repair has an overall cap (RefreshTotalTimeout exists)");
+                    byte[] payload = new byte[64 * 1024];
+                    new Random(7).NextBytes(payload);
+                    string hex;
+                    using (SHA256 sha = SHA256.Create()) hex = BitConverter.ToString(sha.ComputeHash(payload)).Replace("-", "");
+                    string slowDir = Path.Combine(work, "slow");
+                    Directory.CreateDirectory(slowDir);
+
+                    for (int c = 0; c < 3; c++)
+                    {
+                        string name = c == 0 ? "slow-but-progressing" : c == 1 ? "stalled" : "endless trickle";
+                        IPbind.UpdateChecker.RefreshDownloadTimeout = TimeSpan.FromSeconds(1.5);
+                        if (capField != null) capField.SetValue(null, TimeSpan.FromSeconds(c == 2 ? 3 : 60));
+                        IPbind.UpdateChecker.RequestForTest = delegate(string url)
+                        {
+                            HttpResponseMessage resp = new HttpResponseMessage(HttpStatusCode.OK);
+                            if (url.IndexOf(".sha256", StringComparison.Ordinal) >= 0)
+                                resp.Content = new StringContent(hex + "  IPbind-Installer.exe\n");
+                            else
+                                resp.Content = new StreamContent(c == 0 ? new PacedStream(payload, 4096, 350, -1, false)
+                                    : c == 1 ? new PacedStream(payload, 4096, 350, 3, false)
+                                    : new PacedStream(payload, 4096, 300, -1, true));
+                            return resp;
+                        };
+                        object[] a = new object[] { slowDir, null };
+                        Stopwatch clock = Stopwatch.StartNew();
+                        string outcome = ""; string file = null;
+                        // Wall limit so a mutant that drops the overall cap (an
+                        // endless trickle never stalls) still ends, as a failure.
+                        // A Thread (not a Task) so a late throw cannot take down
+                        // the process as an unobserved task exception.
+                        Thread invoke = new Thread(delegate()
+                        {
+                            try { file = (string)dfr.Invoke(null, a); outcome = "finished"; }
+                            catch (TargetInvocationException tie)
+                            { outcome = tie.InnerException != null ? tie.InnerException.GetType().Name : "TargetInvocationException"; }
+                            catch (Exception ex) { outcome = ex.GetType().Name; }
+                        });
+                        invoke.IsBackground = true;
+                        invoke.Start();
+                        if (!invoke.Join(8000) && outcome.Length == 0)
+                            outcome = "TimeoutException";
+                        double took = clock.Elapsed.TotalSeconds;
+                        IPbind.UpdateChecker.RequestForTest = null;
+                        string got = "";
+                        if (file != null)
+                        {
+                            using (SHA256 sha = SHA256.Create()) got = BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(file))).Replace("-", "");
+                            try { File.Delete(file); } catch { }
+                        }
+                        string t = took.ToString("0.0");
+                        if (c == 0)
+                            Expect(outcome == "finished" && took >= 3.0 && got == hex && (string)a[1] == hex.ToUpperInvariant(),
+                                channel + " " + name + ": a 5.6 s download with a 1.5 s limit finishes, hash ok (" + outcome + " after " + t + " s)");
+                        else if (c == 1)
+                            Expect(outcome == "TimeoutException" && took >= 2.2 && took <= 5.0,
+                                channel + " " + name + ": cut off about 1.5 s after the last byte, not after the first 1.5 s (" + outcome + " after " + t + " s)");
+                        else
+                            Expect(outcome == "TimeoutException" && took >= 2.7 && took <= 6.0,
+                                channel + " " + name + ": a trickle that never ends is stopped by the overall cap (" + outcome + " after " + t + " s)");
+                    }
+                    IPbind.UpdateChecker.RefreshDownloadTimeout = TimeSpan.FromSeconds(30);
+                    if (capField != null) capField.SetValue(null, TimeSpan.FromMinutes(5));
+                    Expect(IPbind.UpdateChecker.RefreshDownloadTimeout == TimeSpan.FromSeconds(30)
+                        && (capField == null || (TimeSpan)capField.GetValue(null) >= TimeSpan.FromMinutes(2) && (TimeSpan)capField.GetValue(null) <= TimeSpan.FromMinutes(10)),
+                        channel + " defaults: 30 s stall limit, overall cap 2 to 10 min");
                 }
 
                 // A retry stamp for another version, or an unreadable one, never blocks this version.
