@@ -8051,12 +8051,14 @@ namespace IPbind
         // string (that is tidied for reading only and is not an interface ID).
         string GetSelectedAlias()
         {
+            if (TestHost != null) return TestHost.SelectedAlias();
             if (combo.SelectedIndex < 0 || combo.SelectedIndex >= adapters.Count) return null;
             return adapters[combo.SelectedIndex].Name;
         }
 
         string AdapterStatus(string name)
         {
+            if (TestHost != null) return TestHost.Status(name);
             try
             {
                 foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -8096,7 +8098,11 @@ namespace IPbind
             }
         }
 
-        int Netsh(string args, out string output) { return RunProc("netsh", args, out output); }
+        int Netsh(string args, out string output)
+        {
+            if (TestHost != null) { output = TestHost.Netsh(args); return 0; }
+            return RunProc("netsh", args, out output);
+        }
 
         bool ValidateAdapterAlias(string alias)
         {
@@ -8113,6 +8119,8 @@ namespace IPbind
 
             try
             {
+                if (TestHost != null) { if (TestHost.Exists(alias)) return true; }
+                else
                 foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
                     if (string.Equals(ni.Name, alias, StringComparison.Ordinal))
                         return true;
@@ -8177,7 +8185,22 @@ namespace IPbind
         }
         // END CoexistParse
 
-        sealed class AdapterInfo
+        // CI seam (2.3.161): always null in the app. Tests drive Apply and Return to
+        // DHCP against an in-process fake adapter (fake netsh, lease and ARP probe).
+        internal interface IAdapterHost
+        {
+            string SelectedAlias();
+            bool Exists(string alias);
+            string Status(string alias);
+            AdapterInfo Info(string alias);
+            string Netsh(string args);
+            string NetshBatch(List<string> cmds);
+            List<ArpHit> Probe(List<string> ips, Dictionary<string, uint> srcByIp);
+            string DnsRegister(string guid);
+        }
+        internal IAdapterHost TestHost = null;
+
+        internal sealed class AdapterInfo
         {
             public string Guid;
             public int Index;
@@ -8267,6 +8290,7 @@ namespace IPbind
 
         AdapterInfo GetAdapterInfo(string alias)
         {
+            if (TestHost != null) return TestHost.Info(alias);
             try
             {
                 foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -8347,7 +8371,7 @@ namespace IPbind
 
         // What a Keep DHCP Apply added to one adapter, stored per adapter GUID in the
         // app's settings folder so Return to DHCP works after a restart.
-        sealed class KeepRecord
+        internal sealed class KeepRecord
         {
             public string Adapter;
             public readonly List<string[]> Addresses = new List<string[]>();   // { ip, prefix }
@@ -8431,7 +8455,7 @@ namespace IPbind
         }
 
         // Targeted undo. Route first, by next hop only: never "gateway=all".
-        List<string> RevertCommands(string alias, KeepRecord r)
+        List<string> RevertCommands(string alias, KeepRecord r, string register)
         {
             List<string> c = new List<string>();
             if (r.Gateway != null)
@@ -8439,8 +8463,95 @@ namespace IPbind
             foreach (string[] e in r.Addresses)
                 c.Add("interface ipv4 delete address name=\"" + alias + "\" address=" + e[0]);
             if (r.DnsChanged)
-                c.Add("interface ipv4 set dnsservers name=\"" + alias + "\" source=dhcp");
+                c.Add(DnsToDhcp(alias, register));
             return c;
+        }
+
+        // 2.3.161: only the recorded items still on the adapter. Deleting an address
+        // or route that is already gone makes netsh print "Element not found.".
+        static KeepRecord StillPresent(KeepRecord r, AdapterInfo info)
+        {
+            if (r == null || info == null) return r;
+            KeepRecord p = new KeepRecord();
+            p.Adapter = r.Adapter;
+            p.DnsChanged = r.DnsChanged;
+            HashSet<string> on = new HashSet<string>(StringComparer.Ordinal);
+            foreach (UnicastIPAddressInformation ua in info.V4) on.Add(ua.Address.ToString());
+            foreach (string[] e in r.Addresses) if (on.Contains(e[0])) p.Addresses.Add(e);
+            if (r.Gateway != null && info.Gateways.Contains(r.Gateway)) p.Gateway = r.Gateway;
+            return p;
+        }
+
+        // 2.3.161: DNS registration ("Register with which suffix") as it was before
+        // IPbind's first DNS change, kept per adapter until Return to DHCP puts it back.
+        // A gateway + DNS Apply sets register=none, and "set dnsservers source=dhcp"
+        // alone leaves it at none.
+        static string DnsToDhcp(string alias, string register)
+        {
+            return "interface ipv4 set dnsservers name=\"" + alias + "\" source=dhcp" +
+                (register != null ? " register=" + register : "");
+        }
+
+        string DnsRegisterPath(string guid)
+        {
+            string safe = Regex.Replace(guid ?? "", "[^0-9A-Fa-f-]", "");
+            if (safe.Length == 0) return null;
+            return Path.Combine(AppDir, "dns-register-" + safe.ToLowerInvariant() + ".txt");
+        }
+
+        // Tcpip interface values: RegistrationEnabled 0 = none; otherwise
+        // RegisterAdapterName 1 = both (primary and connection suffix), else primary.
+        internal static string DnsRegisterMode(object registrationEnabled, object registerAdapterName)
+        {
+            int en = registrationEnabled is int ? (int)registrationEnabled : 1;
+            int an = registerAdapterName is int ? (int)registerAdapterName : 0;
+            if (en == 0) return "none";
+            return an != 0 ? "both" : "primary";
+        }
+
+        string ReadDnsRegister(string guid)
+        {
+            if (TestHost != null) return TestHost.DnsRegister(guid);
+            string safe = Regex.Replace(guid ?? "", "[^0-9A-Fa-f-]", "");
+            if (safe.Length == 0) return null;
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{" + safe + "}"))
+                    return k == null ? null : DnsRegisterMode(k.GetValue("RegistrationEnabled"), k.GetValue("RegisterAdapterName"));
+            }
+            catch { return null; }
+        }
+
+        // Before an Apply that sets DNS. Keeps the first original only.
+        void RememberDnsRegister(string guid)
+        {
+            string path = DnsRegisterPath(guid);
+            if (path == null || File.Exists(path)) return;
+            string mode = ReadDnsRegister(guid);
+            if (mode == null) return;
+            try { EnsureAppDir(); File.WriteAllText(path, mode); } catch { }
+        }
+
+        string SavedDnsRegister(string guid)
+        {
+            string path = DnsRegisterPath(guid);
+            try
+            {
+                if (path != null && File.Exists(path))
+                {
+                    string v = File.ReadAllText(path).Trim().ToLowerInvariant();
+                    if (v == "none" || v == "primary" || v == "both") return v;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        void ForgetDnsRegister(string guid)
+        {
+            string path = DnsRegisterPath(guid);
+            try { if (path != null && File.Exists(path)) File.Delete(path); } catch { }
         }
 
         static bool InSubnet(uint addr, uint ip, int prefix)
@@ -8519,7 +8630,7 @@ namespace IPbind
             return BitConverter.ToUInt32(b, 0);
         }
 
-        sealed class ArpHit
+        internal sealed class ArpHit
         {
             public string Ip;
             public string Mac;
@@ -8530,6 +8641,7 @@ namespace IPbind
         // A timeout or error is treated as "not in use" (the address is not skipped).
         List<ArpHit> ProbeInUse(List<string> ips, Dictionary<string, uint> srcByIp)
         {
+            if (TestHost != null) return TestHost.Probe(ips, srcByIp);
             List<ArpHit> hits = new List<ArpHit>();
             if (ips == null || ips.Count == 0) return hits;
             ArpHit[] found = new ArpHit[ips.Count];
@@ -8580,6 +8692,7 @@ namespace IPbind
         // endpoint security inspects every child process as it launches.
         string RunNetshBatch(List<string> cmds)
         {
+            if (TestHost != null) return TestHost.NetshBatch(cmds);
             string outp = "";
             string script = Path.Combine(Path.GetTempPath(), "ipbind-" + Guid.NewGuid().ToString("N") + ".netsh");
             try
@@ -8614,7 +8727,7 @@ namespace IPbind
         // are on the interface as manual addresses).
         bool RevertKeepDhcp(string alias, AdapterInfo info, KeepRecord rec)
         {
-            KeepRecord undo = rec;
+            KeepRecord undo = StillPresent(rec, info);
             if (undo != null)
             {
                 Log("Removing the addresses IPbind added to '" + alias + "'. DHCP stays on...");
@@ -8664,7 +8777,7 @@ namespace IPbind
             foreach (UnicastIPAddressInformation ua in info.V4)
                 if (ua.PrefixOrigin == PrefixOrigin.Manual && !removing.Contains(ua.Address.ToString())) others++;
 
-            List<string> cmds = RevertCommands(alias, undo);
+            List<string> cmds = RevertCommands(alias, undo, SavedDnsRegister(info.Guid));
             if (others == 0)
                 cmds.Add("interface ipv4 set interface \"" + alias + "\" dhcpstaticipcoexistence=disabled");
             else
@@ -8691,6 +8804,7 @@ namespace IPbind
             if (ok)
             {
                 if (rec != null) DeleteRecord(info.Guid);
+                if (undo.DnsChanged) ForgetDnsRegister(info.Guid);
                 Log("  DHCP stayed on the whole time.", "OK");
             }
             return ok;
@@ -8889,7 +9003,7 @@ namespace IPbind
             List<string> cmds = new List<string>();
             cmds.Add("interface ipv4 set interface \"" + alias + "\" dadtransmits=0");
             // Undo an earlier Keep DHCP Apply first, so its items never linger.
-            if (old != null) cmds.AddRange(RevertCommands(alias, old));
+            if (old != null) cmds.AddRange(RevertCommands(alias, StillPresent(old, info), SavedDnsRegister(info.Guid)));
             if (keep && info != null)
             {
                 List<string[]> manual = new List<string[]>();
@@ -8917,7 +9031,7 @@ namespace IPbind
                     // Left static (e.g. by Static only): back to DHCP before adding.
                     Log("  The interface is static; switching it to DHCP first.");
                     cmds.Add("interface ipv4 set address name=\"" + alias + "\" source=dhcp");
-                    cmds.Add("interface ipv4 set dnsservers name=\"" + alias + "\" source=dhcp");
+                    cmds.Add(DnsToDhcp(alias, SavedDnsRegister(info.Guid)));
                 }
                 cmds.Add("interface ipv4 set interface \"" + alias + "\" dhcpstaticipcoexistence=enabled");
                 foreach (string[] e in entries)
@@ -8968,12 +9082,18 @@ namespace IPbind
 
             // Record before running, so a crash mid-batch still leaves a way back.
             // Without a record, Return to DHCP could not undo this Apply: stop instead.
-            if (rec != null && !SaveRecord(info.Guid, rec))
+            // 2.3.161: a saved record is never deleted again here (2.3.160 deleted the
+            // record it had just saved whenever an older one existed).
+            if (rec != null)
             {
-                Log("Nothing was applied. IPbind could not save its Keep DHCP record, so Return to DHCP could not undo this Apply.", "ERR");
-                return false;
+                if (!SaveRecord(info.Guid, rec))
+                {
+                    Log("Nothing was applied. IPbind could not save its Keep DHCP record, so Return to DHCP could not undo this Apply.", "ERR");
+                    return false;
+                }
             }
             else if (old != null) DeleteRecord(info.Guid);
+            if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);
 
             string outp = RunNetshBatch(cmds);
 
@@ -9036,18 +9156,21 @@ namespace IPbind
 
             // Same one-process batching as the bind path.
             List<string> cmds = new List<string>();
-            if (rec != null) cmds.AddRange(RevertCommands(alias, rec));
+            string register = info != null ? SavedDnsRegister(info.Guid) : null;
+            if (rec != null) cmds.AddRange(RevertCommands(alias, StillPresent(rec, info), register));
             cmds.Add("interface ipv4 set address name=\"" + alias + "\" source=dhcp");
-            cmds.Add("interface ipv4 set dnsservers name=\"" + alias + "\" source=dhcp");
+            cmds.Add(DnsToDhcp(alias, register));
             if (coexist == CoexistState.Enabled)
                 cmds.Add("interface ipv4 set interface \"" + alias + "\" dhcpstaticipcoexistence=disabled");
             string outp = RunNetshBatch(cmds);
             if (rec != null && info != null) DeleteRecord(info.Guid);
+            if (info != null) ForgetDnsRegister(info.Guid);
 
             // Kick off a lease renewal but DON'T wait for it. The interface is already
             // configured for DHCP at this point; blocking on ipconfig /renew waits for the
             // full discover/request handshake (often many seconds). Windows acquires the
             // lease on its own - we just nudge it in the background.
+            if (TestHost == null)
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo("ipconfig", "/renew \"" + alias + "\"");
@@ -9074,7 +9197,7 @@ namespace IPbind
             }
             catch { }
             if (!dhcpOk) Log("DHCP does not appear to be enabled on the interface.", "WARN");
-            else StartLeaseWatch(alias);
+            else if (TestHost == null) StartLeaseWatch(alias);
             return dhcpOk;
         }
 

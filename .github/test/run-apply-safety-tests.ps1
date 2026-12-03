@@ -152,7 +152,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Upgrade-uninstaller unit tests failed' }
 # Before you start dialog has its own title; Apply uses exactly the textbox and
 # Keep DHCP removes leftover default-list addresses that no record covers.
 # 2.3.149: remembered adapter survives a USB port change and is never silently swapped.
-foreach ($t in 'TitleBarTest', 'ApplyListTest', 'AdapterMemoryTest') {
+# 2.3.161: Apply / Return to DHCP against a fake adapter: the Keep DHCP record always
+# matches what IPbind added, DNS registration is restored, a stale record gives no
+# netsh errors, and the inside-DHCP-network / in-use paths (simulated lease and ARP).
+foreach ($t in 'TitleBarTest', 'ApplyListTest', 'AdapterMemoryTest', 'ApplyRecordTest') {
   $out = "$($t.ToLower())s.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" "/main:IPbindTest.$t" `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
