@@ -2406,27 +2406,38 @@ namespace IPbind
         // restarts whenever bytes arrive (RefreshWatch.Touch), so a stalled server is
         // still cut off in about 30 s, and RefreshTotalTimeout is the hard cap on the
         // whole attempt (a link that trickles forever must still end).
+        // 2.3.160 (gilfoyle N7): the cap is 2 minutes, not 5. The "Finishing update"
+        // window has no buttons, so the cap is how long a trickling link can hold
+        // the launch.
         internal static TimeSpan RefreshDownloadTimeout = TimeSpan.FromSeconds(30);
-        internal static TimeSpan RefreshTotalTimeout = TimeSpan.FromMinutes(5);
+        internal static TimeSpan RefreshTotalTimeout = TimeSpan.FromMinutes(2);
 
-        // Last time the repair download made progress (response headers, a checksum
-        // read, or bytes of the installer). Written by the worker, read by the UI
-        // thread's wait loop.
+        // Time since the repair started and since it last made progress (response
+        // headers, a checksum read, or bytes of the installer). Touch is called by
+        // the worker; the UI thread's wait loop reads it. A Stopwatch, not
+        // DateTime.UtcNow (2.3.160, gilfoyle N7), so moving the system clock back
+        // cannot pause the stall limit or the cap.
         internal sealed class RefreshWatch
         {
-            long lastTicks = DateTime.UtcNow.Ticks;
+            readonly Stopwatch clock = Stopwatch.StartNew();
+            long lastTicks; // clock ticks (TimeSpan) at the last progress; 0 = start
 
             public void Touch()
             {
-                System.Threading.Interlocked.Exchange(ref lastTicks, DateTime.UtcNow.Ticks);
+                System.Threading.Interlocked.Exchange(ref lastTicks, clock.Elapsed.Ticks);
             }
 
-            public DateTime LastUtc
+            public TimeSpan Elapsed
+            {
+                get { return clock.Elapsed; }
+            }
+
+            public TimeSpan SinceProgress
             {
                 get
                 {
-                    return new DateTime(
-                        System.Threading.Interlocked.Read(ref lastTicks), DateTimeKind.Utc);
+                    return clock.Elapsed
+                        - TimeSpan.FromTicks(System.Threading.Interlocked.Read(ref lastTicks));
                 }
             }
         }
@@ -2460,17 +2471,13 @@ namespace IPbind
                 System.Threading.Tasks.TaskCreationOptions.LongRunning,
                 System.Threading.Tasks.TaskScheduler.Default);
 
-            DateTime started = DateTime.UtcNow;
             bool capped = false;
             WaitHandle done = ((IAsyncResult)work).AsyncWaitHandle;
             while (!done.WaitOne(100))
             {
                 try { Application.DoEvents(); } catch { }
-                DateTime now = DateTime.UtcNow;
-                if (now - started >= RefreshTotalTimeout) { capped = true; break; }
-                DateTime lastProgress = watch.LastUtc;
-                if (lastProgress < started) lastProgress = started;
-                if (now - lastProgress >= RefreshDownloadTimeout) break;
+                if (watch.Elapsed >= RefreshTotalTimeout) { capped = true; break; }
+                if (watch.SinceProgress >= RefreshDownloadTimeout) break;
             }
             if (!work.IsCompleted)
             {

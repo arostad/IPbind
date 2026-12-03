@@ -356,6 +356,7 @@ namespace IPbindTest
                     MethodInfo dfr = checker.GetMethod("DownloadForRefresh", any);
                     FieldInfo capField = checker.GetField("RefreshTotalTimeout", any);
                     Expect(capField != null, channel + " the repair has an overall cap (RefreshTotalTimeout exists)");
+                    TimeSpan defaultCap = capField != null ? (TimeSpan)capField.GetValue(null) : TimeSpan.Zero;
                     byte[] payload = new byte[64 * 1024];
                     new Random(7).NextBytes(payload);
                     string hex;
@@ -417,10 +418,12 @@ namespace IPbindTest
                                 channel + " " + name + ": a trickle that never ends is stopped by the overall cap (" + outcome + " after " + t + " s)");
                     }
                     IPbind.UpdateChecker.RefreshDownloadTimeout = TimeSpan.FromSeconds(30);
-                    if (capField != null) capField.SetValue(null, TimeSpan.FromMinutes(5));
+                    if (capField != null) capField.SetValue(null, defaultCap);
+                    // 2.3.160 (N7): the buttonless "Finishing update" window can be held
+                    // for at most the cap, so the default must be 1 to 2 minutes.
                     Expect(IPbind.UpdateChecker.RefreshDownloadTimeout == TimeSpan.FromSeconds(30)
-                        && (capField == null || (TimeSpan)capField.GetValue(null) >= TimeSpan.FromMinutes(2) && (TimeSpan)capField.GetValue(null) <= TimeSpan.FromMinutes(10)),
-                        channel + " defaults: 30 s stall limit, overall cap 2 to 10 min");
+                        && defaultCap >= TimeSpan.FromMinutes(1) && defaultCap <= TimeSpan.FromMinutes(2),
+                        channel + " defaults: 30 s stall limit, overall cap 1 to 2 min (" + defaultCap.TotalSeconds + " s)");
                 }
 
                 // A retry stamp for another version, or an unreadable one, never blocks this version.
