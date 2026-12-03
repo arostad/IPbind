@@ -1591,11 +1591,14 @@ namespace IPbind
             return ReadChecksum(ChecksumUrl);
         }
 
-        static string ReadChecksum(string url, CancellationToken token = default(CancellationToken))
+        static string ReadChecksum(
+            string url, CancellationToken token = default(CancellationToken),
+            RefreshWatch watch = null)
         {
             using (HttpResponseMessage response = GetTrusted(url, token))
             using (token.Register(delegate { try { response.Dispose(); } catch { } }))
             {
+                if (watch != null) watch.Touch();
                 EnsureDownloadStatus(response);
                 using (Stream input = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
                 using (StreamReader reader = new StreamReader(
@@ -1607,6 +1610,7 @@ namespace IPbind
                         throw new InvalidOperationException(
                             "The update checksum was not readable.");
 
+                    if (watch != null) watch.Touch();
                     string hash;
                     if (!TryParseChecksum(new string(buffer, 0, count), out hash))
                         throw new InvalidOperationException(
@@ -1622,11 +1626,13 @@ namespace IPbind
         }
 
         static void DownloadTrustedFile(
-            string url, string destination, CancellationToken token = default(CancellationToken))
+            string url, string destination, CancellationToken token = default(CancellationToken),
+            RefreshWatch watch = null)
         {
             using (HttpResponseMessage response = GetTrusted(url, token))
             using (token.Register(delegate { try { response.Dispose(); } catch { } }))
             {
+                if (watch != null) watch.Touch();
                 EnsureDownloadStatus(response);
                 long? contentLength = response.Content.Headers.ContentLength;
                 if (contentLength.HasValue && contentLength.Value > MaxExeBytes)
@@ -1644,6 +1650,7 @@ namespace IPbind
                     while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
                     {
                         token.ThrowIfCancellationRequested();
+                        if (watch != null) watch.Touch();
                         total += read;
                         if (total > MaxExeBytes)
                             throw new InvalidOperationException(
@@ -2169,10 +2176,11 @@ namespace IPbind
 
         static string DownloadVerifiedInstaller(
             string version, string installDirectory, out string expectedHash,
-            CancellationToken token = default(CancellationToken))
+            CancellationToken token = default(CancellationToken),
+            RefreshWatch watch = null)
         {
             string url = InstallerUrl(version);
-            expectedHash = ReadChecksum(url + ".sha256", token);
+            expectedHash = ReadChecksum(url + ".sha256", token, watch);
             string stagingDirectory = ChooseStagingDirectory(installDirectory);
             string fileName = InstallerFileName(version);
             for (int attempt = 0; attempt < 2; attempt++)
@@ -2182,7 +2190,7 @@ namespace IPbind
                     fileName + "." + Guid.NewGuid().ToString("N") + ".new");
                 try
                 {
-                    DownloadTrustedFile(url, pending, token);
+                    DownloadTrustedFile(url, pending, token, watch);
                     long size = new FileInfo(pending).Length;
                     if (size < MinExeBytes)
                         throw new InvalidOperationException("Download failed.");
@@ -2388,23 +2396,54 @@ namespace IPbind
         // and the shared HttpClient allows 15 minutes (right for a user-chosen
         // update download). A proxy or captive portal that accepts the connection and
         // then goes silent could therefore freeze a launch for 15 minutes, once an
-        // hour, forever. The repair alone gets this overall deadline (connect,
-        // checksum and installer body together). A timeout is an ordinary transient
-        // failure: retry stamp, backoff, retried later. The normal update download
-        // does not use it and keeps the 15 minute client timeout.
+        // hour, forever. The repair alone gets its own limits. A timeout is an
+        // ordinary transient failure: retry stamp, backoff, retried later. The
+        // normal update download does not use them and keeps the 15 minute client
+        // timeout.
+        // 2.3.159 (gilfoyle N4): 2.3.158's single 30 s limit covered the whole
+        // download, so a slow but working link (under about 75 KB/s) could never
+        // finish the repair. Now RefreshDownloadTimeout (30 s) is a STALL limit: it
+        // restarts whenever bytes arrive (RefreshWatch.Touch), so a stalled server is
+        // still cut off in about 30 s, and RefreshTotalTimeout is the hard cap on the
+        // whole attempt (a link that trickles forever must still end).
         internal static TimeSpan RefreshDownloadTimeout = TimeSpan.FromSeconds(30);
+        internal static TimeSpan RefreshTotalTimeout = TimeSpan.FromMinutes(5);
 
-        // Runs the repair download on a worker thread and waits at most
-        // RefreshDownloadTimeout, keeping the status window repainted. The worker
+        // Last time the repair download made progress (response headers, a checksum
+        // read, or bytes of the installer). Written by the worker, read by the UI
+        // thread's wait loop.
+        internal sealed class RefreshWatch
+        {
+            long lastTicks = DateTime.UtcNow.Ticks;
+
+            public void Touch()
+            {
+                System.Threading.Interlocked.Exchange(ref lastTicks, DateTime.UtcNow.Ticks);
+            }
+
+            public DateTime LastUtc
+            {
+                get
+                {
+                    return new DateTime(
+                        System.Threading.Interlocked.Read(ref lastTicks), DateTimeKind.Utc);
+                }
+            }
+        }
+
+        // Runs the repair download on a worker thread and waits for it, keeping the
+        // status window repainted: it gives up when there has been no progress for
+        // RefreshDownloadTimeout, or after RefreshTotalTimeout in all. The worker
         // is cancelled on timeout and a late result is deleted. The original
         // exception (for example a 404 DownloadStatusException) is rethrown as is.
-        static string DownloadForRefresh(
+        internal static string DownloadForRefresh(
             string directory, out string expectedHash)
         {
             // Not disposed on the timeout path: the abandoned worker may still touch
             // its token, and a CancellationTokenSource holds no handle until asked.
             CancellationTokenSource cancel = new CancellationTokenSource();
             CancellationToken token = cancel.Token;
+            RefreshWatch watch = new RefreshWatch();
             string hashResult = "";
             string version = BuildInfo.Version;
             System.Threading.Tasks.Task<string> work = System.Threading.Tasks.Task.Factory.StartNew(
@@ -2413,7 +2452,7 @@ namespace IPbind
                     string hash;
                     string file = RefreshDownloader != null
                         ? RefreshDownloader(version, directory, out hash)
-                        : DownloadVerifiedInstaller(version, directory, out hash, token);
+                        : DownloadVerifiedInstaller(version, directory, out hash, token, watch);
                     hashResult = hash;
                     return file;
                 },
@@ -2421,12 +2460,17 @@ namespace IPbind
                 System.Threading.Tasks.TaskCreationOptions.LongRunning,
                 System.Threading.Tasks.TaskScheduler.Default);
 
-            DateTime deadline = DateTime.UtcNow + RefreshDownloadTimeout;
+            DateTime started = DateTime.UtcNow;
+            bool capped = false;
             WaitHandle done = ((IAsyncResult)work).AsyncWaitHandle;
             while (!done.WaitOne(100))
             {
                 try { Application.DoEvents(); } catch { }
-                if (DateTime.UtcNow >= deadline) break;
+                DateTime now = DateTime.UtcNow;
+                if (now - started >= RefreshTotalTimeout) { capped = true; break; }
+                DateTime lastProgress = watch.LastUtc;
+                if (lastProgress < started) lastProgress = started;
+                if (now - lastProgress >= RefreshDownloadTimeout) break;
             }
             if (!work.IsCompleted)
             {
@@ -2442,9 +2486,13 @@ namespace IPbind
                         Exception ignored = late.Exception;
                     }
                 });
-                throw new TimeoutException(string.Format(CultureInfo.InvariantCulture,
-                    "The uninstaller repair download did not finish within {0} seconds.",
-                    (int)RefreshDownloadTimeout.TotalSeconds));
+                throw new TimeoutException(capped
+                    ? string.Format(CultureInfo.InvariantCulture,
+                        "The uninstaller repair download did not finish within {0} seconds.",
+                        (int)RefreshTotalTimeout.TotalSeconds)
+                    : string.Format(CultureInfo.InvariantCulture,
+                        "The uninstaller repair download made no progress for {0} seconds.",
+                        (int)RefreshDownloadTimeout.TotalSeconds));
             }
             string pending = work.GetAwaiter().GetResult();
             expectedHash = hashResult;
