@@ -345,7 +345,9 @@ jobs:
               $text = Get-Content -Raw $log
               $killed = $text -cmatch "FAIL installer saved update-check\.txt = 'auto', want 'manual'"
               $reached = ($text -cnotmatch 'FAIL never saw the Tasks page') -and ($text -cnotmatch 'FAIL never saw the Finish page') -and ($text -cnotmatch 'FAIL wizard window not found')
-              if ($killed -and $reached) { Write-Host 'PASS mutant killed: installer without the IPBIND_SKIP_UPDATE_PING block saved auto and the check failed' }
+              # installer-checkboxes.ps1 exited 1 on purpose (that is the kill); clear it
+              # so the step's own exit code reflects this verdict, not the mutant's.
+              if ($killed -and $reached) { Write-Host 'PASS mutant killed: installer without the IPBIND_SKIP_UPDATE_PING block saved auto and the check failed'; $global:LASTEXITCODE = 0 }
               elseif (-not $reached) { throw 'mutant run: the wizard did not reach the Tasks and Finish pages, so the check proves nothing' }
               else { throw 'FAIL mutant survived: the installer-writes-manual check passed on an installer without the IPBIND_SKIP_UPDATE_PING block' }
             }
