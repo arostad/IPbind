@@ -95,6 +95,19 @@ foreach ($c in 'beta', 'prod') { Expect-Killed 'repair has no overall cap (a tri
 $m3m = Mutate $src 'RefreshTotalTimeout = TimeSpan.FromMinutes(2);' 'RefreshTotalTimeout = TimeSpan.FromMinutes(5);' 'cap-5min'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'repair cap back to 5 minutes (buttonless window held too long)' 'UninstallerRefreshGateTest' $c $m3m }
 
+# 3i. 2.3.161 (Andy, Test-LAN run on 2.3.160b): ApplyRecordTest drives Apply and
+# Return to DHCP against a fake adapter. Each 2.3.160 bug, put back, must fail it.
+$m4a = Mutate $src "            else if (old != null) DeleteRecord(info.Guid);`n            if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);" "            if (old != null) DeleteRecord(info.Guid);`n            if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);" 'record-deleted-after-save'
+Expect-Killed 'B1: a second Keep DHCP Apply deletes the record it just saved' 'ApplyRecordTest' 'beta' $m4a
+$m4b = Mutate $src '(register != null ? " register=" + register : "")' '""' 'register-not-restored'
+Expect-Killed 'B2: Return to DHCP leaves DNS registration at none' 'ApplyRecordTest' 'beta' $m4b
+$m4c = Mutate $src 'foreach (string[] e in r.Addresses) if (on.Contains(e[0])) p.Addresses.Add(e);' 'foreach (string[] e in r.Addresses) p.Addresses.Add(e);' 'stale-record-deletes'
+Expect-Killed "B3: a stale record deletes addresses that are gone ('Element not found')" 'ApplyRecordTest' 'beta' $m4c
+$m4d = Mutate $src 'Log(InsideDhcpNetworkLog(e[0], lease[2]), "WARN");' '' 'no-inside-warning'
+Expect-Killed 'B4: no inside-the-DHCP-network warning' 'ApplyRecordTest' 'beta' $m4d
+$m4e = Mutate $src 'if (!used.Contains(e[0])) kept.Add(e);' 'kept.Add(e);' 'in-use-not-skipped'
+Expect-Killed 'B4: an address already in use is applied anyway' 'ApplyRecordTest' 'beta' $m4e
+
 # 3h. 2.3.159 (gilfoyle N5): the update-test verdict script. check-update-verdict.ps1
 # must fail against each broken copy (a free-text search that turns a harmless line into a
 # false FAIL, a verdict that can never fail, one that passes a cut-short log).
