@@ -60,7 +60,7 @@ jobs:
       IPBIND_SKIP_UPDATE_PING: '1'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # 2.3.155: shipped exes (which do not know IPBIND_SKIP_UPDATE_PING) read
       # update-check.txt, so write "manual" before anything launches.
@@ -100,7 +100,7 @@ jobs:
       # signed exe, and this unsigned one is never uploaded.
       - name: Install Inno Setup 6
         shell: pwsh
-        run: choco install innosetup --yes --no-progress
+        run: choco install innosetup --version 6.7.1 --yes --no-progress
 
       - name: Check the IPbind Beta installer compiles
         shell: pwsh
@@ -128,7 +128,7 @@ jobs:
           Write-Host 'Beta version gate self-test PASS'
 
       - name: Upload unsigned intermediate
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: IPbind-Beta-unsigned
           path: |
@@ -148,10 +148,10 @@ jobs:
       id-token: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Download unsigned intermediate
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: IPbind-Beta-unsigned
           path: ./release
@@ -188,14 +188,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Beta $env:VERSION is not higher than the published $published." }
 
       - name: Azure login (OIDC)
-        uses: azure/login@v3
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: 279ed538-cae3-4126-b135-802441078312
           tenant-id: 1c2fb260-9f5d-4e07-835e-2d77192dce2b
           subscription-id: df55fdae-4936-4809-8263-1a247d615f3f
 
       - name: Sign IPbind.exe
-        uses: azure/artifact-signing-action@v2
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: dataspike
@@ -212,7 +212,7 @@ jobs:
 
       - name: Install Inno Setup 6
         shell: pwsh
-        run: choco install innosetup --yes --no-progress
+        run: choco install innosetup --version 6.7.1 --yes --no-progress
 
       # Inno signs the embedded uninstaller (unins000.exe) while compiling, so it
       # needs a sign tool command. Same Azure account, through signtool + the
@@ -224,14 +224,19 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'artifact-signing'
           New-Item -ItemType Directory -Force $root | Out-Null
           $ProgressPreference = 'SilentlyContinue'
-          $pkgs = @{
-            'Microsoft.Windows.SDK.BuildTools' = '10.0.26100.4188'
-            'Microsoft.ArtifactSigning.Client' = '1.0.128'
-          }
-          foreach ($id in $pkgs.Keys) {
-            $zip = Join-Path $root "$id.zip"
-            Invoke-WebRequest "https://www.nuget.org/api/v2/package/$id/$($pkgs[$id])" -OutFile $zip
-            Expand-Archive $zip -DestinationPath (Join-Path $root $id) -Force
+          $pkgs = @(
+            @{ Id = 'Microsoft.Windows.SDK.BuildTools'; Version = '10.0.26100.4188'
+               Sha256 = '180deb372659029864c10a0c04787833234d64aacd1d2c0661d2c00295d8e022' },
+            @{ Id = 'Microsoft.ArtifactSigning.Client'; Version = '1.0.128'
+               Sha256 = '74bd7d27e6ce1051409c38d9b46bc8df0400ecd643d51ffbf2ac00869061e40b' }
+          )
+          # 2.3.163 (R11): SHA256 of the .nupkg bytes (verified Dec 3-4 2026); a mismatch stops before anything runs.
+          foreach ($p in $pkgs) {
+            $zip = Join-Path $root "$($p.Id).zip"
+            Invoke-WebRequest "https://www.nuget.org/api/v2/package/$($p.Id)/$($p.Version)" -OutFile $zip
+            $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $p.Sha256) { throw "$($p.Id) $($p.Version): SHA256 $actual does not match the pinned $($p.Sha256)" }
+            Expand-Archive $zip -DestinationPath (Join-Path $root $p.Id) -Force
           }
           $signtool = Join-Path $root 'Microsoft.Windows.SDK.BuildTools\bin\10.0.26100.0\x64\signtool.exe'
           $dlib = Join-Path $root 'Microsoft.ArtifactSigning.Client\bin\x64\Azure.CodeSigning.Dlib.dll'
@@ -261,7 +266,7 @@ jobs:
           if (-not (Test-Path ".\release\dist\IPbind-Installer-v$env:VERSION-beta.exe")) { throw "Missing release\dist\IPbind-Installer-v$env:VERSION-beta.exe" }
 
       - name: Sign installer
-        uses: azure/artifact-signing-action@v2
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: dataspike
@@ -340,7 +345,7 @@ jobs:
 
       # Only signed, verified files leave this job.
       - name: Upload signed beta files
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: IPbind-Beta-signed
           path: |
@@ -365,7 +370,7 @@ jobs:
       SHA: ${{ github.sha }}
     steps:
       - name: Download signed beta files
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: IPbind-Beta-signed
           path: ./release
@@ -437,6 +442,7 @@ jobs:
           - New in ${VERSION}b: tests only, no change to what the app does: a deliberately broken copy of the code now counts as caught only when a test check fails on it (not when it simply crashes), and each test is first run on the real code to prove it passes there.
           - New in ${VERSION}b: release process only: the Beta release now uploads version.txt last, after the installer and its checksum, so the app can no longer see a new version before its installer exists. A Beta release also stops if the published version can't be read or the new number is not higher, and it now requires the mutation checks to pass.
           - New in ${VERSION}b: IPbind now starts the Windows netsh and ipconfig tools by their full path in the Windows System32 folder, so a program with the same name in another folder can never be run in their place.
+          - New in ${VERSION}b: build process only: every GitHub Action the builds use is pinned to an exact, reviewed version, the signing tools downloaded during the build are checked against known fingerprints before they run, and the installer compiler is pinned to Inno Setup 6.7.1.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 
