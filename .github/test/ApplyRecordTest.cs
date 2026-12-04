@@ -257,6 +257,19 @@ namespace IPbindTest
         }
 
         static string ConsoleText(Rig r) { return r.Console.Text; }
+        // True when some console line has the given level tag (INFO/WARN/ERR) and contains text.
+        // AppendLogLine writes "[HH:mm:ss] " + level + "  " + msg, so the tag is the first word after "] ".
+        static bool LineAt(Rig r, string level, string text)
+        {
+            foreach (string ln in ConsoleText(r).Split('\n'))
+            {
+                int i = ln.IndexOf("] ");
+                if (i < 0) continue;
+                string rest = ln.Substring(i + 2);
+                if (rest.StartsWith(level + " ") && rest.Contains(text)) return true;
+            }
+            return false;
+        }
 
         static bool Apply(Rig r) { return (bool)T.GetMethod("InvokeBind", F).Invoke(r.Form, null); }
         static bool Return(Rig r) { return (bool)T.GetMethod("InvokeDhcp", F).Invoke(r.Form, null); }
@@ -600,6 +613,8 @@ namespace IPbindTest
                 string p2 = ConsoleText(r);
                 Expect(p2.Contains("172.16.77.5/24 was already on the adapter") && p2.Contains("172.16.78.5/24 was already on the adapter") && p2.Contains("will not remove it"),
                     "P2 Apply without a record warns, naming each address, that Return will not remove it");
+                Expect(LineAt(r, "WARN", "172.16.77.5/24 was already on the adapter") && LineAt(r, "WARN", "172.16.78.5/24 was already on the adapter"),
+                    "P2 the unknown-ownership lines are WARN, not INFO");
                 Expect(Return(r), "P2 Return succeeds");
                 Expect(Set(r.Nic.Manual) == Set(A), "P2 Return left the addresses (" + Set(r.Nic.Manual) + ")");
                 Expect(Regex.IsMatch(ConsoleText(r), "Left 2 other static address\\(es\\) on '" + FakeAdapter.Alias + "' alone[^\\n]*: 172\\.16\\.77\\.5/24, 172\\.16\\.78\\.5/24"),
@@ -624,6 +639,7 @@ namespace IPbindTest
                 SetList(r, "10.99.9.9/24", "10.10.10.98/24");
                 Apply(r);
                 Expect(ConsoleText(r).Contains("10.99.9.9/24 was already on the adapter") && !ConsoleText(r).Contains("will not remove it"), "compat empty: the pre-set address gets the INFO line, not the WARN");
+                Expect(LineAt(r, "INFO", "10.99.9.9/24 was already on the adapter") && !LineAt(r, "WARN", "10.99.9.9/24 was already on the adapter"), "compat empty: the pre-set address line is tagged INFO");
                 Expect(Return(r), "compat empty: Return succeeds");
                 Expect(Set(r.Nic.Manual) == Set("10.99.9.9/24"), "compat empty: Return removed only what was added (" + Set(r.Nic.Manual) + ")");
                 Expect(File.Exists(RecordFile(r)) && Recorded(r) == "", "compat empty: the empty record is kept after Return (" + Recorded(r) + ")");
