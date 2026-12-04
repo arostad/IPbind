@@ -23,22 +23,62 @@ function Mutate([string]$text, [string]$from, [string]$to, [string]$name) {
   return $text.Replace($from, $to)
 }
 
-# Compiles <test> against a mutated IPbind.cs and expects a nonzero exit.
-function Expect-Killed([string]$name, [string]$test, [string]$chan, [string]$mutated) {
-  if ($mutated -eq $null) { return }
-  $d = Join-Path $work ($name -replace '[^A-Za-z0-9]+', '-')
+# 2.3.163 (R7): build and run <test> against <source> in its own scratch folder.
+# Returns @{ Compiled; Code; Fails } where Fails are the test's own FAIL lines.
+function Run-TestOn([string]$d, [string]$test, [string]$chan, [string]$source) {
   New-Item -ItemType Directory -Force $d | Out-Null
-  [IO.File]::WriteAllText((Join-Path $d 'IPbind.cs'), $mutated)
+  [IO.File]::WriteAllText((Join-Path $d 'IPbind.cs'), $source)
   Copy-Item (Join-Path $root "Version-$chan-test.cs") $d
   Copy-Item (Join-Path $root ".github\test\$test.cs") $d
   $exe = Join-Path $d 'mutant.exe'
   $null = & $csc /nologo /target:exe "/out:$exe" "/main:IPbindTest.$test" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
     (Join-Path $d 'IPbind.cs') (Join-Path $d "Version-$chan-test.cs") (Join-Path $d "$test.cs") (Join-Path $root '.github\test\TestScratch.cs') 2>&1
-  if ($LASTEXITCODE -ne 0) { Write-Host "ERROR mutant '$name' did not compile"; $script:bad++; return }
+  if ($LASTEXITCODE -ne 0) { return @{ Compiled = $false; Code = $null; Fails = @() } }
   Push-Location $d
-  try { $null = & $exe 2>&1; $code = $LASTEXITCODE } finally { Pop-Location }
-  if ($code -ne 0) { Write-Host "PASS mutant killed: $name ($test $chan exit $code)" }
-  else { Write-Host "FAIL mutant survived: $name ($test $chan passed on bad code)"; $script:bad++ }
+  try { $out = & $exe 2>&1; $code = $LASTEXITCODE } finally { Pop-Location }
+  $fails = @($out | ForEach-Object { "$_" } | Where-Object { $_ -match '^FAIL[: ]' })
+  return @{ Compiled = $true; Code = $code; Fails = $fails }
+}
+
+# 2.3.163 (R7): the unmutated code must pass each (test, channel) pair once, so a
+# crash or a broken channel can never be counted as "killed".
+$script:controls = @{}
+function Ensure-Control([string]$test, [string]$chan) {
+  $k = "$test|$chan"
+  if ($script:controls.ContainsKey($k)) { return $script:controls[$k] }
+  $r = Run-TestOn (Join-Path $work ("control-$test-$chan")) $test $chan $src
+  $ok = $r.Compiled -and $r.Code -eq 0
+  if ($ok) { Write-Host "PASS control: $test $chan passes on the real code" }
+  else { Write-Host "ERROR control failed: $test $chan (compiled=$($r.Compiled) exit $($r.Code))"; $script:bad++ }
+  $script:controls[$k] = $ok
+  return $ok
+}
+
+# A mutant counts as killed only when the test exits 1 with at least one of its own
+# FAIL lines (an assertion), never for a crash or any other nonzero exit.
+function Test-Mutant([string]$name, [string]$test, [string]$chan, [string]$mutated) {
+  $d = Join-Path $work ($name -replace '[^A-Za-z0-9]+', '-')
+  return Run-TestOn $d $test $chan $mutated
+}
+
+# Compiles <test> against a mutated IPbind.cs and expects an assertion failure.
+function Expect-Killed([string]$name, [string]$test, [string]$chan, [string]$mutated) {
+  if ($mutated -eq $null) { return }
+  if (-not (Ensure-Control $test $chan)) { Write-Host "ERROR mutant '$name' not judged (control failed)"; $script:bad++; return }
+  $r = Test-Mutant $name $test $chan $mutated
+  if (-not $r.Compiled) { Write-Host "ERROR mutant '$name' did not compile"; $script:bad++; return }
+  if ($r.Code -eq 1 -and $r.Fails.Count -gt 0) { Write-Host "PASS mutant killed: $name ($test $chan; $($r.Fails[0]))" }
+  elseif ($r.Code -eq 0) { Write-Host "FAIL mutant survived: $name ($test $chan passed on bad code)"; $script:bad++ }
+  else { Write-Host "FAIL mutant not killed by an assertion: $name ($test $chan exit $($r.Code), no FAIL line)"; $script:bad++ }
+}
+
+# 2.3.163 (R7): expected negative. A mutant that crashes must NOT be counted as killed.
+function Expect-NotAssertionKill([string]$name, [string]$test, [string]$chan, [string]$mutated) {
+  if ($mutated -eq $null) { return }
+  $r = Test-Mutant $name $test $chan $mutated
+  if (-not $r.Compiled) { Write-Host "ERROR mutant '$name' did not compile"; $script:bad++; return }
+  if ($r.Code -ne 0 -and -not ($r.Code -eq 1 -and $r.Fails.Count -gt 0)) { Write-Host "PASS harness: crash mutant '$name' is not counted as killed ($test $chan exit $($r.Code))" }
+  else { Write-Host "FAIL harness: crash mutant '$name' was judged as an assertion kill or a pass ($test $chan exit $($r.Code))"; $script:bad++ }
 }
 
 # 1. RefreshCrashTest: the verbatim 2.3.153 startup order (no InitWinForms
@@ -189,6 +229,11 @@ Expect-VerdictKilled 'verdict runs without -ExpectVersion' $mv5
 # 4. UpdatePingSkipTest: the env check removed (2.3.155).
 $m4 = Mutate $src 'get { return Environment.GetEnvironmentVariable("IPBIND_SKIP_UPDATE_PING") == "1"; }' 'get { return false; }' 'skip-removed'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'ping skip removed' 'UpdatePingSkipTest' $c $m4 }
+
+# 4b. 2.3.163 (R7): harness self-check. A mutant that only crashes (unhandled exception,
+# no FAIL line) must be reported as NOT killed by an assertion.
+$mCrash = Mutate $src "        public static UpdateInfo Check()`n        {`n" "        public static UpdateInfo Check()`n        {`n            if (Environment.TickCount != 0 || true) throw new Exception(`"boom`");`n" 'crash-not-kill'
+Expect-NotAssertionKill 'crash-not-kill' 'UpdatePingSkipTest' 'beta' $mCrash
 
 # 5. Prod privacy guard: a real prod build from a temp copy. The unmutated copy
 # must pass; each wording mutant must fail.
