@@ -213,13 +213,19 @@ jobs:
   # IPbind-Portable.exe, build the installer from the signed exe (Inno signs
   # the embedded uninstaller), sign the installer, then write every .sha256
   # from the signed bytes and verify (including a silent install check).
-  release:
+  # 2.3.163 (security item 5): signing and publishing are separate jobs. sign has
+  # id-token (Azure OIDC) but only read access to the repo; publish can write
+  # releases but never sees the signing identity. Mirrors beta.yml sign/release.
+  sign:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: windows-2025
     permissions:
-      contents: write
+      contents: read
       id-token: write
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      skip: ${{ steps.guard.outputs.skip }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -434,6 +440,83 @@ jobs:
 
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
           Write-Host 'IPbind.exe, Portable, the installer, and the installed IPbind.exe + unins000.exe are signed by Andrew Rostad and timestamped.'
+
+      - name: Upload signed files
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: IPbind-signed
+          path: |
+            release/IPbind.exe
+            release/IPbind.exe.sha256
+            release/version.txt
+            release/IPbind-Portable.exe
+            release/IPbind-Portable.exe.sha256
+            release/dist/IPbind-Installer-v${{ steps.ver.outputs.version }}.exe
+            release/dist/IPbind-Installer-v${{ steps.ver.outputs.version }}.exe.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: sign
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed files
+        if: needs.sign.outputs.skip != 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: IPbind-signed
+          path: ./release
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.sign.outputs.version }}
+        run: |
+          $version = "$env:VERSION".Trim()
+          if ($version -notmatch '^\d+(?:\.\d+){2,3}$') { throw "Bad version '$version'" }
+          if ("${{ needs.sign.outputs.skip }}" -ne 'true') {
+            $file = (Get-Content -Raw .\release\version.txt).Trim()
+            if ($file -ne $version) { throw "Signed version.txt '$file' does not match '$version'" }
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Checked again here (sign checked it first, so nothing is signed for a
+      # version that cannot be published).
+      # Same guard as in sign. A push that does not bump the version (README-only merge, re-run) must not
+      # replace the moving Latest assets with a new compile of a version that has
+      # already shipped (Nov 13 2026: a README merge rebuilt Latest 2.3.142 with a
+      # different SHA-256). If v<version> already exists, Latest must already be that
+      # version: leave both untouched. If v<version> exists but Latest is something
+      # else, stop for a human instead of guessing.
+      - name: Skip Latest if this version already shipped
+        id: guard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          gh release view "v$env:VERSION" -R $repo --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "v$env:VERSION does not exist yet; publishing Latest."
+            "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'latest-version'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download latest -R $repo --pattern version.txt --dir $dir --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read version.txt from the Latest release.' }
+          $published = (Get-Content -Raw (Join-Path $dir 'version.txt')).Trim()
+          if ($published -ne $env:VERSION) {
+            throw "v$env:VERSION already exists but Latest is '$published'. Bump the version or fix Latest by hand; not overwriting."
+          }
+          Write-Host "::notice::v$env:VERSION already shipped and Latest is $published; leaving Latest assets unchanged (bump the version to publish a new build)."
+          "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Update Latest release
         if: steps.guard.outputs.skip != 'true'
