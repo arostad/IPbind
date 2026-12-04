@@ -35,7 +35,10 @@ function Run-TestOn([string]$d, [string]$test, [string]$chan, [string]$source) {
     (Join-Path $d 'IPbind.cs') (Join-Path $d "Version-$chan-test.cs") (Join-Path $d "$test.cs") (Join-Path $root '.github\test\TestScratch.cs') 2>&1
   if ($LASTEXITCODE -ne 0) { return @{ Compiled = $false; Code = $null; Fails = @() } }
   Push-Location $d
-  try { $out = & $exe 2>&1; $code = $LASTEXITCODE } finally { Pop-Location }
+  # A crashing mutant writes to stderr; with 'Stop' PowerShell 5.1 would turn that into
+  # a terminating error and end the whole run, so read the output with 'Continue'.
+  $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { $out = & $exe 2>&1; $code = $LASTEXITCODE } finally { $ErrorActionPreference = $eap; Pop-Location }
   $fails = @($out | ForEach-Object { "$_" } | Where-Object { $_ -match '^FAIL[: ]' })
   return @{ Compiled = $true; Code = $code; Fails = $fails }
 }
