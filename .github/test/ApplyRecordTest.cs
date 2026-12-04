@@ -8,6 +8,16 @@
 //  B3: a record naming addresses that are already gone made netsh print
 //      "Element not found." once per address.
 //  B4: the "inside the DHCP network" and "already in use" Apply paths.
+// 2.3.162 (gilfoyle N11, 161b e8f8f41):
+//  N11: the saved DNS registration (dns-register-<guid>.txt) outlived the Apply
+//       that no longer set DNS, so a later Return to DHCP put the old value back
+//       over what the user had set (for example "Both").
+// 2.3.162, from gilfoyle's extra review of 161b (X1-X5, T1, T2):
+//  X1: a static-path Return that failed still deleted the record and the saved DNS value.
+//  X2: an Apply whose batch failed left the old addresses unrecorded.
+//  X3: Return deleted an address the user had set by hand before Apply.
+//  X4: Return with no record never restored DNS.   X5: a cut-off record was trusted.
+//  T1: the keep-the-first-original DNS registration guard.   T2: Return's result is asserted.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -52,6 +62,7 @@ namespace IPbindTest
         public readonly List<string> Gateways = new List<string>();
         public readonly List<string> Dns = new List<string>();
         public string Register = "primary";
+        public bool FailBatch;          // the batch never runs (netsh blocked, temp script not writable)
         public readonly HashSet<string> InUse = new HashSet<string>();
         public readonly List<string> Probed = new List<string>();
         public readonly List<string> Ran = new List<string>();
@@ -108,6 +119,7 @@ namespace IPbindTest
 
         public string NetshBatch(List<string> cmds)
         {
+            if (FailBatch) { Outputs.Add("boom"); return "boom"; }
             List<string> outp = new List<string>();
             foreach (string c in cmds)
             {
@@ -349,6 +361,122 @@ namespace IPbindTest
                 SetGateway(r, "10.10.10.98/24", "10.10.10.1", null);
                 Apply(r); Return(r);
                 Expect(r.Nic.Register == "primary", "B2 no DNS: registration unchanged (" + r.Nic.Register + ")");
+
+                // ---- N11 (2.3.162): a saved DNS registration must not outlive the DNS it belonged to.
+                // 1) Keep on, gateway + DNS Apply (file written). 2) Keep on, Apply again without DNS.
+                // 3) Windows set to Both. 4) Keep off, Apply. 5) Return: Both must stay.
+                r = NewRig("n11-a");
+                SetList(r, "10.10.10.98/24", "172.16.77.5/24");
+                SetGateway(r, "10.10.10.98/24", "10.10.10.1", "10.10.10.1");
+                Expect(Apply(r) && r.Nic.Register == "none", "N11 step 1: gateway + DNS Apply set register=none (" + r.Nic.Register + ")");
+                SetGateway(r, "10.10.10.98/24", "10.10.10.1", null);
+                Expect(Apply(r), "N11 step 2: Apply again without DNS succeeds");
+                Expect(r.Nic.Register == "primary", "N11 step 2: the earlier Apply's DNS change was undone (primary), got " + r.Nic.Register);
+                r.Nic.Register = "both";
+                r.Keep.Checked = false;
+                SetList(r, A); r.Gateway.Checked = false;
+                Expect(Apply(r), "N11 step 4: Keep off Apply succeeds");
+                Expect(Return(r), "N11 step 5: Return succeeds");
+                Expect(r.Nic.Register == "both", "N11 step 5: Return keeps the user's Both (no stale saved value put back), got " + r.Nic.Register);
+                ExpectBackToDhcp(r, "N11 steps 1-5: Return");
+                Expect(!File.Exists(Path.Combine(Path.GetDirectoryName(RecordFile(r)), "dns-register-11111111-2222-3333-4444-555555555555.txt")),
+                    "N11 steps 1-5: no saved DNS registration left behind");
+
+                // N11: the saved value is also dropped when a Keep DHCP Return finishes, even
+                // if that Apply set no DNS. Keep off + DNS Apply, DHCP restored outside IPbind
+                // and Windows set to Both, then Keep on Apply and Return, then Keep off Apply and Return.
+                r = NewRig("n11-b");
+                r.Keep.Checked = false;
+                SetList(r, "10.10.10.98/24", "172.16.77.5/24");
+                SetGateway(r, "10.10.10.98/24", "10.10.10.1", "10.10.10.1");
+                Apply(r);
+                Expect(r.Nic.Register == "none", "N11 b step 1: Apply set register=none");
+                r.Nic.Dhcp = true; r.Nic.Manual.Clear(); r.Nic.Gateways.Clear(); r.Nic.Dns.Clear();
+                r.Nic.Register = "both";
+                r.Gateway.Checked = false; r.Keep.Checked = true;
+                SetList(r, A); Apply(r); Expect(Return(r), "N11 b: Keep DHCP Return succeeds");
+                Expect(r.Nic.Register == "both", "N11 b: the Keep DHCP Return left Both alone, got " + r.Nic.Register);
+                r.Keep.Checked = false;
+                SetList(r, B); Apply(r); Expect(Return(r), "N11 b: the later Keep off Return succeeds");
+                Expect(r.Nic.Register == "both", "N11 b: a later Keep off Return still keeps Both (saved value was dropped), got " + r.Nic.Register);
+                ExpectBackToDhcp(r, "N11 b: Return");
+
+                // ---- T1: the first saved DNS registration is kept across two Applies with DNS.
+                r = NewRig("t1");
+                r.Nic.Register = "both";
+                SetList(r, "10.10.10.98/24", "172.16.77.5/24");
+                SetGateway(r, "10.10.10.98/24", "10.10.10.1", "10.10.10.1");
+                Apply(r);
+                Expect(r.Nic.Register == "none", "T1: first Apply with DNS set register=none");
+                Apply(r);
+                Expect(Return(r), "T1: Return succeeds");
+                Expect(r.Nic.Register == "both", "T1: Return restores the original (both), not the none the second Apply saw, got " + r.Nic.Register);
+
+                // ---- X1: a static-path Return whose batch fails keeps the saved DNS value and the record.
+                r = NewRig("x1-static");
+                r.Keep.Checked = false; r.Nic.Register = "both";
+                SetList(r, "10.10.10.98/24", "172.16.77.5/24");
+                SetGateway(r, "10.10.10.98/24", "10.10.10.1", "10.10.10.1");
+                Expect(Apply(r) && !r.Nic.Dhcp && r.Nic.Register == "none", "X1 static Apply with gateway + DNS (register=" + r.Nic.Register + ")");
+                string dnsFile = (string)T.GetMethod("DnsRegisterPath", F).Invoke(r.Form, new object[] { FakeAdapter.Guid });
+                Expect(File.Exists(dnsFile), "X1 the original DNS registration is saved after Apply");
+                r.Nic.FailBatch = true;
+                Expect(!Return(r), "X1 Return whose batch fails reports failure");
+                Expect(File.Exists(dnsFile), "X1 a failed Return keeps the saved DNS registration");
+                Expect(!ConsoleText(r).Contains("Back to DHCP - verifying:"), "X1 a failed Return does not print 'Back to DHCP - verifying:'");
+                Expect(!r.Nic.Dhcp && r.Nic.Register == "none", "X1 a failed Return changed nothing");
+                r.Nic.FailBatch = false;
+                Expect(Return(r), "X1 the next Return succeeds");
+                Expect(r.Nic.Register == "both" && r.Nic.Dns.Count == 0, "X1 the next Return restores registration (both), got " + r.Nic.Register);
+                Expect(!File.Exists(dnsFile), "X1 the saved DNS registration is removed after the successful Return");
+                r = NewRig("x1-record");
+                SetList(r, A); Apply(r); r.Nic.Dhcp = false;
+                r.Nic.FailBatch = true;
+                Expect(!Return(r), "X1 record: a failed static-path Return reports failure");
+                Expect(File.Exists(RecordFile(r)), "X1 record: a failed Return keeps the Keep DHCP record");
+                r.Nic.FailBatch = false;
+                Expect(Return(r), "X1 record: the next Return succeeds");
+                ExpectBackToDhcp(r, "X1 record: next Return");
+
+                // ---- X2: an Apply whose batch fails must not lose track of the old addresses.
+                r = NewRig("x2");
+                SetList(r, A); Expect(Apply(r), "X2 apply A");
+                r.Nic.FailBatch = true;
+                SetList(r, B); Expect(!Apply(r), "X2 apply B with a failing batch reports failure");
+                r.Nic.FailBatch = false;
+                Expect(Set(r.Nic.Manual) == Set(A), "X2 the failed Apply left A on the adapter (" + Set(r.Nic.Manual) + ")");
+                Expect(Return(r), "X2 Return succeeds");
+                ExpectBackToDhcp(r, "X2 A, failed B, Return");
+
+                // ---- X3: an address the user set by hand before Apply is not IPbind's to delete.
+                r = NewRig("x3");
+                r.Nic.Coexist = true; r.Nic.Manual.Add("10.99.9.9/24");
+                SetList(r, "10.99.9.9/24", "10.10.10.98/24");
+                Expect(Apply(r), "X3 Apply with a pre-set address in the list");
+                Expect(Recorded(r) == Set("10.10.10.98/24"), "X3 the record holds only what IPbind added (" + Recorded(r) + ")");
+                Expect(ConsoleText(r).Contains("10.99.9.9/24 was already on the adapter"), "X3 an INFO line says the pre-set address is left as is");
+                Expect(Return(r), "X3 Return succeeds");
+                Expect(Set(r.Nic.Manual) == Set("10.99.9.9/24"), "X3 the pre-set address is still there after Return (" + Set(r.Nic.Manual) + ")");
+
+                // ---- X4: Return with no record still restores DNS when IPbind saved the original.
+                r = NewRig("x4");
+                r.Nic.Register = "both";
+                SetList(r, "10.10.10.98/24", "172.16.77.5/24");
+                SetGateway(r, "10.10.10.98/24", "10.10.10.1", "10.10.10.1");
+                Apply(r);
+                File.Delete(RecordFile(r));
+                Expect(Return(r), "X4 Return without a record succeeds");
+                Expect(r.Nic.Dns.Count == 0 && r.Nic.Register == "both", "X4 DNS back to automatic and registration both (dns=" + r.Nic.Dns.Count + ", register=" + r.Nic.Register + ")");
+                Expect(r.Nic.Manual.Count == 0, "X4 the listed addresses are gone (" + Set(r.Nic.Manual) + ")");
+
+                // ---- X5: a cut-off record (no closing dns= line) is not trusted.
+                r = NewRig("x5");
+                File.WriteAllLines(RecordFile(r), new string[] { "mode=keepdhcp", "address=10.10.10.98/24" });
+                r.Nic.Coexist = true; r.Nic.Manual.Add("10.10.10.98/24");
+                SetList(r, "10.10.10.98/24");
+                Expect(Return(r), "X5 Return with a cut-off record succeeds");
+                Expect(ConsoleText(r).Contains("No record of what IPbind added"), "X5 a cut-off record is treated as no record (WARN)");
+                Expect(r.Nic.Manual.Count == 0, "X5 the listed address is removed through the fallback (" + Set(r.Nic.Manual) + ")");
 
                 // ---- B3: a stale record (addresses already gone) gives zero "Element not found".
                 r = NewRig("b3");
