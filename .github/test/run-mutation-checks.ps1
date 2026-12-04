@@ -31,9 +31,9 @@ function Run-TestOn([string]$d, [string]$test, [string]$chan, [string]$source) {
   Copy-Item (Join-Path $root "Version-$chan-test.cs") $d
   Copy-Item (Join-Path $root ".github\test\$test.cs") $d
   $exe = Join-Path $d 'mutant.exe'
-  $null = & $csc /nologo /target:exe "/out:$exe" "/main:IPbindTest.$test" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+  $cscOut = & $csc /nologo /target:exe "/out:$exe" "/main:IPbindTest.$test" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
     (Join-Path $d 'IPbind.cs') (Join-Path $d "Version-$chan-test.cs") (Join-Path $d "$test.cs") (Join-Path $root '.github\test\TestScratch.cs') 2>&1
-  if ($LASTEXITCODE -ne 0) { return @{ Compiled = $false; Code = $null; Fails = @() } }
+  if ($LASTEXITCODE -ne 0) { $cscOut | ForEach-Object { Write-Host "  $_" }; return @{ Compiled = $false; Code = $null; Fails = @() } }
   Push-Location $d
   # A crashing mutant writes to stderr; with 'Stop' PowerShell 5.1 would turn that into
   # a terminating error and end the whole run, so read the output with 'Continue'.
@@ -60,7 +60,9 @@ function Ensure-Control([string]$test, [string]$chan) {
 # A mutant counts as killed only when the test exits 1 with at least one of its own
 # FAIL lines (an assertion), never for a crash or any other nonzero exit.
 function Test-Mutant([string]$name, [string]$test, [string]$chan, [string]$mutated) {
-  $d = Join-Path $work ($name -replace '[^A-Za-z0-9]+', '-')
+  # 2.3.163: beta and prod of the same mutant used to share one folder (name only),
+  # so csc CS0016-failed the second channel when mutant.exe was still open.
+  $d = Join-Path $work (($name -replace '[^A-Za-z0-9]+', '-') + '-' + $chan)
   return Run-TestOn $d $test $chan $mutated
 }
 
