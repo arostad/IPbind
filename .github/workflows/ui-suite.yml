@@ -412,3 +412,40 @@ jobs:
           path: shots/
           retention-days: 1
           if-no-files-found: warn
+
+  # 2.3.163 (R1, R8, R9, R10): the real silent installer, plus mutant installers that
+  # must each fail their named check. Beta channel, independent of prepare.
+  installer-choices:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      IPBIND_SKIP_UPDATE_PING: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Skip update pings in CI
+        shell: pwsh
+        run: |
+          foreach ($n in 'IPbind Beta', 'IPbind') {
+            $d = Join-Path $env:APPDATA $n
+            New-Item -ItemType Directory -Force $d | Out-Null
+            Set-Content (Join-Path $d 'update-check.txt') 'manual'
+          }
+      - name: Build IPbind Beta exe
+        shell: pwsh
+        run: |
+          Remove-Item -ErrorAction SilentlyContinue .\IPbind.exe
+          powershell -ExecutionPolicy Bypass -File .\Build-Exe.ps1 -Channel beta
+          if (-not (Test-Path .\IPbind.exe)) { throw 'Build-Exe.ps1 did not produce IPbind.exe' }
+      - name: Installer choices and mutants
+        shell: pwsh
+        run: |
+          choco install innosetup --version 6.7.1 --yes --no-progress | Out-Null
+          powershell -ExecutionPolicy Bypass -File .\.github\test\run-installer-choices-mutants.ps1 -ExePath .\IPbind.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ui-shots-installer-choices
+          path: choices-out/
+          retention-days: 1
+          if-no-files-found: warn
