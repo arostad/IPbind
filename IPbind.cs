@@ -8107,10 +8107,18 @@ namespace IPbind
             }
         }
 
+        // 2.3.163 (security review item 8): start Windows tools by their full System32
+        // path, never by bare name, so a netsh.exe or ipconfig.exe planted in the
+        // working folder or on PATH is never run elevated.
+        internal static string SysExe(string name)
+        {
+            return Path.Combine(Environment.SystemDirectory, name + ".exe");
+        }
+
         int Netsh(string args, out string output)
         {
             if (TestHost != null) { output = TestHost.Netsh(args); return 0; }
-            return RunProc("netsh", args, out output);
+            return RunProc(SysExe("netsh"), args, out output);
         }
 
         bool ValidateAdapterAlias(string alias)
@@ -8781,7 +8789,7 @@ namespace IPbind
             {
                 PrivateFile.WriteAllText(
                     script, string.Join("\r\n", cmds.ToArray()) + "\r\n");
-                RunProc("netsh", "-f \"" + script + "\"", out outp);
+                RunProc(SysExe("netsh"), "-f \"" + script + "\"", out outp);
             }
             catch (Exception ex) { outp = ex.Message; }
             finally { try { File.Delete(script); } catch { } }
@@ -9327,7 +9335,7 @@ namespace IPbind
             if (TestHost == null)
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo("ipconfig", "/renew \"" + alias + "\"");
+                ProcessStartInfo psi = new ProcessStartInfo(SysExe("ipconfig"), "/renew \"" + alias + "\"");
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 Process.Start(psi);

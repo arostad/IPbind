@@ -436,6 +436,7 @@ jobs:
           - New in ${VERSION}b: when IPbind is started by a different Windows account than the one that installed it (for example a standard user approving the admin prompt with an administrator's password), it no longer downloads and runs the one-time uninstaller repair, which used to add a second IPbind entry to that other account's installed apps.
           - New in ${VERSION}b: tests only, no change to what the app does: a deliberately broken copy of the code now counts as caught only when a test check fails on it (not when it simply crashes), and each test is first run on the real code to prove it passes there.
           - New in ${VERSION}b: release process only: the Beta release now uploads version.txt last, after the installer and its checksum, so the app can no longer see a new version before its installer exists. A Beta release also stops if the published version can't be read or the new number is not higher, and it now requires the mutation checks to pass.
+          - New in ${VERSION}b: IPbind now starts the Windows netsh and ipconfig tools by their full path in the Windows System32 folder, so a program with the same name in another folder can never be run in their place.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 

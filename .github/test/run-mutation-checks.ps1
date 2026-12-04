@@ -191,6 +191,8 @@ $m7e = Mutate $src '(remove it in Windows network settings).", "WARN");' '(remov
 Expect-Killed 'P2: unknown ownership is only INFO' 'ApplyRecordTest' 'beta' $m7e
 $m7f = Mutate $src 'else SaveRecord(info.Guid, new KeepRecord { Adapter = alias });' 'else DeleteRecord(info.Guid);' 'p4-no-empty-record'
 Expect-Killed 'P4: a Return that leaves addresses deletes the record' 'ApplyRecordTest' 'beta' $m7f
+$m8a = Mutate $src 'return Path.Combine(Environment.SystemDirectory, name + ".exe");' 'return name;' 'sysexe-bare'
+Expect-Killed 'Item 8: netsh/ipconfig started by bare name' 'ApplyRecordTest' 'beta' $m8a
 
 # 3h. 2.3.159 (gilfoyle N5): the update-test verdict script. check-update-verdict.ps1
 # must fail against each broken copy (a free-text search that turns a harmless line into a

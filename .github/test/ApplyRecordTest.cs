@@ -338,6 +338,15 @@ namespace IPbindTest
                 string[] C = { "10.99.3.2/24" };
 
                 // ---- B1: Keep DHCP on, apply A, apply B, edit to C, Return.
+                // ---- 2.3.163 (security item 8): netsh and ipconfig by full System32 path.
+                MethodInfo sysExe = T.GetMethod("SysExe", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                string sysNetsh = sysExe == null ? null : (string)sysExe.Invoke(null, new object[] { "netsh" });
+                string sysIpc = sysExe == null ? null : (string)sysExe.Invoke(null, new object[] { "ipconfig" });
+                Expect(sysNetsh != null && string.Equals(sysNetsh, Path.Combine(Environment.SystemDirectory, "netsh.exe"), StringComparison.OrdinalIgnoreCase) && Path.IsPathRooted(sysNetsh),
+                    "SysExe(netsh) is the full System32 path (" + sysNetsh + ")");
+                Expect(sysIpc != null && string.Equals(sysIpc, Path.Combine(Environment.SystemDirectory, "ipconfig.exe"), StringComparison.OrdinalIgnoreCase),
+                    "SysExe(ipconfig) is the full System32 path (" + sysIpc + ")");
+
                 Rig r = NewRig("b1-ab");
                 SetList(r, A); Expect(Apply(r), "B1 keep on: apply A succeeds"); ExpectRecordMatches(r, A, "B1 keep on after A");
                 SetList(r, B); Expect(Apply(r), "B1 keep on: apply B succeeds"); ExpectRecordMatches(r, B, "B1 keep on after B");

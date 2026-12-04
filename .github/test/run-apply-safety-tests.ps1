@@ -213,3 +213,9 @@ foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-pr
   & ".\$out"
   if ($LASTEXITCODE -ne 0) { throw "UpdatePingSkipTest ($($pair[0])) failed" }
 }
+
+# 2.3.163 (security item 8): netsh and ipconfig only by full System32 path.
+$srcText = Get-Content -Raw .\IPbind.cs
+$bare = [regex]::Matches($srcText, '(RunProc|ProcessStartInfo|Process\.Start)\(\s*"(netsh|ipconfig)(\.exe)?"')
+if ($bare.Count -gt 0) { throw "IPbind.cs starts netsh/ipconfig by bare name: $(($bare | ForEach-Object { $_.Value }) -join ', ')" }
+Write-Host 'PASS netsh/ipconfig are started by full System32 path'
