@@ -881,7 +881,7 @@ namespace IPbind
         const string BetaAppId = "{3E0BECC0-9CDB-47D6-BFFB-5A6B0DEEFC27}";
         // 2.3.163 (R3): test-only. When set, TryReadUninstallString reads
         // HKCU\<override>\{AppId}_is1 instead of the real Uninstall key.
-        internal static string UninstallKeyRootOverride;
+        internal static string UninstallKeyRootOverride { get; set; }
 
         public static void Run()
         {
