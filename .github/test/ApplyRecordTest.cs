@@ -63,6 +63,8 @@ namespace IPbindTest
         public readonly List<string> Dns = new List<string>();
         public string Register = "primary";
         public bool FailBatch;          // the batch never runs (netsh blocked, temp script not writable)
+        public int FailAfter = -1;      // 2.3.163: >= 0 runs only the first N commands, then stops (netsh killed mid-batch)
+        public string StopBefore;       // 2.3.163: stop the batch before the first command starting with this text
         public readonly HashSet<string> InUse = new HashSet<string>();
         public readonly List<string> Probed = new List<string>();
         public readonly List<string> Ran = new List<string>();
@@ -121,8 +123,12 @@ namespace IPbindTest
         {
             if (FailBatch) { Outputs.Add("boom"); return "boom"; }
             List<string> outp = new List<string>();
+            int n = 0;
             foreach (string c in cmds)
             {
+                if (FailAfter >= 0 && n >= FailAfter) break;
+                if (StopBefore != null && c.StartsWith(StopBefore)) break;
+                n++;
                 Ran.Add(c);
                 if (Arg(c, "name") != null && Arg(c, "name") != Alias) { outp.Add("The filename, directory name, or volume label syntax is incorrect."); continue; }
                 if (c.StartsWith("interface ipv4 set interface"))
@@ -139,8 +145,9 @@ namespace IPbindTest
                 {
                     string ip = Arg(c, "address"), mask = Arg(c, "mask");
                     if (ip == null) { string[] w = c.Split(' '); ip = w[w.Length - 2]; mask = w[w.Length - 1]; }
-                    if (Find(ip) >= 0) outp.Add("The object already exists.");
-                    else Manual.Add(ip + "/" + Prefix(mask));
+                    // 2.3.163: like Windows, an add that fails with "already exists" adds no gateway either.
+                    if (Find(ip) >= 0) { outp.Add("The object already exists."); continue; }
+                    Manual.Add(ip + "/" + Prefix(mask));
                     string gw = Arg(c, "gateway"); if (gw != null && !Gateways.Contains(gw)) Gateways.Add(gw);
                     if (!Coexist) Dhcp = false;
                 }
@@ -168,6 +175,13 @@ namespace IPbindTest
                     string r = Arg(c, "register"); if (r != null) Register = r;   // omitted = left as is (seen on Windows)
                 }
                 else if (c.StartsWith("interface ipv4 add dnsservers")) Dns.Add(Arg(c, "address"));
+                else if (c.StartsWith("interface ipv4 add route"))
+                {
+                    string nh = Arg(c, "nexthop");
+                    if (Arg(c, "interface") != Alias) outp.Add("Element not found.");
+                    else if (Gateways.Contains(nh)) outp.Add("The object already exists.");
+                    else Gateways.Add(nh);
+                }
                 else if (c.StartsWith("interface ipv4 delete route"))
                 {
                     string nh = Arg(c, "nexthop");
@@ -260,6 +274,20 @@ namespace IPbindTest
             foreach (string l in File.ReadAllLines(p)) if (l.StartsWith("address=")) a.Add(l.Substring(8));
             a.Sort(StringComparer.Ordinal);
             return string.Join(",", a.ToArray());
+        }
+
+        static string RecordedGateway(Rig r)
+        {
+            string p = RecordFile(r);
+            if (!File.Exists(p)) return "(no record)";
+            foreach (string l in File.ReadAllLines(p)) if (l.StartsWith("gateway=")) return l.Substring(8);
+            return "";
+        }
+
+        static bool RanAny(Rig r, string a, string b)
+        {
+            foreach (string c in r.Nic.Ran) if (c.Contains(a) && (b == null || c.Contains(b))) return true;
+            return false;
         }
 
         static string Set(IEnumerable<string> s) { List<string> l = new List<string>(s); l.Sort(StringComparer.Ordinal); return string.Join(",", l.ToArray()); }
@@ -477,6 +505,139 @@ namespace IPbindTest
                 Expect(Return(r), "X5 Return with a cut-off record succeeds");
                 Expect(ConsoleText(r).Contains("No record of what IPbind added"), "X5 a cut-off record is treated as no record (WARN)");
                 Expect(r.Nic.Manual.Count == 0, "X5 the listed address is removed through the fallback (" + Set(r.Nic.Manual) + ")");
+
+                // ==== 2.3.163 (P1-P4, gilfoyle's design). Undo info is dropped only after the adapter
+                // shows the change went through; only what this batch added (or the old record owned)
+                // is recorded; unknown ownership is warned about, not recorded.
+                string regFile;
+
+                // ---- P1: an Apply whose batch fails keeps the saved DNS registration.
+                r = NewRig("p1-failbatch");
+                r.Nic.Register = "both";
+                SetList(r, "10.10.10.98/24", "172.16.77.5/24");
+                SetGateway(r, "10.10.10.98/24", "10.10.10.1", "10.10.10.1");
+                Expect(Apply(r) && r.Nic.Register == "none", "P1 failbatch: gateway + DNS Apply set register=none (" + r.Nic.Register + ")");
+                regFile = (string)T.GetMethod("DnsRegisterPath", F).Invoke(r.Form, new object[] { FakeAdapter.Guid });
+                r.Gateway.Checked = false; r.Dns1.Text = "";
+                r.Nic.FailBatch = true;
+                Apply(r);   // the old addresses are still on, so the Apply itself may report success
+                Expect(File.Exists(regFile), "P1 failbatch: the saved DNS registration is kept (nothing proved the batch ran)");
+                Expect(r.Nic.Register == "none", "P1 failbatch: registration still none (" + r.Nic.Register + ")");
+                r.Nic.FailBatch = false;
+                Expect(Return(r), "P1 failbatch: Return succeeds");
+                Expect(r.Nic.Register == "both", "P1 failbatch: Return restores the original registration (both), got " + r.Nic.Register);
+                Expect(!File.Exists(regFile), "P1 failbatch: the saved DNS registration is gone after Return");
+                ExpectBackToDhcp(r, "P1 failbatch: Return");
+
+                // ---- P1: a batch that stops before its adds (old revert and DNS reset ran) proves nothing.
+                r = NewRig("p1-failafter");
+                r.Nic.Register = "both";
+                SetList(r, "10.10.10.98/24", "172.16.77.5/24");
+                SetGateway(r, "10.10.10.98/24", "10.10.10.1", "10.10.10.1");
+                Apply(r);
+                r.Gateway.Checked = false; r.Dns1.Text = "";
+                r.Nic.StopBefore = "interface ipv4 add address";
+                Apply(r);
+                r.Nic.StopBefore = null;
+                regFile = (string)T.GetMethod("DnsRegisterPath", F).Invoke(r.Form, new object[] { FakeAdapter.Guid });
+                Expect(File.Exists(regFile), "P1 failafter: the saved DNS registration is kept (the adds never ran)");
+                Expect(Return(r), "P1 failafter: Return succeeds");
+                Expect(r.Nic.Register == "both", "P1 failafter: Return leaves registration at the original (both), got " + r.Nic.Register);
+                ExpectBackToDhcp(r, "P1 failafter: Return");
+
+                // ---- P1b: a Static only Apply over a Keep DHCP record keeps the record until proven.
+                r = NewRig("p1b-static-failbatch");
+                SetList(r, A); Expect(Apply(r), "P1b Keep DHCP Apply A");
+                r.Keep.Checked = false; SetList(r, B);
+                r.Nic.FailBatch = true;
+                Expect(!Apply(r), "P1b Static only Apply B with a failing batch reports failure");
+                Expect(File.Exists(RecordFile(r)) && Recorded(r) == Set(A), "P1b the Keep DHCP record of A is kept (" + Recorded(r) + ")");
+                r.Nic.FailBatch = false;
+                Expect(Return(r), "P1b Return succeeds");
+                ExpectBackToDhcp(r, "P1b A, failed Static only B, Return");
+
+                // ---- P3: the gateway is on an address the user set by hand: add only a route, record only it.
+                r = NewRig("p3-held-addr-gw");
+                r.Nic.Coexist = true; r.Nic.Manual.Add("10.99.9.9/24");
+                SetList(r, "10.99.9.9/24", "10.10.10.98/24");
+                SetGateway(r, "10.99.9.9/24", "10.99.9.1", null);
+                Apply(r);
+                Expect(RanAny(r, "interface ipv4 add route prefix=0.0.0.0/0", "nexthop=10.99.9.1 metric="), "P3 held addr: a gateway route was added (add route ... metric=)");
+                Expect(!RanAny(r, "add address", "address=10.99.9.9 "), "P3 held addr: the user's address was not added again");
+                Expect(r.Nic.Gateways.Contains("10.99.9.1"), "P3 held addr: the gateway is on the adapter (" + string.Join(",", r.Nic.Gateways.ToArray()) + ")");
+                Expect(Recorded(r) == Set("10.10.10.98/24") && RecordedGateway(r) == "10.99.9.1", "P3 held addr: record = 10.10.10.98/24 + gateway 10.99.9.1 (" + Recorded(r) + " gw=" + RecordedGateway(r) + ")");
+                Expect(Return(r), "P3 held addr: Return succeeds");
+                Expect(Set(r.Nic.Manual) == Set("10.99.9.9/24") && r.Nic.Gateways.Count == 0, "P3 held addr: after Return only the user's address is left, no gateway (" + Set(r.Nic.Manual) + " gw=" + string.Join(",", r.Nic.Gateways.ToArray()) + ")");
+
+                // ---- P3: a gateway that is already on the adapter (not IPbind's) is left alone.
+                r = NewRig("p3-held-gw");
+                r.Nic.Coexist = true; r.Nic.Manual.Add("10.99.9.9/24"); r.Nic.Gateways.Add("10.99.9.1");
+                SetList(r, "10.99.9.9/24", "10.10.10.98/24");
+                SetGateway(r, "10.99.9.9/24", "10.99.9.1", null);
+                Apply(r);
+                Expect(!RanAny(r, "add route", null), "P3 held gw: no route added");
+                Expect(RecordedGateway(r) == "", "P3 held gw: the record has no gateway (" + RecordedGateway(r) + ")");
+                Expect(ConsoleText(r).Contains("gateway 10.99.9.1 was already on the adapter"), "P3 held gw: an INFO line says the gateway was already there");
+                Expect(Return(r), "P3 held gw: Return succeeds");
+                Expect(r.Nic.Gateways.Contains("10.99.9.1"), "P3 held gw: the user's gateway is still there after Return");
+
+                // ---- P3: the held-address gateway case twice, then Return.
+                r = NewRig("p3-twice");
+                r.Nic.Coexist = true; r.Nic.Manual.Add("10.99.9.9/24");
+                SetList(r, "10.99.9.9/24", "10.10.10.98/24");
+                SetGateway(r, "10.99.9.9/24", "10.99.9.1", null);
+                Apply(r); Apply(r);
+                Expect(r.Nic.Gateways.Contains("10.99.9.1") && Recorded(r) == Set("10.10.10.98/24") && RecordedGateway(r) == "10.99.9.1", "P3 twice: after two Applies gateway on, record = 10.10.10.98/24 + gw (" + Recorded(r) + " gw=" + RecordedGateway(r) + ")");
+                Expect(Return(r), "P3 twice: Return succeeds");
+                Expect(Set(r.Nic.Manual) == Set("10.99.9.9/24") && r.Nic.Gateways.Count == 0, "P3 twice: same end state (" + Set(r.Nic.Manual) + ")");
+                Expect(NoElementNotFound(r), "P3 twice: zero 'Element not found'");
+
+                // ---- P2: no record, listed addresses already on the adapter: WARN naming them.
+                r = NewRig("p2-warn");
+                r.Nic.Coexist = true; r.Nic.Manual.AddRange(A);
+                SetList(r, A);
+                Apply(r);
+                string p2 = ConsoleText(r);
+                Expect(p2.Contains("172.16.77.5/24 was already on the adapter") && p2.Contains("172.16.78.5/24 was already on the adapter") && p2.Contains("will not remove it"),
+                    "P2 Apply without a record warns, naming each address, that Return will not remove it");
+                Expect(Return(r), "P2 Return succeeds");
+                Expect(Set(r.Nic.Manual) == Set(A), "P2 Return left the addresses (" + Set(r.Nic.Manual) + ")");
+                Expect(Regex.IsMatch(ConsoleText(r), "Left 2 other static address\\(es\\) on '" + FakeAdapter.Alias + "' alone[^\\n]*: 172\\.16\\.77\\.5/24, 172\\.16\\.78\\.5/24"),
+                    "P2 Return's 'Left 2 other static address(es)' WARN names them");
+
+                // ---- P4: Return twice after a Return that left the user's address.
+                r = NewRig("p4-return-twice");
+                r.Nic.Coexist = true; r.Nic.Manual.Add("10.99.9.9/24");
+                SetList(r, "10.99.9.9/24", "10.10.10.98/24");
+                Apply(r);
+                Expect(Return(r), "P4 first Return succeeds");
+                Expect(Set(r.Nic.Manual) == Set("10.99.9.9/24"), "P4 first Return left only the user's address (" + Set(r.Nic.Manual) + ")");
+                Expect(File.Exists(RecordFile(r)) && Recorded(r) == "", "P4 an empty record is kept (" + Recorded(r) + ")");
+                Expect(Return(r), "P4 second Return succeeds");
+                Expect(Set(r.Nic.Manual) == Set("10.99.9.9/24"), "P4 second Return did not delete the user's address (" + Set(r.Nic.Manual) + ")");
+                Expect(File.Exists(RecordFile(r)) && Recorded(r) == "", "P4 the empty record is still there (" + Recorded(r) + ")");
+
+                // ---- compat: an empty record (2.3.163 P4) read by Apply and Return.
+                r = NewRig("compat-162-empty");
+                File.WriteAllLines(RecordFile(r), new string[] { "mode=keepdhcp", "adapter=" + FakeAdapter.Alias, "dns=0" });
+                r.Nic.Coexist = true; r.Nic.Manual.Add("10.99.9.9/24");
+                SetList(r, "10.99.9.9/24", "10.10.10.98/24");
+                Apply(r);
+                Expect(ConsoleText(r).Contains("10.99.9.9/24 was already on the adapter") && !ConsoleText(r).Contains("will not remove it"), "compat empty: the pre-set address gets the INFO line, not the WARN");
+                Expect(Return(r), "compat empty: Return succeeds");
+                Expect(Set(r.Nic.Manual) == Set("10.99.9.9/24"), "compat empty: Return removed only what was added (" + Set(r.Nic.Manual) + ")");
+                Expect(File.Exists(RecordFile(r)) && Recorded(r) == "", "compat empty: the empty record is kept after Return (" + Recorded(r) + ")");
+
+                // ---- compat: a record written by prod 2.3.148.
+                r = NewRig("compat-148");
+                File.WriteAllLines(RecordFile(r), new string[] {
+                    "# What IPbind added with Keep DHCP on. Return to DHCP removes exactly these.",
+                    "mode=keepdhcp", "adapter=" + FakeAdapter.Alias, "address=172.16.77.5/24", "address=172.16.78.5/24", "gateway=172.16.77.1", "dns=1" });
+                r.Nic.Coexist = true; r.Nic.Manual.AddRange(A); r.Nic.Gateways.Add("172.16.77.1"); r.Nic.Dns.Add("172.16.77.1"); r.Nic.Register = "none";
+                Expect(Return(r), "compat 148: Return succeeds");
+                ExpectBackToDhcp(r, "compat 148: Return");
+                Expect(r.Nic.Register == "none", "compat 148: registration left as is (nothing saved), got " + r.Nic.Register);
+                Expect(!ConsoleText(r).Contains("No record of what IPbind added"), "compat 148: the 148 record was read (no 'No record' warning)");
 
                 // ---- B3: a stale record (addresses already gone) gives zero "Element not found".
                 r = NewRig("b3");

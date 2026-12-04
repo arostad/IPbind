@@ -8489,6 +8489,14 @@ namespace IPbind
             return p;
         }
 
+        static bool AllOn(AdapterInfo a, List<string[]> list)
+        {
+            HashSet<string> on = new HashSet<string>(StringComparer.Ordinal);
+            foreach (UnicastIPAddressInformation ua in a.V4) on.Add(ua.Address.ToString());
+            foreach (string[] e in list) if (!on.Contains(e[0])) return false;
+            return true;
+        }
+
         static List<string[]> ManualOn(AdapterInfo info)
         {
             List<string[]> manual = new List<string[]>();
@@ -8842,15 +8850,20 @@ namespace IPbind
             HashSet<string> removing = new HashSet<string>();
             foreach (string[] e in undo.Addresses) removing.Add(e[0]);
             int others = 0;
+            List<string> otherNames = new List<string>();
             foreach (UnicastIPAddressInformation ua in info.V4)
-                if (ua.PrefixOrigin == PrefixOrigin.Manual && !removing.Contains(ua.Address.ToString())) others++;
+                if (ua.PrefixOrigin == PrefixOrigin.Manual && !removing.Contains(ua.Address.ToString()))
+                {
+                    others++;
+                    otherNames.Add(ua.Address + "/" + ua.PrefixLength);
+                }
 
             List<string> cmds = RevertCommands(alias, undo, SavedDnsRegister(info.Guid));
             if (others == 0)
                 cmds.Add("interface ipv4 set interface \"" + alias + "\" dhcpstaticipcoexistence=disabled");
             else
                 Log("  Left " + others + " other static address(es) on '" + alias +
-                    "' alone, so Keep DHCP stays on for it.", "WARN");
+                    "' alone, so Keep DHCP stays on for it: " + string.Join(", ", otherNames.ToArray()) + ".", "WARN");
 
             LogNetshOutput(RunNetshBatch(cmds));
             foreach (string[] e in undo.Addresses) Log("  - " + e[0] + "/" + e[1], "OK");
@@ -8871,7 +8884,10 @@ namespace IPbind
                     }
             if (ok)
             {
-                if (rec != null) DeleteRecord(info.Guid);
+                // 2.3.163 (P4): a Return that leaves other addresses keeps an empty record, so a
+                // second Return does nothing and a later Apply knows those addresses are not IPbind's.
+                if (others == 0) DeleteRecord(info.Guid);
+                else SaveRecord(info.Guid, new KeepRecord { Adapter = alias });
                 // 2.3.162 (N11): always drop the saved DNS registration here, not only when this
                 // undo changed DNS, so an older saved value can never be put back later.
                 ForgetDnsRegister(info.Guid);
@@ -9095,6 +9111,7 @@ namespace IPbind
             KeepRecord rec = null;
             HashSet<string> preHeld = new HashSet<string>(StringComparer.Ordinal);
             List<string[]> recEntries = new List<string[]>();
+            bool gwHeld = false, gwAsRoute = false;   // 2.3.163 (P3)
             if (keep)
             {
                 Log("Applying " + entries.Count + " static IP(s) to '" + alias + "' alongside DHCP (single batch)...");
@@ -9122,25 +9139,43 @@ namespace IPbind
                         if (ua.PrefixOrigin == PrefixOrigin.Manual && !oldIps.Contains(held) && !cleanedIps.Contains(held))
                             preHeld.Add(held);
                     }
+                // 2.3.163 (P3): a gateway already on the adapter that the old record does not own
+                // (the user's route, or DHCP's own router) is left alone and not recorded.
+                string oldGw = oldLiveForHeld != null ? oldLiveForHeld.Gateway : null;
+                gwHeld = gwPlan != null && info.Dhcp && info.Gateways.Contains(gwPlan.Gateway) && oldGw != gwPlan.Gateway;
                 foreach (string[] e in entries)
                 {
                     string ip = e[0];
-                    if (preHeld.Contains(ip) && !(gwPlan != null && ip == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString()))
+                    bool isGwEntry = gwPlan != null && ip == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString();
+                    if (preHeld.Contains(ip))
                     {
-                        Log("  " + ip + "/" + e[1] + " was already on the adapter; left as is and not recorded.", "INFO");
+                        // 2.3.163 (P2): name the adapter's own prefix; with no record, ownership is unknown, so warn.
+                        string heldPfx = e[1];
+                        foreach (UnicastIPAddressInformation ua in info.V4)
+                            if (ua.PrefixOrigin == PrefixOrigin.Manual && ua.Address.ToString() == ip) heldPfx = ua.PrefixLength.ToString();
+                        if (old != null)
+                            Log("  " + ip + "/" + heldPfx + " was already on the adapter; left as is and not recorded.", "INFO");
+                        else
+                            Log("  " + ip + "/" + heldPfx + " was already on the adapter; left as is and not recorded. IPbind has no record of an earlier Apply here, so if IPbind added it, Return to DHCP will not remove it (remove it in Windows network settings).", "WARN");
+                        // 2.3.163 (P3): the gateway's address is the user's: add only the gateway route.
+                        if (isGwEntry && !gwHeld)
+                        {
+                            cmds.Add("interface ipv4 add route prefix=0.0.0.0/0 interface=\"" + alias + "\" nexthop=" + gwPlan.Gateway + " metric=" + GatewayMetric);
+                            gwAsRoute = true;
+                        }
                         continue;
                     }
                     recEntries.Add(e);
                     string mask = MaskFromPrefix(int.Parse(e[1]));
                     string c = "interface ipv4 add address name=\"" + alias + "\" address=" + ip + " mask=" + mask;
-                    if (gwPlan != null && ip == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString())
+                    if (isGwEntry && !gwHeld)
                         c += " gateway=" + gwPlan.Gateway + " gwmetric=" + GatewayMetric;
                     cmds.Add(c);
                 }
                 rec = new KeepRecord();
                 rec.Adapter = alias;
                 rec.Addresses.AddRange(recEntries);
-                rec.Gateway = gwPlan != null ? gwPlan.Gateway : null;
+                rec.Gateway = (gwPlan != null && !gwHeld) ? gwPlan.Gateway : null;
                 rec.DnsChanged = gwPlan != null && gwPlan.Dns1 != null;
             }
             else
@@ -9189,22 +9224,20 @@ namespace IPbind
                     return false;
                 }
             }
-            else if (old != null) DeleteRecord(info.Guid);
+            // 2.3.163 (P1b): an old record is deleted only after the batch is proven (below).
             if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);
 
             string outp = RunNetshBatch(cmds);
-            // 2.3.162 (N11): this Apply sets no DNS and the DNS registration saved by an earlier
-            // Apply was just used (the undo above, or the switch back to DHCP). Drop it, so a
-            // later Return to DHCP cannot put it back over what the user has set since.
-            if (info != null && !(gwPlan != null && gwPlan.Dns1 != null) && ((old != null && old.DnsChanged) || (keep && !info.Dhcp))) ForgetDnsRegister(info.Guid);
 
-            foreach (string[] e in entries)
-                if (!preHeld.Contains(e[0]) || (gwPlan != null && e[0] == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString()))
-                    Log("  + " + e[0] + "/" + e[1], "OK");
+            foreach (string[] e in (keep ? recEntries : entries))
+                Log("  + " + e[0] + "/" + e[1], "OK");
             if (gwPlan != null)
             {
-                Log("  gateway " + gwPlan.Gateway + " (metric " + GatewayMetric + ") on " +
-                    gwPlan.Ip + "/" + gwPlan.Prefix, "OK");
+                if (gwHeld)
+                    Log("  gateway " + gwPlan.Gateway + " was already on the adapter; left as is and not recorded.", "INFO");
+                else
+                    Log("  gateway " + gwPlan.Gateway + " (metric " + GatewayMetric + ") on " +
+                        gwPlan.Ip + "/" + gwPlan.Prefix + (gwAsRoute ? " (as a route)" : ""), "OK");
                 if (gwPlan.Dns1 != null)
                     Log("  DNS " + gwPlan.Dns1 + (gwPlan.Dns2 != null ? ", " + gwPlan.Dns2 : ""), "OK");
                 else if (!keep)
@@ -9241,6 +9274,15 @@ namespace IPbind
             }
             else if (keep && ok)
                 Log("  DHCP is still on.", "OK");
+            // 2.3.163 (P1, P1b): undo information is dropped only once the adapter shows the batch
+            // ran: every address this batch adds (pre-held ones excluded) is present.
+            List<string[]> added = keep ? recEntries : entries;
+            bool proven = after != null && info != null && (!keep || after.Dhcp) && added.Count > 0 && AllOn(after, added);
+            if (proven && rec == null && old != null) DeleteRecord(info.Guid);
+            // 2.3.162 (N11), moved after the proof: this Apply sets no DNS and the DNS registration
+            // saved by an earlier Apply was used (the undo, or the switch back to DHCP). Drop it,
+            // unless the record still carries an old DNS change that the batch did not undo.
+            if (proven && !(gwPlan != null && gwPlan.Dns1 != null) && ((old != null && old.DnsChanged) || (keep && !info.Dhcp)) && !(rec != null && rec.DnsChanged)) ForgetDnsRegister(info.Guid);
             if (status != "Up") Log("Interface is not connected - addresses will activate once it comes up.", "WARN");
             return ok;
         }

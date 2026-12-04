@@ -97,7 +97,8 @@ foreach ($c in 'beta', 'prod') { Expect-Killed 'repair cap back to 5 minutes (bu
 
 # 3i. 2.3.161 (Andy, Test-LAN run on 2.3.160b): ApplyRecordTest drives Apply and
 # Return to DHCP against a fake adapter. Each 2.3.160 bug, put back, must fail it.
-$m4a = Mutate $src "            else if (old != null) DeleteRecord(info.Guid);`n            if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);" "            if (old != null) DeleteRecord(info.Guid);`n            if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);" 'record-deleted-after-save'
+# 2.3.163: the pre-batch delete is gone (P1b); B1's bad code deletes the old record before the batch again.
+$m4a = Mutate $src 'if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);' 'if (old != null) DeleteRecord(info.Guid); if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);' 'record-deleted-after-save'
 # 2.3.162: Apply now saves the record again after the batch (X2), so this mutant also deletes after that save.
 if ($m4a) { $m4a = Mutate $m4a "            if (rec != null && after != null) PruneCarried(rec, carried, after, info.Guid);`n" "            if (rec != null && after != null) PruneCarried(rec, carried, after, info.Guid);`n            if (old != null) DeleteRecord(info.Guid);`n" 'record-deleted-after-second-save' }
 Expect-Killed 'B1: a second Keep DHCP Apply deletes the record it just saved' 'ApplyRecordTest' 'beta' $m4a
@@ -115,7 +116,7 @@ Expect-Killed 'B4: an address already in use is applied anyway' 'ApplyRecordTest
 # without DNS leaves the value an earlier Apply saved.
 $m5a = Mutate $src "                ForgetDnsRegister(info.Guid);`n                Log(`"  DHCP stayed on the whole time.`", `"OK`");" "                if (undo.DnsChanged) ForgetDnsRegister(info.Guid);`n                Log(`"  DHCP stayed on the whole time.`", `"OK`");" 'forget-only-if-dns-changed'
 Expect-Killed 'N11: Keep DHCP Return keeps a saved DNS registration unless it changed DNS' 'ApplyRecordTest' 'beta' $m5a
-$m5b = Mutate $src 'if (info != null && !(gwPlan != null && gwPlan.Dns1 != null) && ((old != null && old.DnsChanged) || (keep && !info.Dhcp))) ForgetDnsRegister(info.Guid);' '' 'apply-keeps-saved-dns'
+$m5b = Mutate $src 'if (proven && !(gwPlan != null && gwPlan.Dns1 != null) && ((old != null && old.DnsChanged) || (keep && !info.Dhcp)) && !(rec != null && rec.DnsChanged)) ForgetDnsRegister(info.Guid);' '' 'apply-keeps-saved-dns'
 Expect-Killed 'N11: an Apply without DNS leaves the DNS registration an earlier Apply saved' 'ApplyRecordTest' 'beta' $m5b
 
 # 3k. 2.3.162 (gilfoyle's extra review of 161b): X1-X5 and T1, each put back, must fail ApplyRecordTest.
@@ -124,7 +125,7 @@ if ($m6a) { $m6a = Mutate $m6a "            // 2.3.162 (X1): the record and the 
 Expect-Killed 'X1: a failed static Return deletes the record and the saved DNS value' 'ApplyRecordTest' 'beta' $m6a
 $m6b = Mutate $src 'KeepRecord carried = rec != null ? AddOldLive(rec, old, info) : null;' 'KeepRecord carried = null;' 'x2-no-union'
 Expect-Killed 'X2: a failed Apply forgets the old addresses' 'ApplyRecordTest' 'beta' $m6b
-$m6c = Mutate $src 'if (preHeld.Contains(ip) && !(gwPlan != null' 'if (false && !(gwPlan != null' 'x3-no-preheld'
+$m6c = Mutate $src 'preHeld.Add(held);' '{ }' 'x3-no-preheld'
 Expect-Killed 'X3: Return deletes an address the user set by hand' 'ApplyRecordTest' 'beta' $m6c
 $m6d = Mutate $src 'undo.DnsChanged = SavedDnsRegister(info.Guid) != null;' '' 'x4-no-dns-undo'
 Expect-Killed 'X4: Return without a record leaves DNS changed' 'ApplyRecordTest' 'beta' $m6d
@@ -132,6 +133,20 @@ $m6e = Mutate $src 'return (sawMode && sawDns) ? r : null;' 'return r;' 'x5-trus
 Expect-Killed 'X5: a cut-off record is trusted' 'ApplyRecordTest' 'beta' $m6e
 $m6f = Mutate $src 'if (path == null || File.Exists(path)) return;' 'if (path == null) return;' 't1-no-first-original-guard'
 Expect-Killed 'T1: the first saved DNS registration is overwritten by a second Apply' 'ApplyRecordTest' 'beta' $m6f
+
+# 3l. 2.3.163 (P1-P4, gilfoyle's design): each fix put back must fail ApplyRecordTest.
+$m7a = Mutate $src 'bool proven = after != null &&' 'bool proven = true ||' 'p1-proven-always'
+Expect-Killed 'P1: undo information dropped without proof the batch ran' 'ApplyRecordTest' 'beta' $m7a
+$m7b = Mutate $src 'if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);' 'if (rec == null && old != null) DeleteRecord(info.Guid); if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);' 'p1b-delete-before-batch'
+Expect-Killed 'P1b: Static only Apply deletes the old Keep DHCP record before the batch' 'ApplyRecordTest' 'beta' $m7b
+$m7c = Mutate $src 'if (preHeld.Contains(ip))' 'if (preHeld.Contains(ip) && !(gwPlan != null && ip == gwPlan.Ip))' 'p3-gateway-exception'
+Expect-Killed "P3: the user's address that carries the gateway is recorded" 'ApplyRecordTest' 'beta' $m7c
+$m7d = Mutate $src 'gwHeld = gwPlan != null &&' 'gwHeld = false &&' 'p3-gwheld-never'
+Expect-Killed 'P3: a gateway already on the adapter is recorded' 'ApplyRecordTest' 'beta' $m7d
+$m7e = Mutate $src '(remove it in Windows network settings).", "WARN");' '(remove it in Windows network settings).", "INFO");' 'p2-info-not-warn'
+Expect-Killed 'P2: unknown ownership is only INFO' 'ApplyRecordTest' 'beta' $m7e
+$m7f = Mutate $src 'else SaveRecord(info.Guid, new KeepRecord { Adapter = alias });' 'else DeleteRecord(info.Guid);' 'p4-no-empty-record'
+Expect-Killed 'P4: a Return that leaves addresses deletes the record' 'ApplyRecordTest' 'beta' $m7f
 
 # 3h. 2.3.159 (gilfoyle N5): the update-test verdict script. check-update-verdict.ps1
 # must fail against each broken copy (a free-text search that turns a harmless line into a
