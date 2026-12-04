@@ -68,7 +68,11 @@ namespace IPbindTest
             Directory.CreateDirectory(inst);
             try
             {
-                string pending = Path.Combine(work, "pending-setup.exe");
+                // 2.3.163 (item 9): the helper only takes an updater-made name in the install folder, from an
+                // updater-made helper copy, and (this stand-in is unsigned) only with the test flag.
+                IPbind.UpdateChecker.HelperPathForChecks = Path.Combine(work, ".IPbind-update-helper-" + Guid.NewGuid().ToString("N") + ".exe");
+                Environment.SetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE", "1");
+                string pending = Path.Combine(inst, "IPbind-Installer-v2.3.163b-beta.exe." + Guid.NewGuid().ToString("N") + ".new");
                 File.Copy(self, pending, true);
                 string hash = Sha256(pending);
                 bool handled = IPbind.UpdateChecker.TryRunApplyUpdate(

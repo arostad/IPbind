@@ -1954,6 +1954,162 @@ namespace IPbind
             }
         }
 
+        // ---- 2.3.163 (security item 9): what the elevated update helper accepts ----
+        // The helper runs with the app's rights and gets its paths and hash on the
+        // command line, so a same-user process could start it with its own file.
+        // (a) the staged file must be a name the updater creates, in the install
+        // folder or the local update folder; (b) the helper must be the updater's own
+        // copy; (c) the staged file must carry a valid Authenticode signature from
+        // "CN=Andrew Rostad" (the same rule CI uses) before it is run or swapped in.
+        static readonly Regex PendingNameRegex = new Regex(
+            @"\A(IPbind\.exe|IPbind-Installer-v[0-9.]+b?(-beta)?\.exe)\.[0-9a-f]{32}\.new\z",
+            RegexOptions.CultureInvariant);
+        static readonly Regex HelperNameRegex = new Regex(
+            @"\A\.IPbind-update-helper-[0-9a-f]{32}\.exe\z", RegexOptions.CultureInvariant);
+        public const string RequiredSignerSubject = "CN=Andrew Rostad";
+        // Test seam only (tests compile this file in): the path the helper checks for rule (b).
+        internal static string HelperPathForChecks = null;
+
+        static bool SameFolder(string a, string b)
+        {
+            try
+            {
+                return string.Equals(
+                    Path.GetFullPath(a).TrimEnd('\\', '/'),
+                    Path.GetFullPath(b).TrimEnd('\\', '/'),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        // Rules (a) and (b). folder = the target's folder (exe update) or the install folder.
+        internal static void CheckHelperArguments(
+            string pending, string folder, string targetFileName, bool installer)
+        {
+            string pendingName = Path.GetFileName(pending);
+            if (!PendingNameRegex.IsMatch(pendingName)
+                || pendingName.StartsWith("IPbind-Installer-", StringComparison.Ordinal) != installer)
+                throw new InvalidOperationException("The update file name is not one the updater creates.");
+            string pendingFolder = Path.GetDirectoryName(pending);
+            if (!SameFolder(pendingFolder, folder) && !SameFolder(pendingFolder, LocalUpdateDirectory()))
+                throw new InvalidOperationException("The update file is not in the install folder or the update folder.");
+            if (!installer
+                && !string.Equals(targetFileName, "IPbind.exe", StringComparison.Ordinal)
+                && !string.Equals(targetFileName, "IPbind Beta.exe", StringComparison.Ordinal))
+                throw new InvalidOperationException("The update target is not an IPbind executable.");
+            string helperName = Path.GetFileName(HelperPathForChecks ?? Application.ExecutablePath);
+            if (!HelperNameRegex.IsMatch(helperName ?? ""))
+                throw new InvalidOperationException("The update helper is not the updater's own copy.");
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WinTrustFileInfo
+        {
+            public uint cbStruct;
+            [MarshalAs(UnmanagedType.LPWStr)] public string pcwszFilePath;
+            public IntPtr hFile;
+            public IntPtr pgKnownSubject;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WinTrustData
+        {
+            public uint cbStruct;
+            public IntPtr pPolicyCallbackData;
+            public IntPtr pSIPClientData;
+            public uint dwUIChoice;
+            public uint fdwRevocationChecks;
+            public uint dwUnionChoice;
+            public IntPtr pFile;
+            public uint dwStateAction;
+            public IntPtr hWVTStateData;
+            public IntPtr pwszURLReference;
+            public uint dwProvFlags;
+            public uint dwUIContext;
+            public IntPtr pSignatureSettings;
+        }
+
+        [DllImport("wintrust.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, IntPtr data);
+
+        // WinVerifyTrust (WINTRUST_ACTION_GENERIC_VERIFY_V2): 0 means a valid, trusted signature.
+        internal static int WinVerifyTrustFile(string path)
+        {
+            Guid action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+            WinTrustFileInfo file = new WinTrustFileInfo();
+            file.cbStruct = (uint)Marshal.SizeOf(typeof(WinTrustFileInfo));
+            file.pcwszFilePath = path;
+            IntPtr pFile = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WinTrustFileInfo)));
+            IntPtr pData = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WinTrustData)));
+            try
+            {
+                Marshal.StructureToPtr(file, pFile, false);
+                WinTrustData data = new WinTrustData();
+                data.cbStruct = (uint)Marshal.SizeOf(typeof(WinTrustData));
+                data.dwUIChoice = 2;            // WTD_UI_NONE
+                data.fdwRevocationChecks = 0;   // WTD_REVOKE_NONE (no network from the elevated helper)
+                data.dwUnionChoice = 1;         // WTD_CHOICE_FILE
+                data.pFile = pFile;
+                data.dwStateAction = 0;         // WTD_STATEACTION_IGNORE
+                data.dwProvFlags = 0x1000;      // WTD_CACHE_ONLY_URL_RETRIEVAL
+                Marshal.StructureToPtr(data, pData, false);
+                return WinVerifyTrust(new IntPtr(-1), ref action, pData);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pData);
+                Marshal.FreeHGlobal(pFile);
+            }
+        }
+
+        // Rule (c). Returns null when the file is validly signed by the required signer,
+        // else the reason.
+        internal static string SignatureProblem(string path)
+        {
+            int trust = WinVerifyTrustFile(path);
+            if (trust != 0)
+                return "its signature is missing or not valid (WinVerifyTrust 0x"
+                    + trust.ToString("X8") + ")";
+            string subject;
+            try
+            {
+                subject = new System.Security.Cryptography.X509Certificates.X509Certificate2(
+                    System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(path)).Subject;
+            }
+            catch (Exception ex) { return "its signer could not be read (" + ex.Message + ")"; }
+            if (subject.IndexOf(RequiredSignerSubject, StringComparison.Ordinal) < 0)
+                return "it is not signed by Andrew Rostad (signer: " + subject + ")";
+            return null;
+        }
+
+        // Test builds only: IPBIND_TEST_ALLOW_UNSIGNED_UPDATE=1 skips rule (c), and only
+        // when this exe is itself not validly signed. A released (signed) build never
+        // honors it, so it cannot be used to bypass the check.
+        static bool UnsignedTestSkipAllowed()
+        {
+            if (Environment.GetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE") != "1")
+                return false;
+            try { return WinVerifyTrustFile(Application.ExecutablePath) != 0; }
+            catch { return false; }
+        }
+
+        internal static void RequireSignedUpdate(string pending)
+        {
+            if (UnsignedTestSkipAllowed()) return;
+            string problem = SignatureProblem(pending);
+            if (problem != null)
+                throw new InvalidOperationException(
+                    "The downloaded update was refused: " + problem + ".");
+        }
+
+        internal static bool IsHelperCleanupTarget(string helperPath, string runningExePath)
+        {
+            string name = Path.GetFileName(helperPath);
+            if (!HelperNameRegex.IsMatch(name ?? "")) return false;
+            string folder = Path.GetDirectoryName(Path.GetFullPath(helperPath));
+            return SameFolder(folder, Path.GetDirectoryName(runningExePath))
+                || SameFolder(folder, LocalUpdateDirectory());
+        }
         static void ApplyUpdate(string[] args)
         {
             if (args.Length != 5)
@@ -1970,6 +2126,7 @@ namespace IPbind
                 throw new ArgumentException("The update helper arguments were invalid.");
             }
 
+            CheckHelperArguments(pending, Path.GetDirectoryName(target), Path.GetFileName(target), false);
             WaitForParent(parentPid);
 
             FileInfo downloaded = new FileInfo(pending);
@@ -1986,6 +2143,7 @@ namespace IPbind
                     "The downloaded update failed its integrity check.");
             }
 
+            RequireSignedUpdate(pending);
             ReplaceTarget(pending, target);
             if (!File.Exists(target))
                 throw new InvalidOperationException("The updated executable is missing.");
@@ -2022,6 +2180,7 @@ namespace IPbind
                 throw new ArgumentException("The update helper arguments were invalid.");
             }
 
+            CheckHelperArguments(pending, installDir, null, true);
             WaitForParent(parentPid);
 
             FileInfo downloaded = new FileInfo(pending);
@@ -2038,6 +2197,7 @@ namespace IPbind
                     "The downloaded update failed its integrity check.");
             }
 
+            RequireSignedUpdate(pending);
             ProcessStartInfo setup = new ProcessStartInfo();
             setup.FileName = pending;
             setup.Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART "
@@ -2148,6 +2308,9 @@ namespace IPbind
             catch { return; }
             if (string.Equals(
                 helperPath, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (!IsHelperCleanupTarget(helperPath, Application.ExecutablePath))
                 return;
 
             Thread cleanup = new Thread(delegate()

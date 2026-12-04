@@ -197,6 +197,28 @@ Expect-Killed 'P4: a Return that leaves addresses deletes the record' 'ApplyReco
 $m8a = Mutate $src 'return Path.Combine(Environment.SystemDirectory, name + ".exe");' 'return name;' 'sysexe-bare'
 Expect-Killed 'Item 8: netsh/ipconfig started by bare name' 'ApplyRecordTest' 'beta' $m8a
 
+# 3m. 2.3.163 (security item 9): the update helper hardening. The helper checks,
+# each put back, must fail UpdateHelperHardeningTest.
+$h1 = Mutate $src "            RequireSignedUpdate(pending);`n            ProcessStartInfo setup = new ProcessStartInfo();" "            ProcessStartInfo setup = new ProcessStartInfo();" 'h1-installer-unsigned-ok'
+Expect-Killed 'Item 9c: the installer update runs a pending file without checking its signature' 'UpdateHelperHardeningTest' 'beta' $h1
+$h2 = Mutate $src "            RequireSignedUpdate(pending);`n            ReplaceTarget(pending, target);" "            ReplaceTarget(pending, target);" 'h2-exe-unsigned-ok'
+Expect-Killed 'Item 9c: the exe update swaps in a pending file without checking its signature' 'UpdateHelperHardeningTest' 'beta' $h2
+$h3 = Mutate $src "            CheckHelperArguments(pending, installDir, null, true);`n" '' 'h3-installer-no-placement'
+Expect-Killed 'Item 9a: the installer update takes a staged file from any folder' 'UpdateHelperHardeningTest' 'beta' $h3
+$h3b = Mutate $src "            CheckHelperArguments(pending, Path.GetDirectoryName(target), Path.GetFileName(target), false);`n" '' 'h3b-exe-no-placement'
+Expect-Killed 'Item 9a: the exe update takes any target name' 'UpdateHelperHardeningTest' 'beta' $h3b
+$h4 = Mutate $src '@"\A(IPbind\.exe|IPbind-Installer-v[0-9.]+b?(-beta)?\.exe)\.[0-9a-f]{32}\.new\z"' '@"\A.*\z"' 'h4-any-pending-name'
+Expect-Killed 'Item 9a: any staged file name is accepted' 'UpdateHelperHardeningTest' 'beta' $h4
+$h5 = Mutate $src "            if (!IsHelperCleanupTarget(helperPath, Application.ExecutablePath))`n                return;`n" '' 'h5-cleanup-any-file'
+Expect-Killed 'Item 9d: --cleanup-update-helper deletes any file it is given' 'UpdateHelperHardeningTest' 'beta' $h5
+$h6 = Mutate $src 'if (subject.IndexOf(RequiredSignerSubject, StringComparison.Ordinal) < 0)' 'if (false)' 'h6-any-signer'
+Expect-Killed 'Item 9c: a valid signature from any signer is accepted' 'UpdateHelperHardeningTest' 'beta' $h6
+$h7 = Mutate $src 'if (trust != 0)' 'if (false)' 'h7-ignore-wvt'
+Expect-Killed 'Item 9c: the WinVerifyTrust result is ignored' 'UpdateHelperHardeningTest' 'beta' $h7
+$h8 = Mutate $src 'if (!HelperNameRegex.IsMatch(helperName ?? ""))' 'if (false)' 'h8-any-helper'
+Expect-Killed 'Item 9b: any exe may act as the update helper' 'UpdateHelperHardeningTest' 'beta' $h8
+$h9 = Mutate $src '&& !string.Equals(targetFileName, "IPbind Beta.exe", StringComparison.Ordinal))' '&& false)' 'h9-any-target'
+Expect-Killed 'Item 9a: any exe-update target name is accepted' 'UpdateHelperHardeningTest' 'beta' $h9
 # 3h. 2.3.159 (gilfoyle N5): the update-test verdict script. check-update-verdict.ps1
 # must fail against each broken copy (a free-text search that turns a harmless line into a
 # false FAIL, a verdict that can never fail, one that passes a cut-short log).
