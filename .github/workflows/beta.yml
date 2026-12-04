@@ -415,6 +415,7 @@ jobs:
           - New in ${VERSION}b: when the gateway is on an address you had already set by hand, IPbind now adds only the gateway route and records only that, so Return to DHCP no longer deletes your address. A gateway that was already on the adapter (yours, or the one DHCP gave you) is left alone and not recorded.
           - New in ${VERSION}b: if IPbind has no record of an earlier Apply and a listed address is already on the adapter, the console now warns, naming the address, that Return to DHCP will not remove it. Return's note about other static addresses it left alone now names them.
           - New in ${VERSION}b: a Return to DHCP that leaves your own addresses in place now keeps an empty record instead of none, so a second Return does nothing instead of deleting them.
+          - New in ${VERSION}b: when IPbind is started by a different Windows account than the one that installed it (for example a standard user approving the admin prompt with an administrator's password), it no longer downloads and runs the one-time uninstaller repair, which used to add a second IPbind entry to that other account's installed apps.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 

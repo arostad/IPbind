@@ -879,6 +879,9 @@ namespace IPbind
             @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{0}_is1";
         const string ProdAppId = "{A42A329A-EDE5-4D63-B2C7-92947FE79E14}";
         const string BetaAppId = "{3E0BECC0-9CDB-47D6-BFFB-5A6B0DEEFC27}";
+        // 2.3.163 (R3): test-only. When set, TryReadUninstallString reads
+        // HKCU\<override>\{AppId}_is1 instead of the real Uninstall key.
+        internal static string UninstallKeyRootOverride;
 
         public static void Run()
         {
@@ -921,6 +924,8 @@ namespace IPbind
             catch { return false; }
             string keyPath = string.Format(
                 UninstallKeyFormat, BuildInfo.IsBeta ? BetaAppId : ProdAppId);
+            if (!string.IsNullOrEmpty(UninstallKeyRootOverride))
+                keyPath = UninstallKeyRootOverride + "\\" + (BuildInfo.IsBeta ? BetaAppId : ProdAppId) + "_is1";
             try
             {
                 using (Microsoft.Win32.RegistryKey key =
@@ -1402,9 +1407,13 @@ namespace IPbind
         {
             if (!IsInstallerManaged(installDirectory)) return false;
             string uninstallString;
+            // 2.3.163 (R3): no matching key in THIS user's HKCU means another Windows
+            // user installed it, or the app runs elevated as a different admin (over-the-
+            // shoulder UAC). Never repair then: it would download and install a second
+            // copy of the installer under the wrong user's Apps & Features.
             if (!InstalledVersionSync.TryReadUninstallString(
                     installDirectory, out uninstallString))
-                return true;
+                return false;
             return !UninstallStringIsCurrent(uninstallString);
         }
 

@@ -53,6 +53,10 @@ foreach ($c in 'beta', 'prod') { Expect-Killed "refresh-crash old 2.3.153 Main o
 $m2 = Mutate $src 'if (!LaunchCheckEnabled(Path.Combine(settings, "update-check.txt")))' 'if (false && !LaunchCheckEnabled(Path.Combine(settings, "update-check.txt")))' 'gate-removed'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'refresh gate removed' 'UninstallerRefreshGateTest' $c $m2 }
 
+# 2b. 2.3.163 (R3): other-user / OTS-elevated runs must never repair.
+$mR3 = Mutate $src "installDirectory, out uninstallString))`n                return false;" "installDirectory, out uninstallString))`n                return true;" 'refresh-other-user'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'R3: other user (no HKCU key) triggers a repair' 'UpgradeUninstallerTest' $c $mR3 }
+
 # 3. UninstallerRefreshGateTest: the failure marker never read (L3).
 $m3 = Mutate $src 'if (File.Exists(failedFile)' 'if (false && File.Exists(failedFile)' 'marker-ignored'
 Expect-Killed 'refresh failure marker ignored' 'UninstallerRefreshGateTest' 'beta' $m3
