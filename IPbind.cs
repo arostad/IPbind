@@ -8394,6 +8394,7 @@ namespace IPbind
             try
             {
                 KeepRecord r = new KeepRecord();
+                bool sawMode = false, sawDns = false;
                 foreach (string raw in File.ReadAllLines(path))
                 {
                     string l = (raw ?? "").Trim();
@@ -8411,10 +8412,12 @@ namespace IPbind
                         uint g;
                         if (TryIPv4(v, out g) && IsUsableHost(g)) r.Gateway = IPv4Text(g);
                     }
-                    else if (k == "dns") r.DnsChanged = v == "1";
+                    else if (k == "dns") { r.DnsChanged = v == "1"; sawDns = true; }
                     else if (k == "adapter") r.Adapter = v;
+                    else if (k == "mode" && v == "keepdhcp") sawMode = true;
                 }
-                return r;
+                // 2.3.162 (X5): a record cut off mid-write has no closing dns= line; do not trust it.
+                return (sawMode && sawDns) ? r : null;
             }
             catch (Exception ex)
             {
@@ -8437,7 +8440,11 @@ namespace IPbind
                 foreach (string[] e in r.Addresses) lines.Add("address=" + e[0] + "/" + e[1]);
                 if (r.Gateway != null) lines.Add("gateway=" + r.Gateway);
                 lines.Add("dns=" + (r.DnsChanged ? "1" : "0"));
-                File.WriteAllLines(path, lines.ToArray());
+                // 2.3.162 (X5): write a temp file, then move it into place, so a crash or power
+                // loss never leaves a half-written record.
+                File.WriteAllLines(path + ".tmp", lines.ToArray());
+                if (File.Exists(path)) File.Replace(path + ".tmp", path, null);
+                else File.Move(path + ".tmp", path);
                 return true;
             }
             catch (Exception ex)
@@ -8480,6 +8487,57 @@ namespace IPbind
             foreach (string[] e in r.Addresses) if (on.Contains(e[0])) p.Addresses.Add(e);
             if (r.Gateway != null && info.Gateways.Contains(r.Gateway)) p.Gateway = r.Gateway;
             return p;
+        }
+
+        static List<string[]> ManualOn(AdapterInfo info)
+        {
+            List<string[]> manual = new List<string[]>();
+            if (info != null)
+                foreach (UnicastIPAddressInformation ua in info.V4)
+                    if (ua.PrefixOrigin == PrefixOrigin.Manual)
+                        manual.Add(new string[] { ua.Address.ToString(), ua.PrefixLength.ToString() });
+            return manual;
+        }
+
+        // 2.3.162 (X2): the old record's items still on the adapter go into the new record
+        // before the batch runs. Returns what was carried over from the old record.
+        static KeepRecord AddOldLive(KeepRecord rec, KeepRecord old, AdapterInfo info)
+        {
+            KeepRecord carried = new KeepRecord();
+            KeepRecord live = StillPresent(old, info);
+            if (live == null) return carried;
+            foreach (string[] e in live.Addresses)
+            {
+                bool have = false;
+                foreach (string[] x in rec.Addresses) if (x[0] == e[0]) have = true;
+                if (!have) { rec.Addresses.Add(e); carried.Addresses.Add(e); }
+            }
+            if (rec.Gateway == null && live.Gateway != null) { rec.Gateway = live.Gateway; carried.Gateway = live.Gateway; }
+            if (!rec.DnsChanged && live.DnsChanged) { rec.DnsChanged = true; carried.DnsChanged = true; }
+            return carried;
+        }
+
+        // After the batch: the carried-over items that are gone were reverted by the batch, so
+        // they leave the record; the ones still there stay (the batch did not revert them).
+        // New entries are never pruned. Saves again.
+        void PruneCarried(KeepRecord rec, KeepRecord carried, AdapterInfo after, string guid)
+        {
+            if (carried == null) return;
+            HashSet<string> on = new HashSet<string>(StringComparer.Ordinal);
+            foreach (UnicastIPAddressInformation ua in after.V4) on.Add(ua.Address.ToString());
+            bool survived = false;
+            foreach (string[] e in carried.Addresses)
+            {
+                if (on.Contains(e[0])) { survived = true; continue; }
+                rec.Addresses.RemoveAll(delegate (string[] x) { return x[0] == e[0]; });
+            }
+            if (carried.Gateway != null)
+            {
+                if (after.Gateways.Contains(carried.Gateway)) survived = true;
+                else rec.Gateway = null;
+            }
+            if (carried.DnsChanged && !survived) rec.DnsChanged = false;
+            SaveRecord(guid, rec);
         }
 
         // 2.3.161: DNS registration ("Register with which suffix") as it was before
@@ -8530,7 +8588,14 @@ namespace IPbind
             if (path == null || File.Exists(path)) return;
             string mode = ReadDnsRegister(guid);
             if (mode == null) return;
-            try { EnsureAppDir(); File.WriteAllText(path, mode); } catch { }
+            try
+            {
+                EnsureAppDir();
+                File.WriteAllText(path + ".tmp", mode);   // 2.3.162 (X5): temp file, then move
+                if (File.Exists(path)) File.Replace(path + ".tmp", path, null);
+                else File.Move(path + ".tmp", path);
+            }
+            catch { }
         }
 
         string SavedDnsRegister(string guid)
@@ -8768,6 +8833,9 @@ namespace IPbind
                     }
                     if (mine && !dhcpSide) undo.Gateway = IPv4Text(gw);
                 }
+                // 2.3.162 (X4): the saved DNS registration shows IPbind changed DNS on this
+                // adapter, so the lost record's DNS goes back to automatic too.
+                undo.DnsChanged = SavedDnsRegister(info.Guid) != null;
                 if (undo.Addresses.Count == 0) Log("  None of the listed addresses are on the interface.");
             }
 
@@ -8804,7 +8872,9 @@ namespace IPbind
             if (ok)
             {
                 if (rec != null) DeleteRecord(info.Guid);
-                if (undo.DnsChanged) ForgetDnsRegister(info.Guid);
+                // 2.3.162 (N11): always drop the saved DNS registration here, not only when this
+                // undo changed DNS, so an older saved value can never be put back later.
+                ForgetDnsRegister(info.Guid);
                 Log("  DHCP stayed on the whole time.", "OK");
             }
             return ok;
@@ -9023,6 +9093,8 @@ namespace IPbind
                 }
             }
             KeepRecord rec = null;
+            HashSet<string> preHeld = new HashSet<string>(StringComparer.Ordinal);
+            List<string[]> recEntries = new List<string[]>();
             if (keep)
             {
                 Log("Applying " + entries.Count + " static IP(s) to '" + alias + "' alongside DHCP (single batch)...");
@@ -9034,9 +9106,31 @@ namespace IPbind
                     cmds.Add(DnsToDhcp(alias, SavedDnsRegister(info.Guid)));
                 }
                 cmds.Add("interface ipv4 set interface \"" + alias + "\" dhcpstaticipcoexistence=enabled");
+                // 2.3.162 (X3): a manual address that was already on the adapter before this
+                // Apply, and that neither the old record nor the leftover-default cleanup covers,
+                // is the user's: leave it, and do not record it (Return would delete it).
+                HashSet<string> oldIps = new HashSet<string>(StringComparer.Ordinal);
+                KeepRecord oldLiveForHeld = StillPresent(old, info);
+                if (oldLiveForHeld != null) foreach (string[] e in oldLiveForHeld.Addresses) oldIps.Add(e[0]);
+                HashSet<string> cleanedIps = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string[] e in StaleDefaultAddresses(ManualOn(info), old != null ? old.Addresses : null)) cleanedIps.Add(e[0]);
+                // (Not when the adapter is static: the switch to DHCP above clears every manual address.)
+                if (info.Dhcp)
+                    foreach (UnicastIPAddressInformation ua in info.V4)
+                    {
+                        string held = ua.Address.ToString();
+                        if (ua.PrefixOrigin == PrefixOrigin.Manual && !oldIps.Contains(held) && !cleanedIps.Contains(held))
+                            preHeld.Add(held);
+                    }
                 foreach (string[] e in entries)
                 {
                     string ip = e[0];
+                    if (preHeld.Contains(ip) && !(gwPlan != null && ip == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString()))
+                    {
+                        Log("  " + ip + "/" + e[1] + " was already on the adapter; left as is and not recorded.", "INFO");
+                        continue;
+                    }
+                    recEntries.Add(e);
                     string mask = MaskFromPrefix(int.Parse(e[1]));
                     string c = "interface ipv4 add address name=\"" + alias + "\" address=" + ip + " mask=" + mask;
                     if (gwPlan != null && ip == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString())
@@ -9045,7 +9139,7 @@ namespace IPbind
                 }
                 rec = new KeepRecord();
                 rec.Adapter = alias;
-                rec.Addresses.AddRange(entries);
+                rec.Addresses.AddRange(recEntries);
                 rec.Gateway = gwPlan != null ? gwPlan.Gateway : null;
                 rec.DnsChanged = gwPlan != null && gwPlan.Dns1 != null;
             }
@@ -9084,6 +9178,9 @@ namespace IPbind
             // Without a record, Return to DHCP could not undo this Apply: stop instead.
             // 2.3.161: a saved record is never deleted again here (2.3.160 deleted the
             // record it had just saved whenever an older one existed).
+            // 2.3.162 (X2): the batch also reverts the old record. If it fails before that, the old
+            // addresses stay on the adapter, so the record keeps them until the batch has run.
+            KeepRecord carried = rec != null ? AddOldLive(rec, old, info) : null;
             if (rec != null)
             {
                 if (!SaveRecord(info.Guid, rec))
@@ -9096,8 +9193,14 @@ namespace IPbind
             if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);
 
             string outp = RunNetshBatch(cmds);
+            // 2.3.162 (N11): this Apply sets no DNS and the DNS registration saved by an earlier
+            // Apply was just used (the undo above, or the switch back to DHCP). Drop it, so a
+            // later Return to DHCP cannot put it back over what the user has set since.
+            if (info != null && !(gwPlan != null && gwPlan.Dns1 != null) && ((old != null && old.DnsChanged) || (keep && !info.Dhcp))) ForgetDnsRegister(info.Guid);
 
-            foreach (string[] e in entries) Log("  + " + e[0] + "/" + e[1], "OK");
+            foreach (string[] e in entries)
+                if (!preHeld.Contains(e[0]) || (gwPlan != null && e[0] == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString()))
+                    Log("  + " + e[0] + "/" + e[1], "OK");
             if (gwPlan != null)
             {
                 Log("  gateway " + gwPlan.Gateway + " (metric " + GatewayMetric + ") on " +
@@ -9126,6 +9229,7 @@ namespace IPbind
                     if (want.Contains(ua.Address.ToString())) found++;
                 if (gwPlan != null && after.Gateways.Contains(gwPlan.Gateway)) gwFound = true;
             }
+            if (rec != null && after != null) PruneCarried(rec, carried, after, info.Guid);
             if (gwPlan != null && !gwFound)
                 Log("Gateway " + gwPlan.Gateway + " is not showing on the interface yet.", "WARN");
             bool ok = found >= want.Count;
@@ -9163,8 +9267,7 @@ namespace IPbind
             if (coexist == CoexistState.Enabled)
                 cmds.Add("interface ipv4 set interface \"" + alias + "\" dhcpstaticipcoexistence=disabled");
             string outp = RunNetshBatch(cmds);
-            if (rec != null && info != null) DeleteRecord(info.Guid);
-            if (info != null) ForgetDnsRegister(info.Guid);
+            // 2.3.162 (X1): the record and the saved DNS value are deleted only once DHCP is confirmed (below).
 
             // Kick off a lease renewal but DON'T wait for it. The interface is already
             // configured for DHCP at this point; blocking on ipconfig /renew waits for the
@@ -9179,23 +9282,24 @@ namespace IPbind
                 Process.Start(psi);
             }
             catch { }
-            Log("  DHCP re-enabled, DNS reset. Lease will refresh in the background.");
-            Log("Back to DHCP - verifying:", "OK");
-            ShowCurrentConfig(alias);
 
             // Success = the interface is configured for DHCP. This is a config flag, set the
             // instant source=dhcp ran - it does not wait for a lease to be acquired.
-            bool dhcpOk = false;
-            try
+            // 2.3.162 (X1): read through GetAdapterInfo (the test seam) before the verifying line.
+            AdapterInfo afterReturn = GetAdapterInfo(alias);
+            bool dhcpOk = afterReturn != null && afterReturn.Dhcp;
+            if (dhcpOk)
             {
-                foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
-                {
-                    if (ni.Name != alias) continue;
-                    IPv4InterfaceProperties p4 = ni.GetIPProperties().GetIPv4Properties();
-                    if (p4 != null && p4.IsDhcpEnabled) dhcpOk = true;
-                }
+                Log("  DHCP re-enabled, DNS reset. Lease will refresh in the background.");
+                Log("Back to DHCP - verifying:", "OK");
             }
-            catch { }
+            else Log("Return to DHCP did not finish. Checking the interface:", "WARN");
+            ShowCurrentConfig(alias);
+            if (dhcpOk && info != null)
+            {
+                if (rec != null) DeleteRecord(info.Guid);
+                ForgetDnsRegister(info.Guid);
+            }
             if (!dhcpOk) Log("DHCP does not appear to be enabled on the interface.", "WARN");
             else if (TestHost == null) StartLeaseWatch(alias);
             return dhcpOk;
