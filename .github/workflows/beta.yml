@@ -110,6 +110,23 @@ jobs:
           $version = Get-Content -Raw .\version.txt
           if (-not (Test-Path ".\dist\IPbind-Installer-v$version-beta.exe")) { throw "Missing dist\IPbind-Installer-v$version-beta.exe" }
 
+      # 2.3.163 (R4): the Beta publish needs this job, so a surviving mutant now
+      # stops the Beta release (before, only the separate Build workflow went red).
+      - name: Mutation checks (tests must fail on known-bad code)
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File .\.github\test\run-mutation-checks.ps1
+
+      # 2.3.163 (R6): the version gate refuses the same or a lower version.
+      - name: Beta version gate self-test
+        shell: pwsh
+        run: |
+          $cases = @(@('2.3.161b', '2.3.160', 1), @('2.3.161', '2.3.161', 1), @('2.3.161b', '2.3.161', 1), @('2.3.161b', '2.3.162', 0), @('2.3.99', '2.3.100', 0), @('garbage', '2.3.162', 1))
+          foreach ($c in $cases) {
+            powershell -NoProfile -File .\.github\test\beta-version-gate.ps1 -Published $c[0] -Version $c[1] | Out-Null
+            if ($LASTEXITCODE -ne $c[2]) { throw "gate published=$($c[0]) version=$($c[1]) exit $LASTEXITCODE, want $($c[2])" }
+          }
+          Write-Host 'Beta version gate self-test PASS'
+
       - name: Upload unsigned intermediate
         uses: actions/upload-artifact@v4
         with:
@@ -162,13 +179,13 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'pub-beta'
           New-Item -ItemType Directory -Force $dir | Out-Null
           gh release download beta -R $repo --pattern version.txt --dir $dir --clobber 2>$null
-          if ($LASTEXITCODE -ne 0) { Write-Host 'Beta release has no version.txt.'; exit 0 }
-          # Published text may carry the b (2.3.153+) or not (2.3.152 and older).
+          # 2.3.163 (R6): fail closed. A release that exists but whose version.txt
+          # cannot be read stops the run (it used to pass), and the new version
+          # must be higher than the published one (a lower one used to publish).
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the published beta version.txt; refusing to sign.' }
           $published = (Get-Content -Raw (Join-Path $dir 'version.txt')).Trim()
-          if ($published -match 'b$') { $published = $published.Substring(0, $published.Length - 1) }
-          if ($published -eq $env:VERSION) {
-            throw "Beta $env:VERSION is already on the beta release. Bump the version; never republish."
-          }
+          powershell -NoProfile -File .\.github\test\beta-version-gate.ps1 -Published $published -Version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw "Beta $env:VERSION is not higher than the published $published." }
 
       - name: Azure login (OIDC)
         uses: azure/login@v3
@@ -366,13 +383,14 @@ jobs:
           # Publish-job only: never republish a version that is already on the
           # beta release (different contents under the same number). This is
           # not run on PRs, where a previously shipped version would trip it.
+          # 2.3.163 (R6): fail closed (an unreadable version.txt stops the publish)
+          # and the new version must be higher than the published one.
           if gh release view beta -R "$REPO" >/dev/null 2>&1; then
-            if gh release download beta -R "$REPO" --pattern version.txt --dir /tmp/pub-beta >/dev/null 2>&1; then
-              PUB="$(tr -d '\r\n' < /tmp/pub-beta/version.txt)"
-              if [[ "${PUB%b}" == "$VERSION" ]]; then
-                echo "::error::Beta $VERSION is already on the beta release. Bump the version; never republish."
-                exit 1
-              fi
+            gh release download beta -R "$REPO" --pattern version.txt --dir /tmp/pub-beta --clobber >/dev/null 2>&1 || { echo "::error::could not read the published beta version.txt"; exit 1; }
+            PUB="$(tr -d '\r\n' < /tmp/pub-beta/version.txt)"; PUB="${PUB%b}"
+            if [[ "$(printf '%s\n%s\n' "$PUB" "$VERSION" | sort -V | tail -1)" != "$VERSION" || "$PUB" == "$VERSION" ]]; then
+              echo "::error::Beta $VERSION must be higher than the published $PUB. Bump the version; never republish or go back."
+              exit 1
             fi
           fi
           BASE="https://github.com/${REPO}/releases/download/beta"
@@ -417,6 +435,7 @@ jobs:
           - New in ${VERSION}b: a Return to DHCP that leaves your own addresses in place now keeps an empty record instead of none, so a second Return does nothing instead of deleting them.
           - New in ${VERSION}b: when IPbind is started by a different Windows account than the one that installed it (for example a standard user approving the admin prompt with an administrator's password), it no longer downloads and runs the one-time uninstaller repair, which used to add a second IPbind entry to that other account's installed apps.
           - New in ${VERSION}b: tests only, no change to what the app does: a deliberately broken copy of the code now counts as caught only when a test check fails on it (not when it simply crashes), and each test is first run on the real code to prove it passes there.
+          - New in ${VERSION}b: release process only: the Beta release now uploads version.txt last, after the installer and its checksum, so the app can no longer see a new version before its installer exists. A Beta release also stops if the published version can't be read or the new number is not higher, and it now requires the mutation checks to pass.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 
@@ -443,14 +462,16 @@ jobs:
               --title "IPbind Beta ${VERSION}b (pre-release)" --notes "$NOTES"
           fi
 
+          # 2.3.163 (R5): files first, version.txt last, so a client never reads
+          # a new version before its installer and checksum exist.
           gh release upload beta -R "$REPO" --clobber \
             release/IPbind.exe \
             release/IPbind.exe.sha256 \
-            release/version.txt \
             release/IPbind-Portable-beta.exe \
             release/IPbind-Portable-beta.exe.sha256 \
             "release/dist/${INSTALLER_B}" \
             "release/dist/${INSTALLER_B}.sha256"
+          gh release upload beta -R "$REPO" --clobber release/version.txt
 
           # Remove every other installer and version-b.txt (2.3.153: with
           # version-b.txt gone, Beta 2.3.152b falls back to the b version.txt).
