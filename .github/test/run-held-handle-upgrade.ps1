@@ -1,4 +1,4 @@
-﻿# 2.3.164 (C1, gilfoyle Critical; RC pass list item 3): a failed update must
+# 2.3.164 (C1, gilfoyle Critical; RC pass list item 3): a failed update must
 # never leave the machine without the app. On MateBookX (Dec 5 2026) the
 # 162b->163b update failed: Inno deleted the old exe, the MoveFile of the new
 # copy failed with code 5 (Access is denied; Bitdefender was holding and
@@ -10,16 +10,25 @@
 # (protected) ACL so Inno can delete it, while the install folder denies this
 # user DELETE on new files and Delete-child on the folder, so the MoveFile of
 # the temp copy fails with code 5.
-#   restore: the forced failure. Setup must exit non-zero and an exe with the
-#            original bytes must be present afterwards, with a log line.
-#   clean:   no fault. The upgrade must succeed and leave no backup file.
+#   restore: the forced failure. Setup must exit non-zero and the marked
+#            pre-upgrade exe (M2) must be present afterwards, with a log line.
+#   clean:   no fault. The upgrade must succeed, write the shipped exe (not
+#            the marked one), and leave no backup file.
+#   stale-clean: a leftover .update-backup with different bytes must not replace
+#            the exe on a successful upgrade, and the stale file must be removed.
+#   stale-abort: the same leftover must not replace the exe if Setup is aborted
+#            before a backup is made.
+#   backup-fail (M1): if the existing exe cannot be backed up, Setup must abort
+#            before replacing anything, and the marked exe must still be there.
 # Default install path unless -InstallDir is given (MateBookX local runs use a
 # scratch folder; unsigned local builds never go to the default path there).
+# The install-folder ACL is always put back in a finally block; if that restore
+# fails, this test FAILs so no runner is left with a broken folder.
 param(
   [Parameter(Mandatory = $true)][string]$Installer,
   [string]$InstallDir = '',
   [ValidateSet('prod', 'beta')][string]$Channel = 'prod',
-  [string[]]$Cases = @('restore', 'clean'),
+  [string[]]$Cases = @('restore', 'clean', 'stale-clean', 'stale-abort', 'backup-fail'),
   [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -40,6 +49,7 @@ $Installer = (Resolve-Path $Installer).Path
 $log = $null
 if ($Out) { New-Item -ItemType Directory -Force $Out | Out-Null; $log = Join-Path $Out 'held-handle-upgrade.txt' }
 $script:failures = @()
+$script:faultSet = $false
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
 
 function L([string]$s) {
@@ -51,11 +61,11 @@ function Check([bool]$ok, [string]$what) {
   if ($ok) { L "PASS: $what" } else { L "FAIL: $what"; $script:failures += $what }
 }
 function Sha([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
-function Run-Setup([string]$name) {
+function Run-Setup([string]$name, [string]$extra = '') {
   $setupLog = Join-Path $Work "$name.log"
-  $argLine = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=`"autoupdatecheck`" /DIR=`"$InstallDir`" /LOG=`"$setupLog`""
+  $argLine = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=`"autoupdatecheck`" /DIR=`"$InstallDir`" /LOG=`"$setupLog`" $extra"
   L "setup ($name): $argLine"
-  $p = Start-Process -FilePath $Installer -ArgumentList $argLine -PassThru
+  $p = Start-Process -FilePath $Installer -ArgumentList $argLine.Trim() -PassThru
   $null = $p.Handle
   if (-not $p.WaitForExit(180000)) { L "setup ($name) still running after 180s"; Stop-Process -Id $p.Id -Force; throw "setup $name hung" }
   $p.WaitForExit()
@@ -63,10 +73,9 @@ function Run-Setup([string]$name) {
 }
 function Show-SetupLog([string]$path) {
   if (-not (Test-Path $path)) { L "  (no setup log at $path)"; return }
-  Get-Content $path | Where-Object { $_ -match 'IPbind:|code 5|MoveFile|Rolling back|Abort|Installation process succeeded|Exit code' } | ForEach-Object { L "  setup log: $_" }
+  Get-Content $path | Where-Object { $_ -match 'IPbind:|code 5|MoveFile|Rolling back|Abort|Installation process succeeded|Exit code|test abort' } | ForEach-Object { L "  setup log: $_" }
 }
 function Set-Fault {
-  # Old exe: own protected ACL (inheritance off, explicit full control), so Inno can still delete it.
   $fa = (Get-Item -LiteralPath $Exe -Force).GetAccessControl('Access')
   $fa.SetAccessRuleProtection($true, $true)
   (Get-Item -LiteralPath $Exe -Force).SetAccessControl($fa)
@@ -77,19 +86,65 @@ function Set-Fault {
   $da.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($me, 'DeleteSubdirectoriesAndFiles', 'None', 'None', 'Deny')))
   $da.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($me, 'Delete', 'ObjectInherit', 'InheritOnly', 'Deny')))
   (Get-Item -LiteralPath $InstallDir -Force).SetAccessControl($da)
+  $script:faultSet = $true
   L 'fault set: new files in the install folder cannot be renamed or deleted by this user; the old exe can'
 }
 function Clear-Fault {
-  $da = (Get-Item -LiteralPath $InstallDir -Force).GetAccessControl('Access')
-  foreach ($r in @($da.Access | Where-Object { $_.AccessControlType -eq 'Deny' -and -not $_.IsInherited })) { [void]$da.RemoveAccessRuleSpecific($r) }
-  (Get-Item -LiteralPath $InstallDir -Force).SetAccessControl($da)
-  Get-ChildItem -LiteralPath $InstallDir -Force -File | ForEach-Object {
-    $a = (Get-Item -LiteralPath $_.FullName -Force).GetAccessControl('Access')
-    foreach ($r in @($a.Access | Where-Object { $_.AccessControlType -eq 'Deny' -and -not $_.IsInherited })) { [void]$a.RemoveAccessRuleSpecific($r) }
-    $a.SetAccessRuleProtection($false, $false)
-    (Get-Item -LiteralPath $_.FullName -Force).SetAccessControl($a)
+  if (-not (Test-Path -LiteralPath $InstallDir)) {
+    $script:faultSet = $false
+    L 'fault cleared (install dir gone)'
+    return $true
   }
-  L 'fault cleared'
+  try {
+    $da = (Get-Item -LiteralPath $InstallDir -Force).GetAccessControl('Access')
+    foreach ($r in @($da.Access | Where-Object { $_.AccessControlType -eq 'Deny' -and -not $_.IsInherited })) { [void]$da.RemoveAccessRuleSpecific($r) }
+    (Get-Item -LiteralPath $InstallDir -Force).SetAccessControl($da)
+    Get-ChildItem -LiteralPath $InstallDir -Force -File -ErrorAction SilentlyContinue | ForEach-Object {
+      $a = (Get-Item -LiteralPath $_.FullName -Force).GetAccessControl('Access')
+      foreach ($r in @($a.Access | Where-Object { $_.AccessControlType -eq 'Deny' -and -not $_.IsInherited })) { [void]$a.RemoveAccessRuleSpecific($r) }
+      $a.SetAccessRuleProtection($false, $false)
+      (Get-Item -LiteralPath $_.FullName -Force).SetAccessControl($a)
+    }
+    $left = @(((Get-Item -LiteralPath $InstallDir -Force).GetAccessControl('Access')).Access | Where-Object { $_.AccessControlType -eq 'Deny' -and -not $_.IsInherited })
+    if ($left.Count -gt 0) { throw "deny ACE(s) still on the install folder" }
+    $script:faultSet = $false
+    L 'fault cleared'
+    return $true
+  } catch {
+    L "ACL restore failed: $($_.Exception.Message)"
+    return $false
+  }
+}
+function Restore-AclFinally([string]$why) {
+  if (-not $script:faultSet) { return }
+  if (-not (Clear-Fault)) { Check $false $why }
+}
+function Add-ExeMarker {
+  $before = Sha $Exe
+  $bytes = [Text.Encoding]::ASCII.GetBytes("`r`nIPBIND-C1-MARKER")
+  $ok = $false
+  foreach ($i in 1..10) {
+    try {
+      $fs = [IO.File]::Open($Exe, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::None)
+      try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+      $ok = $true
+      break
+    } catch {
+      L "marker append attempt ${i}: $($_.Exception.Message)"
+      Start-Sleep -Milliseconds 300
+    }
+  }
+  if (-not $ok) { throw "could not append the marker to $Exe" }
+  $sha = Sha $Exe
+  if ($sha -eq $before) { throw 'appending the marker did not change the exe hash' }
+  L "marked installed exe sha=$sha"
+  return $sha
+}
+function New-StaleBackup {
+  Set-Content -LiteralPath $Backup -Value ('STALE-BACKUP-' + [guid]::NewGuid().ToString('N')) -NoNewline
+  $sha = Sha $Backup
+  L "planted stale backup sha=$sha"
+  return $sha
 }
 function Uninstall-Silent {
   $unins = Join-Path $InstallDir 'unins000.exe'
@@ -103,16 +158,33 @@ if (Test-Path $Key) { throw "$AppTitle is already registered at $Key; refusing t
 if (Test-Path $Exe) { throw "$Exe already exists; refusing to touch an existing install" }
 L "installer $Installer sha=$(Sha $Installer)"
 L "install dir $InstallDir"
+$backupLock = $null
 try {
   $r = Run-Setup 'install'
   if ($r.Code -ne 0 -or -not (Test-Path $Exe)) { throw "first install failed: exit $($r.Code), exe present=$(Test-Path $Exe)" }
-  $orig = Sha $Exe
-  L "installed; original exe sha=$orig"
+  $shipped = Sha $Exe
+  L "installed; shipped exe sha=$shipped"
+  $marked = Add-ExeMarker
   foreach ($case in $Cases) {
     L "=== case $case ==="
-    if (-not (Test-Path $Exe)) { L 'exe missing before this case; re-installing'; $null = Run-Setup "reinstall-$case" }
+    if (-not (Test-Path $Exe)) { L 'exe missing before this case; re-installing'; $null = Run-Setup "reinstall-$case"; $marked = Add-ExeMarker }
+    $staleSha = $null
     if ($case -eq 'restore') { Set-Fault }
-    try { $r = Run-Setup "upgrade-$case" } finally { if ($case -eq 'restore') { Clear-Fault } }
+    if ($case -eq 'stale-clean' -or $case -eq 'stale-abort') { $staleSha = New-StaleBackup }
+    if ($case -eq 'stale-abort' -or $case -eq 'backup-fail') {
+      if ((Sha $Exe) -eq $shipped) { $marked = Add-ExeMarker }
+    }
+    if ($case -eq 'backup-fail') {
+      $backupLock = [IO.File]::Open($Backup, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+      L "holding exclusive lock on $Backup so the backup copy fails"
+    }
+    try {
+      if ($case -eq 'stale-abort') { $r = Run-Setup "upgrade-$case" '/IPBINDTESTABORTBEFOREINSTALL' }
+      else { $r = Run-Setup "upgrade-$case" }
+    } finally {
+      if ($backupLock) { $backupLock.Dispose(); $backupLock = $null; L 'released the backup lock' }
+      Restore-AclFinally 'ACL restore: the install-folder ACL was put back after the held upgrade'
+    }
     $present = Test-Path $Exe
     L "setup exit $($r.Code); exe present=$present"
     Show-SetupLog $r.Log
@@ -120,17 +192,37 @@ try {
       Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'code 5' -Quiet)) 'restore: the forced replace failure (code 5) happened'
       Check ($r.Code -ne 0) "restore: setup exits non-zero after the failed replace (got $($r.Code))"
       Check $present 'restore: an exe is present after the failed update (C1)'
-      Check ($present -and (Sha $Exe) -eq $orig) 'restore: the exe has the original bytes'
+      Check ($present -and (Sha $Exe) -eq $marked) 'restore: the exe has the marked pre-upgrade bytes (M2)'
+      Check ($present -and (Sha $Exe) -ne $shipped) 'restore: the exe is not the shipped (unmarked) bytes'
       Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'IPbind: restored the previous' -Quiet)) 'restore: setup log says it restored the previous exe'
-    } else {
+    } elseif ($case -eq 'clean') {
       Check ($r.Code -eq 0) "clean: upgrade exits 0 (got $($r.Code))"
       Check $present 'clean: exe present'
+      Check ($present -and (Sha $Exe) -eq $shipped) 'clean: the exe is the shipped bytes (marker replaced)'
       Check (-not (Test-Path $Backup)) 'clean: no backup file left after a successful upgrade'
       Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'IPbind: backed up' -Quiet)) 'clean: setup log shows the backup was made'
-    }
+    } elseif ($case -eq 'stale-clean') {
+      Check ($r.Code -eq 0) "stale-clean: upgrade exits 0 (got $($r.Code))"
+      Check $present 'stale-clean: exe present'
+      Check ($present -and (Sha $Exe) -ne $staleSha) 'stale-clean: the exe was not replaced by the stale backup'
+      Check ($present -and (Sha $Exe) -eq $shipped) 'stale-clean: the exe is the shipped bytes'
+      Check (-not (Test-Path $Backup)) 'stale-clean: the stale backup was removed'
+    } elseif ($case -eq 'stale-abort') {
+      Check ($r.Code -ne 0) "stale-abort: setup exits non-zero after the abort before ssInstall (got $($r.Code))"
+      Check $present 'stale-abort: exe present'
+      Check ($present -and (Sha $Exe) -ne $staleSha) 'stale-abort: the exe was not replaced by the stale backup'
+      Check ($present -and (Sha $Exe) -eq $marked) 'stale-abort: the marked exe is still in place'
+    } elseif ($case -eq 'backup-fail') {
+      Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'could not back up' -Quiet)) 'backup-fail: setup log says it could not back up the exe'
+      Check ($r.Code -ne 0) "backup-fail: setup exits non-zero (got $($r.Code))"
+      Check $present 'backup-fail: exe present'
+      Check ($present -and (Sha $Exe) -eq $marked) 'backup-fail: the marked exe is still in place (M1, no replace)'
+      Check ((Test-Path $r.Log) -and -not (Select-String -Path $r.Log -Pattern 'Installation process succeeded' -Quiet)) 'backup-fail: the install did not succeed'
+    } else { throw "unknown case $case" }
   }
 } finally {
-  try { Clear-Fault } catch { L "clear fault: $($_.Exception.Message)" }
+  if ($backupLock) { try { $backupLock.Dispose() } catch {}; $backupLock = $null }
+  Restore-AclFinally 'ACL restore: the install-folder ACL was put back'
   Uninstall-Silent
   Check (-not (Test-Path $Key)) 'cleanup: uninstall key removed'
   if (Test-Path $InstallDir) {

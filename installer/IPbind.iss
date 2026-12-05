@@ -693,23 +693,58 @@ end;
   into place, and does not back it up. When that rename failed (MoveFile code 5 while
   Bitdefender held the new file on Dec 5 2026), rollback left no exe at all. Now the old exe
   is copied aside at ssInstall and put back in DeinitializeSetup if the install did not
-  finish or the exe is missing; the copy is removed once the install succeeded. }
+  finish or the exe is missing; the copy is removed once the install succeeded. A failed backup is retried, then aborts before any replace. }
 var
   UpdExe, UpdBackup: String;
+  { UpdBackupMade is set only when THIS run copied a backup at ssInstall.
+    DeinitializeSetup must not restore a leftover .update-backup from an earlier run
+    (for example if Setup is cancelled before ssInstall). }
   UpdBackupMade, UpdInstallDone: Boolean;
 
-procedure BackupExistingExe;
+function TryBackupExistingExe: Boolean;
+var
+  I: Integer;
 begin
+  Result := False;
   UpdExe := ExpandConstant('{app}\{#ExeName}');
   UpdBackup := UpdExe + '.update-backup';
   if not FileExists(UpdExe) then
+  begin
+    Result := True;
     Exit;
+  end;
   DeleteFile(UpdBackup);
-  UpdBackupMade := CopyFile(UpdExe, UpdBackup, False);
-  if UpdBackupMade then
-    Log('IPbind: backed up ' + UpdExe + ' to ' + UpdBackup)
-  else
-    Log('IPbind: could not back up ' + UpdExe);
+  for I := 1 to 5 do
+  begin
+    if CopyFile(UpdExe, UpdBackup, False) then
+    begin
+      UpdBackupMade := True;
+      Log('IPbind: backed up ' + UpdExe + ' to ' + UpdBackup);
+      Result := True;
+      Exit;
+    end;
+    Log('IPbind: backup attempt ' + IntToStr(I) + ' of 5 failed');
+    Sleep(500);
+  end;
+  Log('IPbind: could not back up ' + UpdExe + '; aborting so the existing exe is left in place');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  UpdExe := ExpandConstant('{app}\{#ExeName}');
+  UpdBackup := UpdExe + '.update-backup';
+  { Test only: abort once the install folder is known and before a backup or
+    any file replace, so a leftover .update-backup can be checked against the
+    this-run flag. }
+  if CmdLineParamExists('/IPBINDTESTABORTBEFOREINSTALL') then
+  begin
+    Log('IPbind: test abort before ssInstall');
+    Result := 'IPbind test abort before install.';
+    Exit;
+  end;
+  if not TryBackupExistingExe then
+    Result := 'IPbind could not back up the existing app and will not replace it.';
 end;
 
 procedure DeinitializeSetup;
@@ -721,7 +756,13 @@ begin
     Exit;
   if UpdInstallDone and FileExists(UpdExe) then
   begin
-    DeleteFile(UpdBackup);
+    if not DeleteFile(UpdBackup) then
+      Log('IPbind: could not delete ' + UpdBackup + ' after a successful update');
+    Exit;
+  end;
+  if not FileExists(UpdBackup) then
+  begin
+    Log('IPbind: backup missing; cannot restore ' + UpdExe);
     Exit;
   end;
   Log('IPbind: the install did not finish or ' + UpdExe + ' is missing; restoring the previous exe');
@@ -750,8 +791,6 @@ var
   SettingsDir: String;
   Mode, Existing: String;
 begin
-  if CurStep = ssInstall then
-    BackupExistingExe;
   if CurStep = ssPostInstall then
   begin
     UpdInstallDone := True;
