@@ -117,15 +117,13 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File .\.github\test\run-mutation-checks.ps1
 
       # 2.3.163 (R6): the version gate refuses the same or a lower version.
+      # The cases live in check-beta-version-gate.ps1, which exits 0 only when
+      # every case matched. The previous inline step ended on the expected-fail
+      # case ('garbage'), so the runner took $LASTEXITCODE 1 as the step result
+      # after printing PASS (beta.yml run 47484278910).
       - name: Beta version gate self-test
         shell: pwsh
-        run: |
-          $cases = @(@('2.3.161b', '2.3.160', 1), @('2.3.161', '2.3.161', 1), @('2.3.161b', '2.3.161', 1), @('2.3.161b', '2.3.162', 0), @('2.3.99', '2.3.100', 0), @('garbage', '2.3.162', 1))
-          foreach ($c in $cases) {
-            powershell -NoProfile -File .\.github\test\beta-version-gate.ps1 -Published $c[0] -Version $c[1] | Out-Null
-            if ($LASTEXITCODE -ne $c[2]) { throw "gate published=$($c[0]) version=$($c[1]) exit $LASTEXITCODE, want $($c[2])" }
-          }
-          Write-Host 'Beta version gate self-test PASS'
+        run: powershell -NoProfile -File .\.github\test\check-beta-version-gate.ps1
 
       - name: Upload unsigned intermediate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

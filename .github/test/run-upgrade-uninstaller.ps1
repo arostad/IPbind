@@ -84,9 +84,51 @@ try {
   }
 
   New-Item -ItemType Directory -Force $InstDir | Out-Null
+  function Get-InstallRelatedProcesses {
+    $instFull = [IO.Path]::GetFullPath($InstDir).TrimEnd('\')
+    $prefix = $instFull + '\'
+    $setupName = [IO.Path]::GetFileNameWithoutExtension($OldSetup)
+    @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+      $name = [string]$_.Name
+      $path = [string]$_.ExecutablePath
+      $cmd  = [string]$_.CommandLine
+      $underInst = $path -and ($path.Equals($instFull, [StringComparison]::OrdinalIgnoreCase) -or $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))
+      $isIpbind  = $name -like 'IPbind*'
+      $isSetup   = ($name -eq ($setupName + '.exe')) -or ($name -like '_iu*') -or ($name -like 'IPbind-Installer*')
+      $mentions  = $cmd -and ($cmd.IndexOf($instFull, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+      $underInst -or $isIpbind -or $isSetup -or $mentions
+    })
+  }
+  function Write-ProcessLog([object[]]$procs, [string]$why) {
+    L $why
+    if (-not $procs -or $procs.Count -eq 0) { L '  (none)'; return }
+    foreach ($pr in $procs) {
+      L ("  pid={0} parent={1} name={2} path={3} cmd={4}" -f $pr.ProcessId, $pr.ParentProcessId, $pr.Name, $pr.ExecutablePath, $pr.CommandLine)
+    }
+  }
+
   L "silent-install $OldVersion into $InstDir"
   $p128 = Start-Process -FilePath $OldSetup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$InstDir`"" -Wait -PassThru
   if ($p128.ExitCode -ne 0) { Fail "2.3.128 installer exit $($p128.ExitCode)" }
+  L "2.3.128 installer process exit $($p128.ExitCode) pid=$($p128.Id)"
+
+  # The setup PID has exited; Inno helpers or a launched app may still be running.
+  # Wait up to 30s, then FAIL if any remain. Do not kill them.
+  $deadline = (Get-Date).AddSeconds(30)
+  do {
+    $left = @(Get-InstallRelatedProcesses)
+    if ($left.Count -eq 0) { break }
+    Write-ProcessLog $left 'waiting for setup or child to exit after the 2.3.128 installer returned'
+    if ((Get-Date) -ge $deadline) { break }
+    Start-Sleep -Seconds 1
+  } while ($true)
+  $left = @(Get-InstallRelatedProcesses)
+  if ($left.Count -gt 0) {
+    Write-ProcessLog $left 'FAIL: setup or child still running 30s after the 2.3.128 installer exited'
+    Fail ("setup or child still running 30s after the 2.3.128 installer exited: " + (($left | ForEach-Object { "pid=$($_.ProcessId) name=$($_.Name)" }) -join '; '))
+  }
+  L 'no setup or child process left after the 2.3.128 install'
+
   $exe128 = Join-Path $InstDir 'IPbind.exe'
   $unins = Join-Path $InstDir 'unins000.exe'
   $uninsDat = Join-Path $InstDir 'unins000.dat'
@@ -110,7 +152,24 @@ try {
   Set-Content (Join-Path $settings 'update-check.txt') 'manual'
 
   # Simulate the old in-app updater: replace only IPbind.exe.
-  Copy-Item -Path $NewExe -Destination $exe128 -Force
+  $beforeSwap = @(Get-InstallRelatedProcesses)
+  Write-ProcessLog $beforeSwap 'processes before exe swap (path under the install folder, or name IPbind*)'
+  $runningApp = @($beforeSwap | Where-Object {
+    $n = [string]$_.Name
+    $p = [string]$_.ExecutablePath
+    $n -eq 'IPbind.exe' -or ($p -and $p.EndsWith('\IPbind.exe', [StringComparison]::OrdinalIgnoreCase))
+  })
+  if ($runningApp.Count -gt 0) {
+    Write-ProcessLog $runningApp 'IPbind.exe is running after a silent 2.3.128 install; [Run] already has skipifsilent, so this is a finding, not something this test will clear'
+    Fail 'IPbind.exe was left running after the silent 2.3.128 install; not continuing'
+  }
+  try {
+    Copy-Item -Path $NewExe -Destination $exe128 -Force
+  } catch {
+    Write-ProcessLog @(Get-InstallRelatedProcesses) 'Copy-Item failed; processes now'
+    L ("Copy-Item error: {0}: {1}" -f $_.Exception.GetType().FullName, $_.Exception.Message)
+    throw
+  }
   $afterSwap = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe128).ProductVersion
   if ($afterSwap -ne $newVersion) { Fail "exe swap left ProductVersion $afterSwap, want $newVersion" }
   $uninsHashMid = Sha256 $unins

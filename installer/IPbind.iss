@@ -372,6 +372,7 @@ begin
     DeletePattern(AppDir + '\IPbind.exe.*.new');
     DeletePattern(AppDir + '\{#ExeName}.*.new');
     DeleteFile(AppDir + '\update-error.txt');
+    DeleteFile(AppDir + '\{#ExeName}.update-backup');
     RemoveDir(AppDir);
   end;
 end;
@@ -688,6 +689,103 @@ begin
     UnclipInnoChecks(WizardForm);
 end;
 
+{ 2.3.164 (C1, gilfoyle Critical): Inno deletes the old exe before it renames the new copy
+  into place, and does not back it up. When that rename failed (MoveFile code 5 while
+  Bitdefender held the new file on Dec 5 2026), rollback left no exe at all. Now the old exe
+  is copied aside at ssInstall and put back in DeinitializeSetup if the install did not
+  finish or the exe is missing; the copy is removed once the install succeeded. A failed backup is retried, then aborts before any replace. }
+var
+  UpdExe, UpdBackup: String;
+  { UpdBackupMade is set only when THIS run copied a backup at ssInstall.
+    DeinitializeSetup must not restore a leftover .update-backup from an earlier run
+    (for example if Setup is cancelled before ssInstall). }
+  UpdBackupMade, UpdInstallDone: Boolean;
+
+function TryBackupExistingExe: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  UpdExe := ExpandConstant('{app}\{#ExeName}');
+  UpdBackup := UpdExe + '.update-backup';
+  if not FileExists(UpdExe) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  DeleteFile(UpdBackup);
+  for I := 1 to 5 do
+  begin
+    if CopyFile(UpdExe, UpdBackup, False) then
+    begin
+      UpdBackupMade := True;
+      Log('IPbind: backed up ' + UpdExe + ' to ' + UpdBackup);
+      Result := True;
+      Exit;
+    end;
+    Log('IPbind: backup attempt ' + IntToStr(I) + ' of 5 failed');
+    Sleep(500);
+  end;
+  Log('IPbind: could not back up ' + UpdExe + '; aborting so the existing exe is left in place');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  UpdExe := ExpandConstant('{app}\{#ExeName}');
+  UpdBackup := UpdExe + '.update-backup';
+  { Test only: abort once the install folder is known and before a backup or
+    any file replace, so a leftover .update-backup can be checked against the
+    this-run flag. }
+  if CmdLineParamExists('/IPBINDTESTABORTBEFOREINSTALL') then
+  begin
+    Log('IPbind: test abort before ssInstall');
+    Result := 'IPbind test abort before install.';
+    Exit;
+  end;
+  if not TryBackupExistingExe then
+    Result := 'IPbind could not back up the existing app and will not replace it.';
+end;
+
+procedure DeinitializeSetup;
+var
+  I: Integer;
+  Restored: Boolean;
+begin
+  if not UpdBackupMade then
+    Exit;
+  if UpdInstallDone and FileExists(UpdExe) then
+  begin
+    if not DeleteFile(UpdBackup) then
+      Log('IPbind: could not delete ' + UpdBackup + ' after a successful update');
+    Exit;
+  end;
+  if not FileExists(UpdBackup) then
+  begin
+    Log('IPbind: backup missing; cannot restore ' + UpdExe);
+    Exit;
+  end;
+  Log('IPbind: the install did not finish or ' + UpdExe + ' is missing; restoring the previous exe');
+  Restored := False;
+  for I := 1 to 60 do
+  begin
+    if CopyFile(UpdBackup, UpdExe, False) then
+    begin
+      Restored := True;
+      Break;
+    end;
+    Sleep(500);
+  end;
+  if Restored then
+  begin
+    Log('IPbind: restored the previous exe from ' + UpdBackup);
+    if not DeleteFile(UpdBackup) then
+      Log('IPbind: could not delete ' + UpdBackup);
+  end
+  else
+    Log('IPbind: could not restore the previous exe; it is kept at ' + UpdBackup);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   SettingsDir: String;
@@ -695,6 +793,7 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
+    UpdInstallDone := True;
     SettingsDir := ExpandConstant('{userappdata}\{#AppTitle}');
     if WizardSilent and ExistingUpdateMode(Existing) then
       Mode := Existing   { 2.3.163 (R1): keep the user's About choice on silent/in-app updates }
