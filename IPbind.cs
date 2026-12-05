@@ -1966,7 +1966,10 @@ namespace IPbind
             RegexOptions.CultureInvariant);
         static readonly Regex HelperNameRegex = new Regex(
             @"\A\.IPbind-update-helper-[0-9a-f]{32}\.exe\z", RegexOptions.CultureInvariant);
-        public const string RequiredSignerSubject = "CN=Andrew Rostad";
+        // The certificate's simple name (its CN) must be exactly this. Review L3: a substring match
+        // also accepted names such as "Andrew Rostad Holdings". A future change of the Artifact
+        // Signing identity needs a bridge release first, signed by the old identity.
+        public const string RequiredSignerName = "Andrew Rostad";
         // Test seam only (tests compile this file in): the path the helper checks for rule (b).
         internal static string HelperPathForChecks = null;
         // Test seam only: stands in for the Authenticode check of an existing exe-update target.
@@ -1974,7 +1977,7 @@ namespace IPbind
         // Rule (c) signer test on the certificate's simple name (CN).
         internal static bool IsRequiredSigner(string simpleName)
         {
-            return simpleName != null && ("CN=" + simpleName).IndexOf(RequiredSignerSubject, StringComparison.Ordinal) >= 0;
+            return string.Equals(simpleName, RequiredSignerName, StringComparison.Ordinal);
         }
 
         static bool SameFolder(string a, string b)
@@ -1985,6 +1988,24 @@ namespace IPbind
                     Path.GetFullPath(a).TrimEnd('\\', '/'),
                     Path.GetFullPath(b).TrimEnd('\\', '/'),
                     StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        static bool SignedExeTargetInHelperFolder(string folder, string targetFileName)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(targetFileName)
+                    || !string.Equals(targetFileName, Path.GetFileName(targetFileName), StringComparison.Ordinal)
+                    || !targetFileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    return false;
+                string helperDir = Path.GetDirectoryName(Path.GetFullPath(HelperPathForChecks ?? Application.ExecutablePath));
+                if (!SameFolder(helperDir, folder)) return false;
+                string target = Path.Combine(folder, targetFileName);
+                if (!File.Exists(target)) return false;
+                Func<string, string> check = TargetSignatureCheckForTests ?? SignatureProblem;
+                return check(target) == null;
             }
             catch { return false; }
         }
@@ -2000,10 +2021,17 @@ namespace IPbind
             string pendingFolder = Path.GetDirectoryName(pending);
             if (!SameFolder(pendingFolder, folder) && !SameFolder(pendingFolder, LocalUpdateDirectory()))
                 throw new InvalidOperationException("The update file is not in the install folder or the update folder.");
-            if (!installer
-                && !string.Equals(targetFileName, "IPbind.exe", StringComparison.Ordinal)
-                && !string.Equals(targetFileName, "IPbind Beta.exe", StringComparison.Ordinal))
-                throw new InvalidOperationException("The update target is not an IPbind executable.");
+            if (!installer)
+            {
+                // Installed copies are named IPbind.exe / IPbind Beta.exe. A Portable copy keeps the
+                // release file name (IPbind-Portable-beta.exe), a browser suffix, or any name the user
+                // chose, so any other target is accepted only when it is an existing .exe in the
+                // helper's own folder whose current file is signed by Andrew Rostad (review H1).
+                bool installedName = string.Equals(targetFileName, "IPbind.exe", StringComparison.Ordinal)
+                    || string.Equals(targetFileName, "IPbind Beta.exe", StringComparison.Ordinal);
+                if (!installedName && !SignedExeTargetInHelperFolder(folder, targetFileName))
+                    throw new InvalidOperationException("The update target is not an IPbind executable.");
+            }
             string helperName = Path.GetFileName(HelperPathForChecks ?? Application.ExecutablePath);
             if (!HelperNameRegex.IsMatch(helperName ?? ""))
                 throw new InvalidOperationException("The update helper is not the updater's own copy.");
@@ -2077,14 +2105,17 @@ namespace IPbind
             if (trust != 0)
                 return "its signature is missing or not valid (WinVerifyTrust 0x"
                     + trust.ToString("X8") + ")";
-            string subject;
+            string subject, signerName;
             try
             {
-                subject = new System.Security.Cryptography.X509Certificates.X509Certificate2(
-                    System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(path)).Subject;
+                System.Security.Cryptography.X509Certificates.X509Certificate2 cert =
+                    new System.Security.Cryptography.X509Certificates.X509Certificate2(
+                        System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(path));
+                subject = cert.Subject;
+                signerName = cert.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false);
             }
             catch (Exception ex) { return "its signer could not be read (" + ex.Message + ")"; }
-            if (subject.IndexOf(RequiredSignerSubject, StringComparison.Ordinal) < 0)
+            if (!IsRequiredSigner(signerName))
                 return "it is not signed by Andrew Rostad (signer: " + subject + ")";
             return null;
         }

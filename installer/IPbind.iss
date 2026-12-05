@@ -102,7 +102,7 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 
 [Icons]
 Name: "{userprograms}\{#AppTitle}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"
-Name: "{userdesktop}\{#AppTitle}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userdesktop}\{#AppTitle}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"; Tasks: desktopicon; Check: KeepDesktopIcon
 
 [Run]
 ; Verb: open + shellexec = ShellExecute so UAC can prompt from unelevated Setup
@@ -219,6 +219,27 @@ end;
 function UninstallRegKey: String;
 begin
   Result := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{' + '{#AppIdGuid}' + '}_is1';
+end;
+
+{ 2.3.163 (R10, review L1): the desktop shortcut task is recorded as ticked, so deleting the
+  shortcut by hand did not stick: the next silent update brought it back. On a silent update of an
+  existing install the shortcut is created again only if it still exists. A fresh install and an
+  interactive install follow the task tick as before. }
+var
+  DesktopLnkAtStart: Boolean;
+  IsUpgradeInstall: Boolean;
+  TasksSeeded: Boolean;
+
+function InitializeSetup: Boolean;
+begin
+  DesktopLnkAtStart := FileExists(ExpandConstant('{userdesktop}\{#AppTitle}.lnk'));
+  IsUpgradeInstall := RegKeyExists(HKCU, UninstallRegKey);
+  Result := True;
+end;
+
+function KeepDesktopIcon: Boolean;
+begin
+  Result := not (WizardSilent and IsUpgradeInstall and not DesktopLnkAtStart);
 end;
 
 { Apps & Features should open our pre-uninstall prompt, not Inno's Yes/No
@@ -653,8 +674,11 @@ procedure CurPageChanged(CurPageID: Integer);
 var
   M: String;
 begin
-  if (CurPageID = wpSelectTasks) and ExistingUpdateMode(M) then
+  { Review L2: seed the tick from update-check.txt only the first time the Tasks page is shown,
+    so going Back and forward again keeps what the user ticked or unticked. }
+  if (CurPageID = wpSelectTasks) and (not TasksSeeded) and ExistingUpdateMode(M) then
   begin
+    TasksSeeded := True;
     if M = 'auto' then WizardSelectTasks('autoupdatecheck')
     else WizardSelectTasks('!autoupdatecheck');
   end;

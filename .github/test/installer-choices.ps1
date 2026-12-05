@@ -84,6 +84,13 @@ try {
   C 'R10 Start menu shortcut still created' (Test-Path $menu)
   C 'R10 second silent install exits 0' ((Inst) -eq 0)
   C 'R10 desktop shortcut stays off after an update' (-not (Test-Path $desk))
+  # Review L1: a shortcut the user deleted by hand does not come back on a silent update; one that is there stays.
+  Reset
+  C 'R10 L1 fresh silent install creates the shortcut' ((Inst) -eq 0 -and (Test-Path $desk))
+  C 'R10 L1 a silent update keeps an existing shortcut' ((Inst) -eq 0 -and (Test-Path $desk))
+  Remove-Item -Force $desk -ErrorAction SilentlyContinue
+  C 'R10 L1 silent update after the shortcut was deleted exits 0' ((Inst) -eq 0)
+  C 'R10 L1 a deleted desktop shortcut stays deleted after a silent update' (-not (Test-Path $desk))
   # R8: uninstall leaves nothing behind in the install folder; settings stay
   foreach ($n in 'update-error.txt','.IPbind-update-helper-x.exe','IPbind-Installer-v2.3.161b-beta.exe.abc.new','IPbind.exe.abc.new','IPbind Beta.exe.abc.new','.IPbind-write-q.tmp') { Set-Content (Join-Path $app $n) 'x' }
   Set-Content (Join-Path $data 'keepme.txt') 'x'

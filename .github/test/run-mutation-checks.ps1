@@ -213,14 +213,25 @@ $h4 = Mutate $src '@"\A(IPbind\.exe|IPbind-Installer-v[0-9.]+b?(-beta)?\.exe)\.[
 Expect-Killed 'Item 9a: any staged file name is accepted' 'UpdateHelperHardeningTest' 'beta' $h4
 $h5 = Mutate $src "            if (!IsHelperCleanupTarget(helperPath, Application.ExecutablePath))`n                return;`n" '' 'h5-cleanup-any-file'
 Expect-Killed 'Item 9d: --cleanup-update-helper deletes any file it is given' 'UpdateHelperHardeningTest' 'beta' $h5
-$h6 = Mutate $src 'if (subject.IndexOf(RequiredSignerSubject, StringComparison.Ordinal) < 0)' 'if (false)' 'h6-any-signer'
+$h6 = Mutate $src 'if (!IsRequiredSigner(signerName))' 'if (false)' 'h6-any-signer'
 Expect-Killed 'Item 9c: a valid signature from any signer is accepted' 'UpdateHelperHardeningTest' 'beta' $h6
 $h7 = Mutate $src 'if (trust != 0)' 'if (false)' 'h7-ignore-wvt'
 Expect-Killed 'Item 9c: the WinVerifyTrust result is ignored' 'UpdateHelperHardeningTest' 'beta' $h7
 $h8 = Mutate $src 'if (!HelperNameRegex.IsMatch(helperName ?? ""))' 'if (false)' 'h8-any-helper'
 Expect-Killed 'Item 9b: any exe may act as the update helper' 'UpdateHelperHardeningTest' 'beta' $h8
-$h9 = Mutate $src '&& !string.Equals(targetFileName, "IPbind Beta.exe", StringComparison.Ordinal))' '&& false)' 'h9-any-target'
+$h9 = Mutate $src '|| string.Equals(targetFileName, "IPbind Beta.exe", StringComparison.Ordinal);' '|| true;' 'h9-any-target'
 Expect-Killed 'Item 9a: any exe-update target name is accepted' 'UpdateHelperHardeningTest' 'beta' $h9
+# 2.3.163 review round 2 (gilfoyle H1, M1, L3): Portable targets, the signer name.
+$h10 = Mutate $src 'if (!installedName && !SignedExeTargetInHelperFolder(folder, targetFileName))' 'if (!installedName)' 'h10-name-only-whitelist'
+Expect-Killed 'Item 9a (H1): the name-only whitelist is back, so a Portable copy cannot update' 'UpdateHelperHardeningTest' 'beta' $h10
+$h11 = Mutate $src 'return check(target) == null;' 'return true;' 'h11-target-unsigned-ok'
+Expect-Killed 'Item 9a (H1): an unsigned existing .exe is accepted as the update target' 'UpdateHelperHardeningTest' 'beta' $h11
+$h12 = Mutate $src 'if (!SameFolder(helperDir, folder)) return false;' '' 'h12-target-any-folder'
+Expect-Killed "Item 9a (H1): the target need not be in the helper's own folder" 'UpdateHelperHardeningTest' 'beta' $h12
+$h13 = Mutate $src 'return string.Equals(simpleName, RequiredSignerName, StringComparison.Ordinal);' 'return simpleName != null && simpleName.IndexOf(RequiredSignerName, StringComparison.Ordinal) >= 0;' 'h13-signer-substring'
+Expect-Killed 'Item 9c (L3): the signer name is a substring match again' 'UpdateHelperHardeningTest' 'beta' $h13
+$h14 = Mutate $src 'public const string RequiredSignerName = "Andrew Rostad";' 'public const string RequiredSignerName = "Andrew Rostadx";' 'h14-signer-subject'
+Expect-Killed 'Item 9c (M1): the required signer string does not match the real signer' 'UpdateHelperHardeningTest' 'beta' $h14
 # 3h. 2.3.159 (gilfoyle N5): the update-test verdict script. check-update-verdict.ps1
 # must fail against each broken copy (a free-text search that turns a harmless line into a
 # false FAIL, a verdict that can never fail, one that passes a cut-short log).

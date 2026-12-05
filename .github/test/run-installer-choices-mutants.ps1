@@ -12,6 +12,7 @@ $muts = @(
   # silent run (the Tasks-page step also reselects the task), so the single-piece mutants are equivalent.
   @{ n = 'R1: a silent update ignores the About choice (both fix pieces removed)'; re = @("if WizardSilent and ExistingUpdateMode\(Existing\) then\r?\n[^\r\n]*\r?\n\s*else if WizardIsTaskSelected", "(?s)  if \(CurPageID = wpSelectTasks\) and ExistingUpdateMode\(M\) then\r?\n  begin\r?\n.*?\r?\n  end;\r?\n"); to = @('if WizardIsTaskSelected', ''); want = 'R1 About "manual" survives a silent update' },
   @{ n = 'R10: desktop shortcut is unconditional again'; re = '; Tasks: desktopicon'; to = ''; want = 'R10 no desktop shortcut when the task is off' },
+  @{ n = 'R10 (L1): KeepDesktopIcon always true, a deleted shortcut comes back'; re = 'Result := not \(WizardSilent and IsUpgradeInstall and not DesktopLnkAtStart\);'; to = 'Result := True;'; want = 'R10 L1 a deleted desktop shortcut stays deleted after a silent update' },
   @{ n = 'R8: leftovers only removed with remove-data'; re = "(?m)^\s+DeleteAppLeftovers;\r?\n"; to = ''; want = 'R8 install folder is gone' },
   @{ n = 'R8: real staging name IPbind-Installer-v*.new not matched'; re = "(?m)^\s+DeletePattern\(AppDir \+ '\\IPbind-Installer-v\*\.exe\.\*\.new'\);\r?\n"; to = ''; want = 'R8 install folder is gone' },
   @{ n = 'R9: dns-register record is not looked for'; re = "dns-register-\*\.txt"; to = 'dns-register-NOPE-*.txt'; want = 'R9 only dns-register-*.txt: warning shown' }
