@@ -89,9 +89,12 @@ WizardInfoBefore={#AppTitle} privacy
 InfoBeforeLabel=Please read how {#AppTitle} uses the network before continuing.
 
 [Tasks]
-; Checked by default (also for silent installs). On upgrade, Inno restores the
-; previous choice (UsePreviousTasks=yes is the default). Saved to update-check.txt.
+; Checked by default (also for silent installs). 2.3.163 (R1): an existing
+; update-check.txt (the About choice) wins: a silent/in-app update keeps it, and an
+; interactive upgrade shows it on the Tasks page. Saved to update-check.txt.
 Name: "autoupdatecheck"; Description: "Check for updates at launch (recommended)"; GroupDescription: "Updates (you can change this later in About):"
+; 2.3.163 (R10): the desktop shortcut is a choice; UsePreviousTasks keeps it on updates.
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
 
 [Files]
 Source: "{#ExePath}"; DestDir: "{app}"; DestName: "{#ExeName}"; Flags: ignoreversion
@@ -99,7 +102,7 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 
 [Icons]
 Name: "{userprograms}\{#AppTitle}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"
-Name: "{userdesktop}\{#AppTitle}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"
+Name: "{userdesktop}\{#AppTitle}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"; Tasks: desktopicon; Check: KeepDesktopIcon
 
 [Run]
 ; Verb: open + shellexec = ShellExecute so UAC can prompt from unelevated Setup
@@ -218,6 +221,27 @@ begin
   Result := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{' + '{#AppIdGuid}' + '}_is1';
 end;
 
+{ 2.3.163 (R10, review L1): the desktop shortcut task is recorded as ticked, so deleting the
+  shortcut by hand did not stick: the next silent update brought it back. On a silent update of an
+  existing install the shortcut is created again only if it still exists. A fresh install and an
+  interactive install follow the task tick as before. }
+var
+  DesktopLnkAtStart: Boolean;
+  IsUpgradeInstall: Boolean;
+  TasksSeeded: Boolean;
+
+function InitializeSetup: Boolean;
+begin
+  DesktopLnkAtStart := FileExists(ExpandConstant('{userdesktop}\{#AppTitle}.lnk'));
+  IsUpgradeInstall := RegKeyExists(HKCU, UninstallRegKey);
+  Result := True;
+end;
+
+function KeepDesktopIcon: Boolean;
+begin
+  Result := not (WizardSilent and IsUpgradeInstall and not DesktopLnkAtStart);
+end;
+
 { Apps & Features should open our pre-uninstall prompt, not Inno's Yes/No
   box. /SILENT hides ConfirmUninstall and the "successfully removed" message,
   but still shows the progress bar. QuietUninstallString is left alone so
@@ -238,7 +262,7 @@ begin
     Log('Could not update UninstallString');
 end;
 
-function KeepDhcpRecordExists: Boolean;
+function KeepDhcpRecordExistsOnly: Boolean;
 var
   FindRec: TFindRec;
   Pattern: String;
@@ -309,23 +333,58 @@ begin
 end;
 #endif
 
+{ 2.3.163 (R9): a saved DNS registration (dns-register-*.txt) is also a record of
+  a change Return to DHCP still has to undo. }
+function ReturnRecordExists: Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := KeepDhcpRecordExistsOnly;
+  if Result then Exit;
+  if FindFirst(ExpandConstant('{userappdata}\{#AppTitle}\dns-register-*.txt'), FindRec) then
+  begin
+    try
+      repeat
+        if FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then
+        begin
+          Result := True;
+          Break;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+{ 2.3.163 (R8): leftovers in the install folder go on every uninstall (data or
+  not), with the real staging names, and the empty folder is removed. }
+procedure DeleteAppLeftovers;
+var
+  AppDir: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  if DirExists(AppDir) then
+  begin
+    DeletePattern(AppDir + '\.IPbind-update-helper-*.exe');
+    DeletePattern(AppDir + '\.IPbind-write-*.tmp');
+    DeletePattern(AppDir + '\IPbind-Installer-v*.exe.*.new');
+    DeletePattern(AppDir + '\IPbind.exe.*.new');
+    DeletePattern(AppDir + '\{#ExeName}.*.new');
+    DeleteFile(AppDir + '\update-error.txt');
+    RemoveDir(AppDir);
+  end;
+end;
+
 procedure DeleteAppData;
 var
-  AppDir, TempDir: String;
+  TempDir: String;
 begin
   DelTree(ExpandConstant('{userappdata}\{#AppTitle}'), True, True, True);
   DelTree(ExpandConstant('{localappdata}\{#AppTitle}'), True, True, True);
   TempDir := GetTempDir;
   DeletePattern(TempDir + 'ipbind-*.netsh');
   DeletePattern(TempDir + '.IPbind-update-helper-*.exe');
-  AppDir := ExpandConstant('{app}');
-  if DirExists(AppDir) then
-  begin
-    DeletePattern(AppDir + '\.IPbind-update-helper-*.exe');
-    DeletePattern(AppDir + '\.IPbind-write-*.tmp');
-    DeletePattern(AppDir + '\{#ExeName}.*.new');
-    DeleteFile(AppDir + '\update-error.txt');
-  end;
   Log('Removed {#AppTitle} data from this user profile');
 end;
 
@@ -419,7 +478,7 @@ begin
     Warn.Width := InnerW;
     Warn.AutoSize := True;
     Warn.WordWrap := True;
-    Warn.Caption := '{#AppTitle} still has a Keep DHCP record. If those addresses are still applied, use Return to DHCP first. Uninstall will also delete the record used to remove them.';
+    Warn.Caption := '{#AppTitle} still has a record of changes it made to an adapter. If they are still applied, use Return to DHCP first. Uninstall will also delete the record used to undo them.';
     Y := Warn.Top + Warn.Height + ScaleY(14);
   end;
 
@@ -515,7 +574,7 @@ var
   ShowWarn: Boolean;
   NeedPx, DesignH: Integer;
 begin
-  ShowWarn := KeepDhcpRecordExists;
+  ShowWarn := ReturnRecordExists;
   Form := NewPromptForm(400);
   try
     NeedPx := BuildUninstallPrompt(Form, ShowWarn, 0);
@@ -599,8 +658,30 @@ begin
   Result := RelaunchWithPrompt;
 end;
 
-procedure CurPageChanged(CurPageID: Integer);
+{ 2.3.163 (R1): the user's current launch-check choice (About writes it). }
+function ExistingUpdateMode(var Mode: String): Boolean;
+var S: AnsiString;
 begin
+  Result := False;
+  if LoadStringFromFile(ExpandConstant('{userappdata}\{#AppTitle}\update-check.txt'), S) then
+  begin
+    Mode := Lowercase(Trim(String(S)));
+    Result := (Mode = 'auto') or (Mode = 'manual');
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  M: String;
+begin
+  { Review L2: seed the tick from update-check.txt only the first time the Tasks page is shown,
+    so going Back and forward again keeps what the user ticked or unticked. }
+  if (CurPageID = wpSelectTasks) and (not TasksSeeded) and ExistingUpdateMode(M) then
+  begin
+    TasksSeeded := True;
+    if M = 'auto' then WizardSelectTasks('autoupdatecheck')
+    else WizardSelectTasks('!autoupdatecheck');
+  end;
   { RunList is filled when the Finished page is shown; re-apply in case a
     later Inno version resets Offset. }
   if (CurPageID = wpSelectTasks) or (CurPageID = wpFinished) then
@@ -610,12 +691,14 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   SettingsDir: String;
-  Mode: String;
+  Mode, Existing: String;
 begin
   if CurStep = ssPostInstall then
   begin
     SettingsDir := ExpandConstant('{userappdata}\{#AppTitle}');
-    if WizardIsTaskSelected('autoupdatecheck') then
+    if WizardSilent and ExistingUpdateMode(Existing) then
+      Mode := Existing   { 2.3.163 (R1): keep the user's About choice on silent/in-app updates }
+    else if WizardIsTaskSelected('autoupdatecheck') then
       Mode := 'auto'
     else
       Mode := 'manual';
@@ -638,6 +721,10 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if (CurUninstallStep = usPostUninstall) and RemoveDataRequested then
-    DeleteAppData;
+  if CurUninstallStep = usPostUninstall then
+  begin
+    if RemoveDataRequested then
+      DeleteAppData;
+    DeleteAppLeftovers;
+  end;
 end;

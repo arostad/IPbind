@@ -140,9 +140,47 @@ namespace IPbindTest
                 Expect(!UpdateChecker.IsInstallerManaged(null), "null dir is not managed");
                 File.WriteAllText(Path.Combine(temp, "unins000.exe"), "placeholder");
                 Expect(UpdateChecker.IsInstallerManaged(temp), "dir with unins000 is installer-managed");
+                // 2.3.163 (R3): no key in this user's HKCU = other user / OTS elevation: never repair.
                 Expect(
-                    UpdateChecker.UninstallerNeedsRefresh(temp),
-                    "managed dir with no matching uninstall key needs refresh");
+                    !UpdateChecker.UninstallerNeedsRefresh(temp),
+                    "managed dir with no matching uninstall key (other user) is not repaired");
+                string root = @"Software\IPbindTest\r3-" + Guid.NewGuid().ToString("N");
+                InstalledVersionSync.UninstallKeyRootOverride = root;
+                try
+                {
+                    Expect(
+                        !UpdateChecker.UninstallerNeedsRefresh(temp),
+                        "R3 override root with no key: not repaired");
+                    foreach (string id in new string[] { "{A42A329A-EDE5-4D63-B2C7-92947FE79E14}", "{3E0BECC0-9CDB-47D6-BFFB-5A6B0DEEFC27}" })
+                        using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(root + "\\" + id + "_is1"))
+                        {
+                            k.SetValue("InstallLocation", temp + "\\");
+                            k.SetValue("UninstallString", "\"" + Path.Combine(temp, "unins000.exe") + "\"");
+                        }
+                    Expect(
+                        UpdateChecker.UninstallerNeedsRefresh(temp),
+                        "R3 this user's key with an old UninstallString (2.3.128/141 upgrade) needs refresh");
+                    foreach (string id in new string[] { "{A42A329A-EDE5-4D63-B2C7-92947FE79E14}", "{3E0BECC0-9CDB-47D6-BFFB-5A6B0DEEFC27}" })
+                        using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(root + "\\" + id + "_is1"))
+                            k.SetValue("UninstallString", "\"" + Path.Combine(temp, "unins000.exe") + "\" /SILENT /IPBINDPROMPT");
+                    Expect(
+                        !UpdateChecker.UninstallerNeedsRefresh(temp),
+                        "R3 this user's key with the current UninstallString needs no refresh");
+                    foreach (string id in new string[] { "{A42A329A-EDE5-4D63-B2C7-92947FE79E14}", "{3E0BECC0-9CDB-47D6-BFFB-5A6B0DEEFC27}" })
+                        using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(root + "\\" + id + "_is1"))
+                        {
+                            k.SetValue("InstallLocation", @"C:\Users\someoneelse\AppData\Local\Programs\IPbind Beta");
+                            k.SetValue("UninstallString", "\"C:\\x\\unins000.exe\"");
+                        }
+                    Expect(
+                        !UpdateChecker.UninstallerNeedsRefresh(temp),
+                        "R3 a key for a different folder (other install) is not repaired");
+                }
+                finally
+                {
+                    InstalledVersionSync.UninstallKeyRootOverride = null;
+                    try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\IPbindTest"); } catch { }
+                }
             }
             finally
             {

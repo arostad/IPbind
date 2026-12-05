@@ -17,7 +17,7 @@ jobs:
       IPBIND_SKIP_UPDATE_PING: '1'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # 2.3.155: shipped exes (which do not know IPBIND_SKIP_UPDATE_PING) read
       # update-check.txt, so write "manual" before anything launches.
@@ -127,11 +127,26 @@ jobs:
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
           Write-Host "README download links match $version"
 
+      # 2.3.163 (R11): every third-party action is pinned to a full commit SHA.
+      - name: Actions pinned to commit SHAs
+        shell: pwsh
+        run: |
+          $bad = @()
+          foreach ($f in Get-ChildItem .github/workflows/*.yml) {
+            foreach ($m in Select-String -Path $f.FullName -Pattern '^\s*-?\s*uses:\s*([^\s#]+)') {
+              $ref = $m.Matches[0].Groups[1].Value
+              if ($ref -match '^\.' ) { continue }
+              if ($ref -notmatch '@[0-9a-f]{40}$') { $bad += "$($f.Name):$($m.LineNumber) $ref" }
+            }
+          }
+          if ($bad) { $bad | ForEach-Object { Write-Host "::error::unpinned action $_" }; exit 1 }
+          Write-Host 'All actions pinned to commit SHAs'
+
       # The installer is built on every push and PR so ISCC errors surface before
       # merge; only the release job (main pushes) publishes it.
       - name: Install Inno Setup 6
         shell: pwsh
-        run: choco install innosetup --yes --no-progress
+        run: choco install innosetup --version 6.7.1 --yes --no-progress
 
       - name: Build per-user installer
         shell: pwsh
@@ -177,7 +192,7 @@ jobs:
             -NewExe .\IPbind.exe -NewInstaller $installer -SkipPrompt
 
       - name: Upload release files
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: IPbind
           path: |
@@ -191,6 +206,21 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # 2.3.163 (review N1): dry run of the signed-file check (check-signed-update-files.ps1, run by
+      # the sign jobs on the new signed files) on the currently published, signed Beta files, so a
+      # mistake in that script fails here, before any merge. Last step on purpose: the script runs
+      # Build-Exe.ps1 -Channel beta, which rewrites .\IPbind.exe and Version.cs in the workspace.
+      # CI-only download from our own release, not an app network call.
+      - name: M1 dry run on the published signed files
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download beta -R $env:GITHUB_REPOSITORY --pattern IPbind.exe --pattern 'IPbind-Installer-v*b-beta.exe' --dir .\published --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the published Beta files.' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\test\check-signed-update-files.ps1 -Channel beta -Exe .\published\IPbind.exe -Installer (Get-ChildItem .\published\IPbind-Installer-v*b-beta.exe).FullName
+          if ($LASTEXITCODE -ne 0) { throw 'M1 dry run failed' }
+
   # Publishes Latest and v<version>, signed with Azure Artifact Signing. Only a
   # push to main can sign: the Azure federated credential (IPbind-main) matches
   # refs/heads/main only, so PR and branch runs would fail OIDC. The build job
@@ -198,19 +228,25 @@ jobs:
   # IPbind-Portable.exe, build the installer from the signed exe (Inno signs
   # the embedded uninstaller), sign the installer, then write every .sha256
   # from the signed bytes and verify (including a silent install check).
-  release:
+  # 2.3.163 (security item 5): signing and publishing are separate jobs. sign has
+  # id-token (Azure OIDC) but only read access to the repo; publish can write
+  # releases but never sees the signing identity. Mirrors beta.yml sign/release.
+  sign:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: windows-2025
     permissions:
-      contents: write
+      contents: read
       id-token: write
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      skip: ${{ steps.guard.outputs.skip }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Download build artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: IPbind
           path: ./release
@@ -265,7 +301,7 @@ jobs:
 
       - name: Azure login (OIDC)
         if: steps.guard.outputs.skip != 'true'
-        uses: azure/login@v3
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: 279ed538-cae3-4126-b135-802441078312
           tenant-id: 1c2fb260-9f5d-4e07-835e-2d77192dce2b
@@ -273,7 +309,7 @@ jobs:
 
       - name: Sign IPbind.exe
         if: steps.guard.outputs.skip != 'true'
-        uses: azure/artifact-signing-action@v2
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: dataspike
@@ -292,7 +328,7 @@ jobs:
       - name: Install Inno Setup 6
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
-        run: choco install innosetup --yes --no-progress
+        run: choco install innosetup --version 6.7.1 --yes --no-progress
 
       # Inno signs the embedded uninstaller (unins000.exe) while compiling, so it
       # needs a sign tool command. Same Azure account, through signtool + the
@@ -305,14 +341,19 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'artifact-signing'
           New-Item -ItemType Directory -Force $root | Out-Null
           $ProgressPreference = 'SilentlyContinue'
-          $pkgs = @{
-            'Microsoft.Windows.SDK.BuildTools' = '10.0.26100.4188'
-            'Microsoft.ArtifactSigning.Client' = '1.0.128'
-          }
-          foreach ($id in $pkgs.Keys) {
-            $zip = Join-Path $root "$id.zip"
-            Invoke-WebRequest "https://www.nuget.org/api/v2/package/$id/$($pkgs[$id])" -OutFile $zip
-            Expand-Archive $zip -DestinationPath (Join-Path $root $id) -Force
+          $pkgs = @(
+            @{ Id = 'Microsoft.Windows.SDK.BuildTools'; Version = '10.0.26100.4188'
+               Sha256 = '180deb372659029864c10a0c04787833234d64aacd1d2c0661d2c00295d8e022' },
+            @{ Id = 'Microsoft.ArtifactSigning.Client'; Version = '1.0.128'
+               Sha256 = '74bd7d27e6ce1051409c38d9b46bc8df0400ecd643d51ffbf2ac00869061e40b' }
+          )
+          # 2.3.163 (R11): SHA256 of the .nupkg bytes (verified Dec 3-4 2026); a mismatch stops before anything runs.
+          foreach ($p in $pkgs) {
+            $zip = Join-Path $root "$($p.Id).zip"
+            Invoke-WebRequest "https://www.nuget.org/api/v2/package/$($p.Id)/$($p.Version)" -OutFile $zip
+            $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $p.Sha256) { throw "$($p.Id) $($p.Version): SHA256 $actual does not match the pinned $($p.Sha256)" }
+            Expand-Archive $zip -DestinationPath (Join-Path $root $p.Id) -Force
           }
           $signtool = Join-Path $root 'Microsoft.Windows.SDK.BuildTools\bin\10.0.26100.0\x64\signtool.exe'
           $dlib = Join-Path $root 'Microsoft.ArtifactSigning.Client\bin\x64\Azure.CodeSigning.Dlib.dll'
@@ -344,7 +385,7 @@ jobs:
 
       - name: Sign installer
         if: steps.guard.outputs.skip != 'true'
-        uses: azure/artifact-signing-action@v2
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: dataspike
@@ -415,9 +456,102 @@ jobs:
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
           Write-Host 'IPbind.exe, Portable, the installer, and the installed IPbind.exe + unins000.exe are signed by Andrew Rostad and timestamped.'
 
+      # 2.3.163 (review M1): the update helper's own rules (signature, signer name, staged file
+      # names) are run against the real signed files before anything is uploaded. Fails, never skips.
+      - name: Update helper accepts the signed release files
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\test\check-signed-update-files.ps1 -Channel prod -Exe .\release\IPbind.exe -Installer ".\release\dist\IPbind-Installer-v$($env:VERSION).exe"
+          if ($LASTEXITCODE -ne 0) { throw 'The update helper rejected the signed release files.' }
+
+      - name: Upload signed files
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: IPbind-signed
+          path: |
+            release/IPbind.exe
+            release/IPbind.exe.sha256
+            release/version.txt
+            release/IPbind-Portable.exe
+            release/IPbind-Portable.exe.sha256
+            release/dist/IPbind-Installer-v${{ steps.ver.outputs.version }}.exe
+            release/dist/IPbind-Installer-v${{ steps.ver.outputs.version }}.exe.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: sign
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed files
+        if: needs.sign.outputs.skip != 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: IPbind-signed
+          path: ./release
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.sign.outputs.version }}
+        run: |
+          $version = "$env:VERSION".Trim()
+          if ($version -notmatch '^\d+(?:\.\d+){2,3}$') { throw "Bad version '$version'" }
+          if ("${{ needs.sign.outputs.skip }}" -ne 'true') {
+            $file = (Get-Content -Raw .\release\version.txt).Trim()
+            if ($file -ne $version) { throw "Signed version.txt '$file' does not match '$version'" }
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Checked again here (sign checked it first, so nothing is signed for a
+      # version that cannot be published).
+      # Same guard as in sign. A push that does not bump the version (README-only merge, re-run) must not
+      # replace the moving Latest assets with a new compile of a version that has
+      # already shipped (Nov 13 2026: a README merge rebuilt Latest 2.3.142 with a
+      # different SHA-256). If v<version> already exists, Latest must already be that
+      # version: leave both untouched. If v<version> exists but Latest is something
+      # else, stop for a human instead of guessing.
+      - name: Skip Latest if this version already shipped
+        id: guard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          # Review L4: sign already decided to skip, so publish must too (no Latest update without assets).
+          if ("${{ needs.sign.outputs.skip }}" -eq 'true') {
+            "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          $repo = $env:GITHUB_REPOSITORY
+          gh release view "v$env:VERSION" -R $repo --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "v$env:VERSION does not exist yet; publishing Latest."
+            "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'latest-version'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download latest -R $repo --pattern version.txt --dir $dir --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read version.txt from the Latest release.' }
+          $published = (Get-Content -Raw (Join-Path $dir 'version.txt')).Trim()
+          if ($published -ne $env:VERSION) {
+            throw "v$env:VERSION already exists but Latest is '$published'. Bump the version or fix Latest by hand; not overwriting."
+          }
+          Write-Host "::notice::v$env:VERSION already shipped and Latest is $published; leaving Latest assets unchanged (bump the version to publish a new build)."
+          "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: Update Latest release
         if: steps.guard.outputs.skip != 'true'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: latest
           name: Latest
