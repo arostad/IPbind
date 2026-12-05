@@ -68,7 +68,7 @@ namespace IPbindTest
                     typeof(TitleBarTest).GetMethod("Record", F)));
 
                 Form owner = new Form();
-                string tmp = Path.Combine(Path.GetTempPath(), "ipbind-titlebar-test-" + Guid.NewGuid().ToString("N") + ".txt");
+                string tmp = Path.Combine(TestScratch.Create("titlebar"), "titlebar-test.txt");
 
                 using (Form about = (Form)Activator.CreateInstance(
                     typeof(IPbind.MainForm).Assembly.GetType("IPbind.AboutForm"), F, null,
@@ -86,6 +86,11 @@ namespace IPbindTest
                 {
                     CheckForm("Before you start", reminder);
                 }
+
+                using (Form missing = (Form)Activator.CreateInstance(
+                    typeof(IPbind.MainForm).Assembly.GetType("IPbind.AdapterMissingForm"), F, null,
+                    new object[] { owner, true, 1f, "Ethernet 9" }, null))
+                    CheckForm("Adapter not connected", missing);
 
                 // MainForm themes itself after its handle exists (ApplyDark), so the
                 // caption must follow later BackColor changes too.

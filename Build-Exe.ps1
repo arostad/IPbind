@@ -12,7 +12,9 @@
         Major  : reserved for large overhauls
       The value below is stamped into Version.cs (assembly metadata and
       BuildInfo.Version). Beta UI/log lines show it with a trailing "b"
-      (DisplayVersion); assembly, file, and installer versions stay numeric.
+      (DisplayVersion). Since 2.3.152 the Beta ProductVersion string
+      (AssemblyInformationalVersion) carries the b too; AssemblyVersion and
+      FileVersion stay four numeric integers, as Windows requires.
 
     LOCK-PROOF: if IPbind.exe is locked (antivirus or a running instance)
     the compiler cannot overwrite it, so this script deletes it first and,
@@ -34,7 +36,7 @@ param(
 )
 
 # ==============================================================
-$Version = '2.3.148'     # <-- BUMP THIS each change (see scheme above)
+$Version = '2.3.164'     # <-- BUMP THIS each change (see scheme above)
 # ==============================================================
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Definition
@@ -49,6 +51,8 @@ if (-not (Test-Path $man)) { Write-Error "Missing $man"; return }
 
 # --- generate Version.cs from $Version ---
 $numeric = "$Version.0"   # 4-part numeric file version, e.g. 2.1.101.0
+# ProductVersion string: Beta carries the trailing b (2.3.152b); prod stays numeric.
+$informational = if ($Channel -eq 'beta') { "${Version}b" } else { $Version }
 if ($Channel -eq 'beta') {
     $appName = 'IPbind Beta'
     $releaseTag = 'beta'
@@ -63,7 +67,7 @@ using System.Reflection;
 [assembly: AssemblyProduct("$appName")]
 [assembly: AssemblyVersion("$numeric")]
 [assembly: AssemblyFileVersion("$numeric")]
-[assembly: AssemblyInformationalVersion("$Version")]
+[assembly: AssemblyInformationalVersion("$informational")]
 namespace IPbind
 {
     internal static class BuildInfo
@@ -123,7 +127,9 @@ $cscArgs = @(
 if (Test-Path $ico) { $cscArgs = @("/win32icon:$ico", "/resource:$ico,IPbind.app.ico") + $cscArgs }
 else { Write-Warning 'app.ico not found in this folder - the exe (and its window/taskbar icon) will use the default icon.' }
 # Embedded so About's consent dialog shows exactly the installer's privacy page.
-$privacy = Join-Path $here 'installer\privacy.txt'
+# 2.3.153: the Beta has its own privacy page (its own ping Worker, which also
+# counts the state or province). Prod keeps installer\privacy.txt.
+$privacy = Join-Path $here ($(if ($Channel -eq 'beta') { 'installer\privacy-beta.txt' } else { 'installer\privacy.txt' }))
 if (-not (Test-Path $privacy)) { Write-Error "Missing $privacy"; return }
 $cscArgs = @("/resource:$privacy,IPbind.privacy.txt") + $cscArgs
 

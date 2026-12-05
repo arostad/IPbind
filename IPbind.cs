@@ -43,10 +43,12 @@ using System.Windows.Forms;
 // Build-Exe.ps1. -Channel beta builds the separate "IPbind Beta" app.
 // DisplayVersion is Version plus a trailing "b" in Beta, and every on-screen
 // version in Beta must use it (title bar, About, main-window update text,
-// console, prompts, installer wizard, and Apps & Features). Parsed versions,
-// version.txt, file versions, tags, and updater comparisons stay the numeric
-// Version (strip a trailing b if a display string is parsed). Prod display
-// is unchanged.
+// console, prompts, installer wizard, and Apps & Features). Since 2.3.152 the
+// Beta ProductVersion string, release title and the v<ver>b tag carry the b;
+// since 2.3.153 beta/version.txt ("2.3.153b") and the only Beta installer
+// (IPbind-Installer-v<ver>b-beta.exe) do too. File versions stay four numeric
+// integers. Updater comparisons strip a trailing b (VersionText /
+// UpdateChecker.IsNewerVersion). Prod is unchanged (numeric everywhere).
 
 namespace IPbind
 {
@@ -55,9 +57,26 @@ namespace IPbind
         [STAThread]
         static void Main(string[] args)
         {
+            Run(args, delegate
+            {
+                WindowTheme.ApplyPreferredAppMode();
+                Application.Run(new MainForm());
+            });
+        }
+
+        // The whole startup sequence. runMainWindow stands in for the main window
+        // so RefreshCrashTest can run the real sequence without opening one.
+        internal static void Run(string[] args, Action runMainWindow)
+        {
             DebugLog.Start();
             try
             {
+                // 2.3.154: before ANY window exists. The first-launch uninstaller
+                // refresh below shows a "Finishing the IPbind update..." window,
+                // and a failed refresh used to fall through to
+                // SetCompatibleTextRenderingDefault after that window, which
+                // throws and killed the app at launch.
+                InitWinForms();
                 if (UpdateChecker.TryRunApplyUpdate(args)) return;
                 UpdateChecker.BeginHelperCleanup(args);
                 InstalledVersionSync.Run();
@@ -68,14 +87,27 @@ namespace IPbind
                 // started and this process should exit.
                 if (UpdateChecker.TryStartUninstallerRefresh()) return;
 
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                WindowTheme.ApplyPreferredAppMode();
-                Application.Run(new MainForm());
+                runMainWindow();
             }
             finally
             {
                 DebugLog.Stop();
+            }
+        }
+
+        // Both calls must come before the first window is created. If a window
+        // somehow exists already, start anyway (default text rendering) and log a
+        // WARN instead of dying.
+        static void InitWinForms()
+        {
+            try
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Warn("WinForms setup after a window was created; continuing: " + ex.Message);
             }
         }
     }
@@ -803,8 +835,8 @@ namespace IPbind
         }
     }
 
-    // Display-only Beta suffix. File versions, version.txt, tags, and compares
-    // stay numeric; strip a trailing "b" before parsing.
+    // Beta "b" suffix. File versions and compares stay numeric; strip a
+    // trailing "b" before parsing (beta/version.txt, display strings).
     internal static class VersionText
     {
         public static string Numeric(string version)
@@ -847,6 +879,9 @@ namespace IPbind
             @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{0}_is1";
         const string ProdAppId = "{A42A329A-EDE5-4D63-B2C7-92947FE79E14}";
         const string BetaAppId = "{3E0BECC0-9CDB-47D6-BFFB-5A6B0DEEFC27}";
+        // 2.3.163 (R3): test-only. When set, TryReadUninstallString reads
+        // HKCU\<override>\{AppId}_is1 instead of the real Uninstall key.
+        internal static string UninstallKeyRootOverride { get; set; }
 
         public static void Run()
         {
@@ -889,6 +924,8 @@ namespace IPbind
             catch { return false; }
             string keyPath = string.Format(
                 UninstallKeyFormat, BuildInfo.IsBeta ? BetaAppId : ProdAppId);
+            if (!string.IsNullOrEmpty(UninstallKeyRootOverride))
+                keyPath = UninstallKeyRootOverride + "\\" + (BuildInfo.IsBeta ? BetaAppId : ProdAppId) + "_is1";
             try
             {
                 using (Microsoft.Win32.RegistryKey key =
@@ -976,6 +1013,202 @@ namespace IPbind
         public string Name;         // Windows connection name (real ID); never tidied
         public string Description;  // hardware description as Windows reports it
         public string Status;
+        public string Mac;          // 12 hex digits, upper case; null when Windows reports none
+    }
+
+    // The remembered adapter (adapter.txt): line 1 is the Windows connection
+    // name, line 2 is "mac=<12 hex>", line 3 is "desc=<Windows description>".
+    // Old files may hold only the name, or name + mac. A USB Ethernet adapter
+    // moved to another port can come back under a new name ("Ethernet 4"), so
+    // the MAC is the backup way to find it. The description is only for the
+    // missing-adapter message; it is never used to match. Pure and testable;
+    // MainForm does the selecting, saving and logging.
+    internal static class AdapterMemory
+    {
+        public static string NormalizeMac(string mac)
+        {
+            if (string.IsNullOrEmpty(mac)) return null;
+            StringBuilder sb = new StringBuilder();
+            foreach (char c in mac)
+                if (Uri.IsHexDigit(c)) sb.Append(char.ToUpperInvariant(c));
+            string m = sb.ToString();
+            if (m.Length != 12 || m == "000000000000") return null;
+            return m;
+        }
+
+        // AA-BB-CC-DD-EE-FF, or null when the MAC is not a usable identity.
+        public static string DisplayMac(string mac)
+        {
+            string m = NormalizeMac(mac);
+            if (m == null) return null;
+            return m.Substring(0, 2) + "-" + m.Substring(2, 2) + "-" + m.Substring(4, 2)
+                + "-" + m.Substring(6, 2) + "-" + m.Substring(8, 2) + "-" + m.Substring(10, 2);
+        }
+
+        // Single-line form of NetworkInterface.Description for adapter.txt.
+        // Control characters and line breaks become spaces; empty after tidy is
+        // stored as no desc line. This is not AdapterDisplay.CleanDescription
+        // (that strips (R)/(TM) for the dropdown only).
+        public static string SanitizeDesc(string desc)
+        {
+            if (string.IsNullOrEmpty(desc)) return null;
+            StringBuilder sb = new StringBuilder();
+            foreach (char c in desc)
+            {
+                if (c == '\r' || c == '\n' || c == '\t') sb.Append(' ');
+                else if (c >= 32) sb.Append(c);
+            }
+            string s = Regex.Replace(sb.ToString(), @"\s+", " ").Trim();
+            return s.Length == 0 ? null : s;
+        }
+
+        public static string Format(string name, string mac, string desc)
+        {
+            string m = NormalizeMac(mac);
+            string d = SanitizeDesc(desc);
+            string text = name;
+            if (m != null) text += Environment.NewLine + "mac=" + m;
+            if (d != null) text += Environment.NewLine + "desc=" + d;
+            return text;
+        }
+
+        public static void Parse(string text, out string name, out string mac, out string desc)
+        {
+            name = null; mac = null; desc = null;
+            if (string.IsNullOrEmpty(text)) return;
+            foreach (string raw in text.Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0) continue;
+                if (name == null) { name = line; continue; }
+                if (line.StartsWith("mac=", StringComparison.OrdinalIgnoreCase))
+                    mac = NormalizeMac(line.Substring(4));
+                else if (line.StartsWith("desc=", StringComparison.OrdinalIgnoreCase))
+                    desc = SanitizeDesc(line.Substring(5));
+            }
+        }
+
+        // Popup and console WARN use the same wording. Typographic apostrophe
+        // in "isn't" matches the other IPbind dialogs. A missing description
+        // drops that part; a missing MAC drops the parenthetical altogether.
+        public static string MissingMessage(string name, string desc, string mac)
+        {
+            return "The remembered adapter " + Who(name, desc, mac) + " isn\u2019t connected. Plug it in and click Refresh, or pick a different interface.";
+        }
+
+        // "'<name>' (<desc>, MAC AA-..)", "'<name>' (MAC AA-..)", or just "'<name>'".
+        static string Who(string name, string desc, string mac)
+        {
+            return "'" + name + "'" + Paren(desc, mac, false);
+        }
+
+        // " (<desc>, MAC AA-..)" / " (MAC AA-..)" / "". With alwaysMac, a missing
+        // MAC still prints "MAC unknown" so a conflict line always names both.
+        static string Paren(string desc, string mac, bool alwaysMac)
+        {
+            string d = SanitizeDesc(desc);
+            string m = DisplayMac(mac);
+            if (m == null)
+            {
+                if (!alwaysMac) return "";
+                m = "unknown";
+            }
+            return d != null ? " (" + d + ", MAC " + m + ")" : " (MAC " + m + ")";
+        }
+
+        // 2.3.152 (gilfoyle audit L5): each reason gets its own wording. The popup
+        // and the console WARN always share the text for the same case.
+        // Two or more listed adapters carry the remembered MAC and none has the
+        // remembered name, so IPbind can't tell which one it was.
+        public static string DuplicateMacMessage(string name, string desc, string mac)
+        {
+            return "IPbind didn\u2019t pick the remembered adapter " + Who(name, desc, mac)
+                + " because more than one adapter in the list has that MAC address. Pick the right interface from the list.";
+        }
+
+        // The remembered adapter is on this PC but the wired-only / non-virtual
+        // filter keeps it out of the list.
+        public static string HiddenMessage(string name, string desc, string mac)
+        {
+            return "The remembered adapter " + Who(name, desc, mac)
+                + " is hidden because the list shows only wired, non-virtual adapters. Tick 'Show all adapters' to list it, or pick a different interface.";
+        }
+
+        // M2: the remembered name now belongs to an adapter with a different MAC
+        // and no single adapter has the remembered MAC. Names both MACs.
+        public static string ConflictMessage(string name, string savedDesc, string savedMac, string nowDesc, string nowMac)
+        {
+            return "The name '" + name + "' now belongs to a different adapter" + Paren(nowDesc, nowMac, true)
+                + " than the one IPbind remembers" + Paren(savedDesc, savedMac, true)
+                + ", so nothing was selected. Plug in the remembered adapter and click Refresh, or pick an interface.";
+        }
+
+        // Popup heading (and window title suffix) for each reason.
+        public static string Heading(string reason)
+        {
+            switch (reason)
+            {
+                case "duplicate": return "Adapter MAC is shared";
+                case "hidden": return "Adapter is hidden";
+                case "conflict": return "Adapter has changed";
+                default: return "Adapter not connected";
+            }
+        }
+
+        // Returns the index to select, or -1 for nothing. reason: "name", "mac",
+        // "missing" (something was remembered but is not here: select nothing so
+        // Apply can never hit another adapter), or "first-run" (nothing was ever
+        // remembered: first Up adapter, else the first one).
+        public static int Resolve(string savedName, string savedMac, IList<Adapter> adapters, out string reason)
+        {
+            return Resolve(savedName, savedMac, adapters, null, out reason);
+        }
+
+        // 2.3.152 reasons when nothing is selected (gilfoyle audit M1, M2, L5):
+        // "missing" (not on this PC as far as IPbind can see), "duplicate" (no name
+        // match and 2+ listed adapters share the MAC), "hidden" (only in `hidden`,
+        // the adapters the wired-only / virtual filter left out), "conflict" (the
+        // name matches an adapter whose MAC differs from the saved one, and no
+        // single listed adapter has the saved MAC). A name match whose MAC differs
+        // never wins: a unique MAC match is preferred ("mac"), else nothing.
+        public static int Resolve(string savedName, string savedMac, IList<Adapter> adapters, IList<Adapter> hidden, out string reason)
+        {
+            reason = "missing";
+            int n = adapters == null ? 0 : adapters.Count;
+            if (string.IsNullOrEmpty(savedName))
+            {
+                reason = "first-run";
+                if (n == 0) return -1;
+                for (int i = 0; i < n; i++)
+                    if (adapters[i].Status == "Up") return i;
+                return 0;
+            }
+            string mac = NormalizeMac(savedMac);
+            int macFound = -1, macCount = 0;
+            if (mac != null)
+                for (int i = 0; i < n; i++)
+                    if (NormalizeMac(adapters[i].Mac) == mac) { macFound = i; macCount++; }
+            for (int i = 0; i < n; i++)
+            {
+                if (adapters[i].Name != savedName) continue;
+                string here = NormalizeMac(adapters[i].Mac);
+                // Old name-only file, or an adapter with no readable MAC: the name is all we have.
+                if (mac == null || here == null || here == mac) { reason = "name"; return i; }
+                if (macCount == 1) { reason = "mac"; return macFound; }
+                reason = "conflict";
+                return -1;
+            }
+            if (macCount == 1) { reason = "mac"; return macFound; }
+            if (macCount > 1) { reason = "duplicate"; return -1; }
+            if (hidden != null)
+                foreach (Adapter h in hidden)
+                    if (h != null && (h.Name == savedName || (mac != null && NormalizeMac(h.Mac) == mac)))
+                    {
+                        reason = "hidden";
+                        return -1;
+                    }
+            return -1;
+        }
     }
 
     // Display-only tidy for the interface dropdown. Matching, the remembered
@@ -1017,31 +1250,69 @@ namespace IPbind
         public string Error;
     }
 
+    // 2.3.157 (gilfoyle M1): a download that got an HTTP answer other than 200
+    // carries the status, so the uninstaller refresh can tell "the file is not
+    // there" (404, stop retrying) from every transient failure (retry later).
+    internal sealed class DownloadStatusException : HttpRequestException
+    {
+        public readonly HttpStatusCode StatusCode;
+
+        public DownloadStatusException(HttpStatusCode status)
+            : base(string.Format(CultureInfo.InvariantCulture,
+                "Response status code does not indicate success: {0} ({1}).",
+                (int)status, status))
+        {
+            StatusCode = status;
+        }
+    }
+
     static class UpdateChecker
     {
-        // Prod reads the Worker (usage count) and falls back to the latest release.
-        // Beta builds never touch the Worker and read only the beta pre-release, so
-        // a beta copy only ever updates from beta and a prod copy only from prod.
+        // Each channel asks its own ping Worker first (usage count) and falls back
+        // to its own GitHub release: prod uses ipbind-update-pings and "latest";
+        // since 2.3.153 the Beta uses ipbind-beta-update-pings and the "beta"
+        // pre-release. So a Beta copy only ever updates from beta and a prod copy
+        // only from prod. IPBIND_SKIP_UPDATE_PING=1 skips the Worker (CI/tests).
         const string WorkerVersionUrl =
             "https://ipbind-update-pings.dataspike.workers.dev/version.txt";
         const string ReleaseBaseUrl =
             "https://github.com/arostad/IPbind/releases/download/" + BuildInfo.ReleaseTag + "/";
         const string VersionUrl = ReleaseBaseUrl + "version.txt";
+        // 2.3.153 Beta: beta/version.txt carries the b ("2.3.153b") and only the
+        // b-named installer is published. Prod's version.txt stays numeric.
+        // Beta's privacy ping (country + state/province); prod never calls it.
+        const string BetaWorkerVersionUrl =
+            "https://ipbind-beta-update-pings.dataspike.workers.dev/version.txt";
         const string ExeUrl = ReleaseBaseUrl + "IPbind.exe";
         const string ChecksumUrl = ReleaseBaseUrl + "IPbind.exe.sha256";
         const string ExeFileName = "IPbind.exe";
+
+        // The exe the installer puts in the install folder: "IPbind Beta.exe" for
+        // the Beta (installer ExeName), "IPbind.exe" for prod. The installer-update
+        // helper checks and restarts this file (2.3.153: it used ExeFileName, so
+        // Beta updates installed but never restarted).
+        public static string InstalledExeFileName
+        {
+            get { return BuildInfo.IsBeta ? "IPbind Beta.exe" : "IPbind.exe"; }
+        }
         const long MinExeBytes = 20L * 1024L;
         const long MaxExeBytes = 500L * 1024L * 1024L;
         const int MaxRedirects = 5;
 
-        static readonly HashSet<string> TrustedDownloadHosts =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        static readonly HashSet<string> TrustedDownloadHosts = CreateTrustedHosts();
+
+        static HashSet<string> CreateTrustedHosts()
+        {
+            HashSet<string> hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 "ipbind-update-pings.dataspike.workers.dev",
                 "github.com",
                 "objects.githubusercontent.com",
                 "release-assets.githubusercontent.com"
             };
+            if (BuildInfo.IsBeta) hosts.Add("ipbind-beta-update-pings.dataspike.workers.dev");
+            return hosts;
+        }
 
         static readonly HttpClient Http = CreateClient();
         // sha256sum format: "<hash>  <filename>". Filename is IPbind.exe for
@@ -1061,14 +1332,41 @@ namespace IPbind
             return InstallerFileName(version, BuildInfo.IsBeta);
         }
 
+        // 2.3.153: the Beta publishes only the b-named installer
+        // (IPbind-Installer-v2.3.153b-beta.exe), whether or not the version text
+        // has the b. Prod is always numeric (IPbind-Installer-v2.3.148.exe).
         public static string InstallerFileName(string version, bool isBeta)
         {
             Version parsed;
-            if (string.IsNullOrEmpty(version) || !Version.TryParse(version, out parsed))
+            if (string.IsNullOrEmpty(version) || !VersionText.TryParse(version, out parsed))
                 throw new ArgumentException("version");
+            string numeric = VersionText.Numeric(version);
             if (isBeta)
-                return "IPbind-Installer-v" + version + "-beta.exe";
-            return "IPbind-Installer-v" + version + ".exe";
+                return "IPbind-Installer-v" + numeric + "b-beta.exe";
+            return "IPbind-Installer-v" + numeric + ".exe";
+        }
+
+        // True when remote is a higher version than current. A trailing "b" on
+        // either side is ignored (2.3.152b vs 2.3.151, 2.3.151b, or 2.3.152).
+        public static bool IsNewerVersion(string remote, string current)
+        {
+            Version r, c;
+            if (!VersionText.TryParse(remote, out r)) return false;
+            if (!VersionText.TryParse(current, out c)) c = new Version(0, 0);
+            return r.CompareTo(c) > 0;
+        }
+
+        // GitHub version.txt of this channel (latest or beta).
+        static bool TryReadChannelVersion(out string remoteText, out Version remote, out string error)
+        {
+            return TryReadVersion(VersionUrl, out remoteText, out remote, out error);
+        }
+
+        // The privacy ping Worker for this channel (prod: country; Beta since
+        // 2.3.153: country + state/province). GitHub is the fallback.
+        public static string PingVersionUrl
+        {
+            get { return BuildInfo.IsBeta ? BetaWorkerVersionUrl : WorkerVersionUrl; }
         }
 
         public static string InstallerUrl(string version)
@@ -1076,11 +1374,16 @@ namespace IPbind
             string fileName = InstallerFileName(version);
             // Prod uses the permanent v<version> release so a first-launch
             // uninstaller refresh for this build still works after a later
-            // Latest publish. Beta keeps using the moving beta tag.
+            // Latest publish. The Beta has no per-version release (the one
+            // "beta" pre-release is edited in place; v<ver>b is only a git tag),
+            // so it uses the moving beta tag. Once a newer Beta is published
+            // that 404s; since 2.3.157 only that 404 stops the refresh for the
+            // version (see RefreshFailedFileName); any other failure is retried
+            // at a later launch.
             if (BuildInfo.IsBeta)
                 return ReleaseBaseUrl + fileName;
             return "https://github.com/arostad/IPbind/releases/download/v"
-                + version + "/" + fileName;
+                + VersionText.Numeric(version) + "/" + fileName;
         }
 
         public static bool TryParseChecksum(string text, out string hash)
@@ -1104,9 +1407,13 @@ namespace IPbind
         {
             if (!IsInstallerManaged(installDirectory)) return false;
             string uninstallString;
+            // 2.3.163 (R3): no matching key in THIS user's HKCU means another Windows
+            // user installed it, or the app runs elevated as a different admin (over-the-
+            // shoulder UAC). Never repair then: it would download and install a second
+            // copy of the installer under the wrong user's Apps & Features.
             if (!InstalledVersionSync.TryReadUninstallString(
                     installDirectory, out uninstallString))
-                return true;
+                return false;
             return !UninstallStringIsCurrent(uninstallString);
         }
 
@@ -1239,14 +1546,16 @@ namespace IPbind
             return url + separator + "t=" + unixMilliseconds;
         }
 
-        static HttpResponseMessage GetTrusted(string url)
+        static HttpResponseMessage GetTrusted(
+            string url, CancellationToken token = default(CancellationToken))
         {
+            if (RequestForTest != null) return RequestForTest(url);
             Uri current = new Uri(FreshUrl(url), UriKind.Absolute);
             for (int redirect = 0; ; redirect++)
             {
                 EnsureTrustedUri(current);
                 HttpResponseMessage response = Http.GetAsync(
-                    current, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+                    current, HttpCompletionOption.ResponseHeadersRead, token).GetAwaiter().GetResult();
                 if (!IsRedirect(response.StatusCode)) return response;
 
                 if (redirect >= MaxRedirects)
@@ -1280,16 +1589,26 @@ namespace IPbind
             return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
         }
 
+        static void EnsureDownloadStatus(HttpResponseMessage response)
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new DownloadStatusException(response.StatusCode);
+        }
+
         static string ReadChecksum()
         {
             return ReadChecksum(ChecksumUrl);
         }
 
-        static string ReadChecksum(string url)
+        static string ReadChecksum(
+            string url, CancellationToken token = default(CancellationToken),
+            RefreshWatch watch = null)
         {
-            using (HttpResponseMessage response = GetTrusted(url))
+            using (HttpResponseMessage response = GetTrusted(url, token))
+            using (token.Register(delegate { try { response.Dispose(); } catch { } }))
             {
-                response.EnsureSuccessStatusCode();
+                if (watch != null) watch.Touch();
+                EnsureDownloadStatus(response);
                 using (Stream input = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
                 using (StreamReader reader = new StreamReader(
                     input, Encoding.ASCII, false))
@@ -1300,6 +1619,7 @@ namespace IPbind
                         throw new InvalidOperationException(
                             "The update checksum was not readable.");
 
+                    if (watch != null) watch.Touch();
                     string hash;
                     if (!TryParseChecksum(new string(buffer, 0, count), out hash))
                         throw new InvalidOperationException(
@@ -1314,11 +1634,15 @@ namespace IPbind
             DownloadTrustedFile(ExeUrl, destination);
         }
 
-        static void DownloadTrustedFile(string url, string destination)
+        static void DownloadTrustedFile(
+            string url, string destination, CancellationToken token = default(CancellationToken),
+            RefreshWatch watch = null)
         {
-            using (HttpResponseMessage response = GetTrusted(url))
+            using (HttpResponseMessage response = GetTrusted(url, token))
+            using (token.Register(delegate { try { response.Dispose(); } catch { } }))
             {
-                response.EnsureSuccessStatusCode();
+                if (watch != null) watch.Touch();
+                EnsureDownloadStatus(response);
                 long? contentLength = response.Content.Headers.ContentLength;
                 if (contentLength.HasValue && contentLength.Value > MaxExeBytes)
                     throw new InvalidOperationException(
@@ -1334,6 +1658,8 @@ namespace IPbind
                     int read;
                     while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
                     {
+                        token.ThrowIfCancellationRequested();
+                        if (watch != null) watch.Touch();
                         total += read;
                         if (total > MaxExeBytes)
                             throw new InvalidOperationException(
@@ -1469,19 +1795,30 @@ namespace IPbind
             return remote.CompareTo(current) == 0;
         }
 
+        // 2.3.155 (Andy, Dec 2 2026): CI and tests set IPBIND_SKIP_UPDATE_PING=1 so
+        // GitHub runners and test launches never count as usage. With it set, the
+        // update check skips the ping Worker and reads only GitHub's version.txt.
+        // Unset (every real user), nothing changes.
+        public static bool SkipUpdatePing
+        {
+            get { return Environment.GetEnvironmentVariable("IPBIND_SKIP_UPDATE_PING") == "1"; }
+        }
+
+        // Test seam: replaces every version-check request (null in production).
+        internal static Func<string, HttpResponseMessage> RequestForTest { get; set; }
+
         public static UpdateInfo Check()
         {
             string remoteText;
             Version remote;
             string error;
-            if ((!BuildInfo.IsBeta
-                    && TryReadVersion(WorkerVersionUrl, out remoteText, out remote, out error))
-                || TryReadVersion(VersionUrl, out remoteText, out remote, out error))
+            bool skipPing = SkipUpdatePing;
+            if (skipPing)
+                DebugLog.Info("update check: ping Worker skipped (IPBIND_SKIP_UPDATE_PING=1), reading GitHub only");
+            if ((!skipPing && TryReadVersion(PingVersionUrl, out remoteText, out remote, out error))
+                || TryReadChannelVersion(out remoteText, out remote, out error))
             {
-                Version current;
-                if (!Version.TryParse(BuildInfo.Version, out current))
-                    current = new Version(0, 0);
-                bool newer = remote.CompareTo(current) > 0;
+                bool newer = IsNewerVersion(remoteText, BuildInfo.Version);
                 DebugLog.Info("update check current=" + BuildInfo.Version + " remote=" + remoteText
                     + " compare=" + (newer ? "newer" : "same-or-older"));
                 return new UpdateInfo
@@ -1522,7 +1859,7 @@ namespace IPbind
                     string[] lines = body.Trim().Split(new char[] { '\n', '\r' });
                     remoteText = lines[0].Trim();
                     Version parsed;
-                    if (!Version.TryParse(remoteText, out parsed))
+                    if (!VersionText.TryParse(remoteText, out parsed))
                     {
                         error = "Latest version string was not readable.";
                         return false;
@@ -1617,6 +1954,200 @@ namespace IPbind
             }
         }
 
+        // ---- 2.3.163 (security item 9): what the elevated update helper accepts ----
+        // The helper runs with the app's rights and gets its paths and hash on the
+        // command line, so a same-user process could start it with its own file.
+        // (a) the staged file must be a name the updater creates, in the install
+        // folder or the local update folder; (b) the helper must be the updater's own
+        // copy; (c) the staged file must carry a valid Authenticode signature from
+        // "CN=Andrew Rostad" (the same rule CI uses) before it is run or swapped in.
+        static readonly Regex PendingNameRegex = new Regex(
+            @"\A(IPbind\.exe|IPbind-Installer-v[0-9.]+b?(-beta)?\.exe)\.[0-9a-f]{32}\.new\z",
+            RegexOptions.CultureInvariant);
+        static readonly Regex HelperNameRegex = new Regex(
+            @"\A\.IPbind-update-helper-[0-9a-f]{32}\.exe\z", RegexOptions.CultureInvariant);
+        // The certificate's simple name (its CN) must be exactly this. Review L3: a substring match
+        // also accepted names such as "Andrew Rostad Holdings". A future change of the Artifact
+        // Signing identity needs a bridge release first, signed by the old identity.
+        public const string RequiredSignerName = "Andrew Rostad";
+        // Test seam only (tests compile this file in): the path the helper checks for rule (b).
+        internal static string HelperPathForChecks = null;
+        // Test seam only: stands in for the Authenticode check of an existing exe-update target.
+        internal static Func<string, string> TargetSignatureCheckForTests = null;
+        // Rule (c) signer test on the certificate's simple name (CN).
+        internal static bool IsRequiredSigner(string simpleName)
+        {
+            return string.Equals(simpleName, RequiredSignerName, StringComparison.Ordinal);
+        }
+
+        static bool SameFolder(string a, string b)
+        {
+            try
+            {
+                return string.Equals(
+                    Path.GetFullPath(a).TrimEnd('\\', '/'),
+                    Path.GetFullPath(b).TrimEnd('\\', '/'),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        static bool SignedExeTargetInHelperFolder(string folder, string targetFileName)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(targetFileName)
+                    || !string.Equals(targetFileName, Path.GetFileName(targetFileName), StringComparison.Ordinal)
+                    || !targetFileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    return false;
+                string helperDir = Path.GetDirectoryName(Path.GetFullPath(HelperPathForChecks ?? Application.ExecutablePath));
+                if (!SameFolder(helperDir, folder)) return false;
+                string target = Path.Combine(folder, targetFileName);
+                if (!File.Exists(target)) return false;
+                Func<string, string> check = TargetSignatureCheckForTests ?? SignatureProblem;
+                return check(target) == null;
+            }
+            catch { return false; }
+        }
+
+        // Rules (a) and (b). folder = the target's folder (exe update) or the install folder.
+        internal static void CheckHelperArguments(
+            string pending, string folder, string targetFileName, bool installer)
+        {
+            string pendingName = Path.GetFileName(pending);
+            if (!PendingNameRegex.IsMatch(pendingName)
+                || pendingName.StartsWith("IPbind-Installer-", StringComparison.Ordinal) != installer)
+                throw new InvalidOperationException("The update file name is not one the updater creates.");
+            string pendingFolder = Path.GetDirectoryName(pending);
+            if (!SameFolder(pendingFolder, folder) && !SameFolder(pendingFolder, LocalUpdateDirectory()))
+                throw new InvalidOperationException("The update file is not in the install folder or the update folder.");
+            if (!installer)
+            {
+                // Installed copies are named IPbind.exe / IPbind Beta.exe. A Portable copy keeps the
+                // release file name (IPbind-Portable-beta.exe), a browser suffix, or any name the user
+                // chose, so any other target is accepted only when it is an existing .exe in the
+                // helper's own folder whose current file is signed by Andrew Rostad (review H1).
+                bool installedName = string.Equals(targetFileName, "IPbind.exe", StringComparison.Ordinal)
+                    || string.Equals(targetFileName, "IPbind Beta.exe", StringComparison.Ordinal);
+                if (!installedName && !SignedExeTargetInHelperFolder(folder, targetFileName))
+                    throw new InvalidOperationException("The update target is not an IPbind executable.");
+            }
+            string helperName = Path.GetFileName(HelperPathForChecks ?? Application.ExecutablePath);
+            if (!HelperNameRegex.IsMatch(helperName ?? ""))
+                throw new InvalidOperationException("The update helper is not the updater's own copy.");
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WinTrustFileInfo
+        {
+            public uint cbStruct;
+            [MarshalAs(UnmanagedType.LPWStr)] public string pcwszFilePath;
+            public IntPtr hFile;
+            public IntPtr pgKnownSubject;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WinTrustData
+        {
+            public uint cbStruct;
+            public IntPtr pPolicyCallbackData;
+            public IntPtr pSIPClientData;
+            public uint dwUIChoice;
+            public uint fdwRevocationChecks;
+            public uint dwUnionChoice;
+            public IntPtr pFile;
+            public uint dwStateAction;
+            public IntPtr hWVTStateData;
+            public IntPtr pwszURLReference;
+            public uint dwProvFlags;
+            public uint dwUIContext;
+            public IntPtr pSignatureSettings;
+        }
+
+        [DllImport("wintrust.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, IntPtr data);
+
+        // WinVerifyTrust (WINTRUST_ACTION_GENERIC_VERIFY_V2): 0 means a valid, trusted signature.
+        internal static int WinVerifyTrustFile(string path)
+        {
+            Guid action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+            WinTrustFileInfo file = new WinTrustFileInfo();
+            file.cbStruct = (uint)Marshal.SizeOf(typeof(WinTrustFileInfo));
+            file.pcwszFilePath = path;
+            IntPtr pFile = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WinTrustFileInfo)));
+            IntPtr pData = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WinTrustData)));
+            try
+            {
+                Marshal.StructureToPtr(file, pFile, false);
+                WinTrustData data = new WinTrustData();
+                data.cbStruct = (uint)Marshal.SizeOf(typeof(WinTrustData));
+                data.dwUIChoice = 2;            // WTD_UI_NONE
+                data.fdwRevocationChecks = 0;   // WTD_REVOKE_NONE (no network from the elevated helper)
+                data.dwUnionChoice = 1;         // WTD_CHOICE_FILE
+                data.pFile = pFile;
+                data.dwStateAction = 0;         // WTD_STATEACTION_IGNORE
+                data.dwProvFlags = 0x1000;      // WTD_CACHE_ONLY_URL_RETRIEVAL
+                Marshal.StructureToPtr(data, pData, false);
+                return WinVerifyTrust(new IntPtr(-1), ref action, pData);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pData);
+                Marshal.FreeHGlobal(pFile);
+            }
+        }
+
+        // Rule (c). Returns null when the file is validly signed by the required signer,
+        // else the reason.
+        internal static string SignatureProblem(string path)
+        {
+            int trust = WinVerifyTrustFile(path);
+            if (trust != 0)
+                return "its signature is missing or not valid (WinVerifyTrust 0x"
+                    + trust.ToString("X8") + ")";
+            string subject, signerName;
+            try
+            {
+                System.Security.Cryptography.X509Certificates.X509Certificate2 cert =
+                    new System.Security.Cryptography.X509Certificates.X509Certificate2(
+                        System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(path));
+                subject = cert.Subject;
+                signerName = cert.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false);
+            }
+            catch (Exception ex) { return "its signer could not be read (" + ex.Message + ")"; }
+            if (!IsRequiredSigner(signerName))
+                return "it is not signed by Andrew Rostad (signer: " + subject + ")";
+            return null;
+        }
+
+        // Test builds only: IPBIND_TEST_ALLOW_UNSIGNED_UPDATE=1 skips rule (c), and only
+        // when this exe is itself not validly signed. A released (signed) build never
+        // honors it, so it cannot be used to bypass the check.
+        static bool UnsignedTestSkipAllowed()
+        {
+            if (Environment.GetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE") != "1")
+                return false;
+            try { return WinVerifyTrustFile(Application.ExecutablePath) != 0; }
+            catch { return false; }
+        }
+
+        internal static void RequireSignedUpdate(string pending)
+        {
+            if (UnsignedTestSkipAllowed()) return;
+            string problem = SignatureProblem(pending);
+            if (problem != null)
+                throw new InvalidOperationException(
+                    "The downloaded update was refused: " + problem + ".");
+        }
+
+        internal static bool IsHelperCleanupTarget(string helperPath, string runningExePath)
+        {
+            string name = Path.GetFileName(helperPath);
+            if (!HelperNameRegex.IsMatch(name ?? "")) return false;
+            string folder = Path.GetDirectoryName(Path.GetFullPath(helperPath));
+            return SameFolder(folder, Path.GetDirectoryName(runningExePath))
+                || SameFolder(folder, LocalUpdateDirectory());
+        }
         static void ApplyUpdate(string[] args)
         {
             if (args.Length != 5)
@@ -1633,6 +2164,7 @@ namespace IPbind
                 throw new ArgumentException("The update helper arguments were invalid.");
             }
 
+            CheckHelperArguments(pending, Path.GetDirectoryName(target), Path.GetFileName(target), false);
             WaitForParent(parentPid);
 
             FileInfo downloaded = new FileInfo(pending);
@@ -1649,6 +2181,7 @@ namespace IPbind
                     "The downloaded update failed its integrity check.");
             }
 
+            RequireSignedUpdate(pending);
             ReplaceTarget(pending, target);
             if (!File.Exists(target))
                 throw new InvalidOperationException("The updated executable is missing.");
@@ -1685,6 +2218,7 @@ namespace IPbind
                 throw new ArgumentException("The update helper arguments were invalid.");
             }
 
+            CheckHelperArguments(pending, installDir, null, true);
             WaitForParent(parentPid);
 
             FileInfo downloaded = new FileInfo(pending);
@@ -1701,10 +2235,16 @@ namespace IPbind
                     "The downloaded update failed its integrity check.");
             }
 
+            RequireSignedUpdate(pending);
             ProcessStartInfo setup = new ProcessStartInfo();
             setup.FileName = pending;
             setup.Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART "
                 + "/NORESTARTAPPLICATIONS /DIR=" + QuoteArgument(installDir);
+            // 2.3.153 (Beta only): tell the Beta installer this helper restarts the
+            // app itself, so its old-helper relaunch entry stays off. Prod's
+            // arguments are unchanged.
+            if (BuildInfo.IsBeta)
+                setup.Arguments += " /IPBINDHELPERRELAUNCHES";
             setup.UseShellExecute = false;
             setup.CreateNoWindow = true;
             using (Process process = Process.Start(setup))
@@ -1718,7 +2258,7 @@ namespace IPbind
                         + process.ExitCode.ToString() + ".");
             }
 
-            string target = Path.Combine(installDir, ExeFileName);
+            string target = Path.Combine(installDir, InstalledExeFileName);
             if (!File.Exists(target))
                 throw new InvalidOperationException("The updated executable is missing.");
         }
@@ -1744,7 +2284,7 @@ namespace IPbind
                     if (args.Length > 2)
                     {
                         string installDir = Path.GetFullPath(args[2]);
-                        target = Path.Combine(installDir, ExeFileName);
+                        target = Path.Combine(installDir, InstalledExeFileName);
                         errorFile = Path.Combine(installDir, "update-error.txt");
                     }
                     ApplyInstallerUpdate(args);
@@ -1808,6 +2348,9 @@ namespace IPbind
                 helperPath, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase))
                 return;
 
+            if (!IsHelperCleanupTarget(helperPath, Application.ExecutablePath))
+                return;
+
             Thread cleanup = new Thread(delegate()
             {
                 for (int attempt = 0; attempt < 20; attempt++)
@@ -1830,7 +2373,7 @@ namespace IPbind
             string remoteText;
             Version remote;
             string error;
-            if (!TryReadVersion(VersionUrl, out remoteText, out remote, out error)
+            if (!TryReadChannelVersion(out remoteText, out remote, out error)
                 || string.IsNullOrEmpty(remoteText))
             {
                 throw new InvalidOperationException(
@@ -1842,10 +2385,12 @@ namespace IPbind
         }
 
         static string DownloadVerifiedInstaller(
-            string version, string installDirectory, out string expectedHash)
+            string version, string installDirectory, out string expectedHash,
+            CancellationToken token = default(CancellationToken),
+            RefreshWatch watch = null)
         {
             string url = InstallerUrl(version);
-            expectedHash = ReadChecksum(url + ".sha256");
+            expectedHash = ReadChecksum(url + ".sha256", token, watch);
             string stagingDirectory = ChooseStagingDirectory(installDirectory);
             string fileName = InstallerFileName(version);
             for (int attempt = 0; attempt < 2; attempt++)
@@ -1855,7 +2400,7 @@ namespace IPbind
                     fileName + "." + Guid.NewGuid().ToString("N") + ".new");
                 try
                 {
-                    DownloadTrustedFile(url, pending);
+                    DownloadTrustedFile(url, pending, token, watch);
                     long size = new FileInfo(pending).Length;
                     if (size < MinExeBytes)
                         throw new InvalidOperationException("Download failed.");
@@ -1946,6 +2491,232 @@ namespace IPbind
         // uninstaller (no /IPBINDPROMPT). Downloads this build's installer
         // and lets a helper run it silently after this process exits.
         // Returns true when the helper was started and Main should return.
+        // Test seam: replaces the installer download in TryStartUninstallerRefresh.
+        internal delegate string InstallerDownloader(
+            string version, string installDirectory, out string expectedHash);
+        internal static InstallerDownloader RefreshDownloader { get; set; }
+
+        // Test seam: the settings folder (%APPDATA%\<AppName>) the refresh reads
+        // update-check.txt from and writes its failure marker to.
+        internal static string SettingsDirOverride { get; set; }
+
+        static string SettingsDir
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(SettingsDirOverride)) return SettingsDirOverride;
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    BuildInfo.AppName);
+            }
+        }
+
+        // 2.3.157 (gilfoyle M1). 2.3.156 wrote this marker on ANY failed refresh,
+        // so one offline first launch (proxy, captive portal, GitHub outage,
+        // timeout, 5xx) skipped the repair for that version forever, and prod
+        // would have inherited that at promotion. Now:
+        //  - RefreshFailedFileName holds the version whose installer is not
+        //    there (HTTP 404; the Beta's moving "beta" tag no longer has this
+        //    version). Only that stops retries for the version.
+        //  - RefreshRetryFileName holds "<version>|<UTC time>|<failures>" (2.3.158
+        //    adds the count; older stamps count as 1) of the last other failure, so
+        //    a launch within the backoff of it skips the attempt (no window flash and
+        //    no GitHub request on every launch) and any later launch tries again.
+        //    The backoff is RefreshRetryBackoff, longer after repeated failures.
+        public const string RefreshFailedFileName = "uninstaller-refresh-failed.txt";
+        public const string RefreshRetryFileName = "uninstaller-refresh-retry.txt";
+        internal static TimeSpan RefreshRetryBackoff = TimeSpan.FromHours(1);
+
+        // True when the exception (or anything it wraps) is an HTTP 404.
+        internal static bool IsNotFoundFailure(Exception exception)
+        {
+            Exception current = exception;
+            for (int depth = 0; current != null && depth < 12; depth++)
+            {
+                DownloadStatusException status = current as DownloadStatusException;
+                if (status != null && status.StatusCode == HttpStatusCode.NotFound)
+                    return true;
+                current = current.InnerException;
+            }
+            return false;
+        }
+
+        // True when a transient failure for this version was recorded less than
+        // RefreshRetryBackoff ago. A stamp in the future (clock change) or for
+        // another version does not count.
+        internal static bool RefreshRetryIsBackedOff(string retryFile, DateTime utcNow)
+        {
+            DateTime when;
+            int failures;
+            if (!TryReadRefreshRetry(retryFile, out when, out failures)) return false;
+            TimeSpan age = utcNow - when;
+            return age >= TimeSpan.Zero && age < RefreshBackoffFor(failures);
+        }
+
+        // 2.3.158: the wait grows with repeated failures for the same version (still
+        // retried, just less often): base for 1-2 failures, 6x for 3-4, 24x from 5.
+        internal static TimeSpan RefreshBackoffFor(int failures)
+        {
+            if (failures >= 5) return TimeSpan.FromTicks(RefreshRetryBackoff.Ticks * 24);
+            if (failures >= 3) return TimeSpan.FromTicks(RefreshRetryBackoff.Ticks * 6);
+            return RefreshRetryBackoff;
+        }
+
+        // Stamp: "<version>|<UTC o-format>" or "<version>|<UTC>|<failures>" (2.3.158).
+        // Another version's, a garbled or a missing stamp reads as "no stamp".
+        static bool TryReadRefreshRetry(string retryFile, out DateTime when, out int failures)
+        {
+            when = DateTime.MinValue;
+            failures = 1;
+            try
+            {
+                if (!File.Exists(retryFile)) return false;
+                string[] parts = File.ReadAllText(retryFile).Trim().Split('|');
+                if ((parts.Length != 2 && parts.Length != 3)
+                    || !string.Equals(parts[0], BuildInfo.Version, StringComparison.Ordinal))
+                    return false;
+                if (!DateTime.TryParse(parts[1], CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out when))
+                    return false;
+                int n;
+                if (parts.Length == 3 && int.TryParse(parts[2], NumberStyles.None,
+                    CultureInfo.InvariantCulture, out n) && n >= 1)
+                    failures = n;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        // update-check.txt is written by the installer: "auto" (default) or
+        // "manual". Only an explicit "manual" turns off the launch check; a
+        // missing or unreadable file keeps automatic checks, so portable copies
+        // behave as before. Manual checks from About always work.
+        public static bool LaunchCheckEnabled(string updateCheckFile)
+        {
+            try
+            {
+                if (!File.Exists(updateCheckFile)) return true;
+                string mode = File.ReadAllText(updateCheckFile).Trim();
+                return !string.Equals(mode, "manual", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return true; }
+        }
+
+        // 2.3.158 (gilfoyle N1): the first-launch repair runs before the main window,
+        // and the shared HttpClient allows 15 minutes (right for a user-chosen
+        // update download). A proxy or captive portal that accepts the connection and
+        // then goes silent could therefore freeze a launch for 15 minutes, once an
+        // hour, forever. The repair alone gets its own limits. A timeout is an
+        // ordinary transient failure: retry stamp, backoff, retried later. The
+        // normal update download does not use them and keeps the 15 minute client
+        // timeout.
+        // 2.3.159 (gilfoyle N4): 2.3.158's single 30 s limit covered the whole
+        // download, so a slow but working link (under about 75 KB/s) could never
+        // finish the repair. Now RefreshDownloadTimeout (30 s) is a STALL limit: it
+        // restarts whenever bytes arrive (RefreshWatch.Touch), so a stalled server is
+        // still cut off in about 30 s, and RefreshTotalTimeout is the hard cap on the
+        // whole attempt (a link that trickles forever must still end).
+        // 2.3.160 (gilfoyle N7): the cap is 2 minutes, not 5. The "Finishing update"
+        // window has no buttons, so the cap is how long a trickling link can hold
+        // the launch.
+        internal static TimeSpan RefreshDownloadTimeout = TimeSpan.FromSeconds(30);
+        internal static TimeSpan RefreshTotalTimeout = TimeSpan.FromMinutes(2);
+
+        // Time since the repair started and since it last made progress (response
+        // headers, a checksum read, or bytes of the installer). Touch is called by
+        // the worker; the UI thread's wait loop reads it. A Stopwatch, not
+        // DateTime.UtcNow (2.3.160, gilfoyle N7), so moving the system clock back
+        // cannot pause the stall limit or the cap.
+        internal sealed class RefreshWatch
+        {
+            readonly Stopwatch clock = Stopwatch.StartNew();
+            long lastTicks; // clock ticks (TimeSpan) at the last progress; 0 = start
+
+            public void Touch()
+            {
+                System.Threading.Interlocked.Exchange(ref lastTicks, clock.Elapsed.Ticks);
+            }
+
+            public TimeSpan Elapsed
+            {
+                get { return clock.Elapsed; }
+            }
+
+            public TimeSpan SinceProgress
+            {
+                get
+                {
+                    return clock.Elapsed
+                        - TimeSpan.FromTicks(System.Threading.Interlocked.Read(ref lastTicks));
+                }
+            }
+        }
+
+        // Runs the repair download on a worker thread and waits for it, keeping the
+        // status window repainted: it gives up when there has been no progress for
+        // RefreshDownloadTimeout, or after RefreshTotalTimeout in all. The worker
+        // is cancelled on timeout and a late result is deleted. The original
+        // exception (for example a 404 DownloadStatusException) is rethrown as is.
+        internal static string DownloadForRefresh(
+            string directory, out string expectedHash)
+        {
+            // Not disposed on the timeout path: the abandoned worker may still touch
+            // its token, and a CancellationTokenSource holds no handle until asked.
+            CancellationTokenSource cancel = new CancellationTokenSource();
+            CancellationToken token = cancel.Token;
+            RefreshWatch watch = new RefreshWatch();
+            string hashResult = "";
+            string version = BuildInfo.Version;
+            System.Threading.Tasks.Task<string> work = System.Threading.Tasks.Task.Factory.StartNew(
+                delegate
+                {
+                    string hash;
+                    string file = RefreshDownloader != null
+                        ? RefreshDownloader(version, directory, out hash)
+                        : DownloadVerifiedInstaller(version, directory, out hash, token, watch);
+                    hashResult = hash;
+                    return file;
+                },
+                CancellationToken.None,
+                System.Threading.Tasks.TaskCreationOptions.LongRunning,
+                System.Threading.Tasks.TaskScheduler.Default);
+
+            bool capped = false;
+            WaitHandle done = ((IAsyncResult)work).AsyncWaitHandle;
+            while (!done.WaitOne(100))
+            {
+                try { Application.DoEvents(); } catch { }
+                if (watch.Elapsed >= RefreshTotalTimeout) { capped = true; break; }
+                if (watch.SinceProgress >= RefreshDownloadTimeout) break;
+            }
+            if (!work.IsCompleted)
+            {
+                cancel.Cancel();
+                work.ContinueWith(delegate(System.Threading.Tasks.Task<string> late)
+                {
+                    if (late.Status == System.Threading.Tasks.TaskStatus.RanToCompletion)
+                    {
+                        try { File.Delete(late.Result); } catch { }
+                    }
+                    else
+                    {
+                        Exception ignored = late.Exception;
+                    }
+                });
+                throw new TimeoutException(capped
+                    ? string.Format(CultureInfo.InvariantCulture,
+                        "The uninstaller repair download did not finish within {0} seconds.",
+                        (int)RefreshTotalTimeout.TotalSeconds)
+                    : string.Format(CultureInfo.InvariantCulture,
+                        "The uninstaller repair download made no progress for {0} seconds.",
+                        (int)RefreshDownloadTimeout.TotalSeconds));
+            }
+            string pending = work.GetAwaiter().GetResult();
+            expectedHash = hashResult;
+            cancel.Dispose();
+            return pending;
+        }
+
         public static bool TryStartUninstallerRefresh()
         {
             string directory;
@@ -1960,6 +2731,34 @@ namespace IPbind
             }
             if (string.IsNullOrEmpty(directory) || !UninstallerNeedsRefresh(directory))
                 return false;
+
+            // 2.3.156 (gilfoyle M2): the privacy page promises no network calls on
+            // its own when the launch check is off, so the refresh download obeys
+            // that setting too. The old uninstaller still works, and the next
+            // in-app update (which runs the full installer) replaces it anyway.
+            string settings = SettingsDir;
+            if (!LaunchCheckEnabled(Path.Combine(settings, "update-check.txt")))
+            {
+                DebugLog.Info("uninstaller refresh skipped: update checks at launch are off");
+                return false;
+            }
+            string failedFile = Path.Combine(settings, RefreshFailedFileName);
+            string retryFile = Path.Combine(settings, RefreshRetryFileName);
+            try
+            {
+                if (File.Exists(failedFile)
+                    && string.Equals(File.ReadAllText(failedFile).Trim(), BuildInfo.Version, StringComparison.Ordinal))
+                {
+                    DebugLog.Info("uninstaller refresh skipped: the installer for " + BuildInfo.Version + " was not found");
+                    return false;
+                }
+            }
+            catch { }
+            if (RefreshRetryIsBackedOff(retryFile, DateTime.UtcNow))
+            {
+                DebugLog.Info("uninstaller refresh skipped: the last attempt for " + BuildInfo.Version + " failed less than an hour ago");
+                return false;
+            }
 
             Form status = null;
             try
@@ -1976,8 +2775,7 @@ namespace IPbind
                 }
 
                 string expectedHash;
-                string pending = DownloadVerifiedInstaller(
-                    BuildInfo.Version, directory, out expectedHash);
+                string pending = DownloadForRefresh(directory, out expectedHash);
                 StartInstallerHelper(pending, directory, expectedHash);
                 DebugLog.Info(
                     "uninstaller refresh helper started version=" + BuildInfo.Version);
@@ -1985,7 +2783,27 @@ namespace IPbind
             }
             catch (Exception ex)
             {
-                DebugLog.Exception("uninstaller refresh", ex);
+                // Not fatal: the app starts normally. Only a 404 is final for this
+                // version; anything else (offline, proxy, captive portal, timeout,
+                // GitHub 5xx) is retried at a later launch after the backoff.
+                DebugLog.Warn("uninstaller refresh failed, starting normally: " + MostSpecificMessage(ex));
+                try
+                {
+                    Directory.CreateDirectory(settings);
+                    if (IsNotFoundFailure(ex))
+                        File.WriteAllText(failedFile, BuildInfo.Version);
+                    else
+                    {
+                        DateTime previousWhen;
+                        int failures;
+                        if (!TryReadRefreshRetry(retryFile, out previousWhen, out failures))
+                            failures = 0;
+                        File.WriteAllText(retryFile, BuildInfo.Version + "|"
+                            + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)
+                            + "|" + (failures + 1).ToString(CultureInfo.InvariantCulture));
+                    }
+                }
+                catch { }
                 return false;
             }
             finally
@@ -3462,6 +4280,49 @@ namespace IPbind
         }
     }
 
+    // 2.3.153: every warning popup the user can switch off for good, and the
+    // flag file that does it (in the settings folder):
+    //  - "Before you start" (Return to DHCP reminder), "Don't show this again"
+    //    -> dhcp-reminder-dismissed.txt
+    //  - missing remembered adapter popup, "Don't remind me again"
+    //    -> adapter-popup-off.txt
+    // The update banner's Later lasts only for the session (nothing on disk), and
+    // update-check.txt is a setting, not a popup, so neither is reset here.
+    internal static class DismissedPopups
+    {
+        public static readonly string[] FileNames = { "dhcp-reminder-dismissed.txt", "adapter-popup-off.txt" };
+
+        public static string[] FilesIn(string appDir)
+        {
+            string[] files = new string[FileNames.Length];
+            for (int i = 0; i < FileNames.Length; i++) files[i] = Path.Combine(appDir, FileNames[i]);
+            return files;
+        }
+
+        public static bool AnyDismissed(string[] files)
+        {
+            if (files == null) return false;
+            foreach (string f in files)
+            {
+                try { if (!string.IsNullOrEmpty(f) && File.Exists(f)) return true; }
+                catch { }
+            }
+            return false;
+        }
+
+        // Returns how many flag files were deleted.
+        public static int Reset(string[] files)
+        {
+            int n = 0;
+            if (files == null) return 0;
+            foreach (string f in files)
+            {
+                if (!string.IsNullOrEmpty(f) && File.Exists(f)) { File.Delete(f); n++; }
+            }
+            return n;
+        }
+    }
+
     sealed class AboutForm : PerMonitorDialog
     {
         readonly bool dark;
@@ -3482,6 +4343,10 @@ namespace IPbind
         readonly LinkLabel licenseLink;
         readonly RoundCheckBox launchCheckBox;
         readonly Label launchCheckLabel;
+        // 2.3.153: one button clears every "don't show again" choice (the flag
+        // files in DismissedPopups.FileNames). Disabled when nothing is dismissed.
+        readonly string[] dismissedPopupFiles;
+        readonly Button resetPopupsButton;
         readonly Label statusLabel;
         readonly Label privacyLabel;
         readonly Panel footer;
@@ -3495,8 +4360,24 @@ namespace IPbind
         bool settingLaunchCheck;
         UpdateInfo availableUpdate;
 
+        // PROD WORDING IS BASELINE-LOCKED: PrivacyLine1 + "\r\n" + PrivacyLine2 must
+        // stay exactly as in prod 2.3.148 (.github/test/prod-privacy-baseline/
+        // about.txt). build.yml's "Prod privacy guard" fails a prod build that
+        // differs or mentions state/province/region. Beta-only wording lives in
+        // PrivacyLine2Beta and is used only when isBeta is true.
         const string PrivacyLine1 = "Each update check sends one anonymous request to the IPbind update server.";
         const string PrivacyLine2 = "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
+        // 2.3.156 Beta only: one paragraph that names country and state/province
+        // from the start (the Beta Worker keeps both). Replaces 2.3.153's
+        // separate "The Beta also counts..." sentence.
+        public const string PrivacyLine2Beta = "It counts only the country and state or province the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
+        public const string ResetPopupsCaption = "Reset dismissed warning popups";
+        public const string ResetPopupsDone = "Warning popups will show again.";
+
+        public static string PrivacyText(bool isBeta)
+        {
+            return PrivacyLine1 + "\r\n" + (isBeta ? PrivacyLine2Beta : PrivacyLine2);
+        }
 
         // Fixed design-pixel gaps (Andy, 2.3.136). If the privacy note needs
         // more room, only the window height grows. These are never reduced.
@@ -3504,14 +4385,19 @@ namespace IPbind
         const int GapCreditToLicense = 8;
         const int GapLicenseToCheckbox = 16;
         const int GapCheckboxToStatus = 16;
+        const int GapCheckboxToReset = 12;
         const int GapAbovePrivacy = 18;
         const int GapPrivacyToFooter = 20;
         const int FooterPadX = 28, FooterPadTop = 16, FooterPadBot = 18, FooterBtnH = 32;
 
         public AboutForm(Form owner, bool dark, float scale, string updateCheckFile)
+            : this(owner, dark, scale, updateCheckFile, null) { }
+
+        public AboutForm(Form owner, bool dark, float scale, string updateCheckFile, string[] dismissedPopupFiles)
         {
             DebugLog.WatchForm(this);
             this.updateCheckFile = updateCheckFile;
+            this.dismissedPopupFiles = dismissedPopupFiles;
             this.dark = dark;
             InitScale(scale);
             Text = "About " + BuildInfo.AppName;
@@ -3598,10 +4484,21 @@ namespace IPbind
             launchCheckLabel.Click += delegate { launchCheckBox.Checked = !launchCheckBox.Checked; };
             launchCheckBox.AccessibleName = launchCheckLabel.Text;
 
+            resetPopupsButton = new Button();
+            resetPopupsButton.Text = ResetPopupsCaption;
+            resetPopupsButton.UseMnemonic = false;
+            resetPopupsButton.FlatStyle = FlatStyle.Flat;
+            resetPopupsButton.FlatAppearance.BorderSize = 1;
+            resetPopupsButton.Cursor = Cursors.Hand;
+            resetPopupsButton.AccessibleName = ResetPopupsCaption;
+            resetPopupsButton.Visible = dismissedPopupFiles != null;
+            resetPopupsButton.Enabled = DismissedPopups.AnyDismissed(dismissedPopupFiles);
+            resetPopupsButton.Click += ResetPopupsClicked;
+
             statusLabel = MakeLabel();
             statusLabel.Text = "";
             privacyLabel = MakeLabel();
-            privacyLabel.Text = PrivacyLine1 + "\r\n" + PrivacyLine2;
+            privacyLabel.Text = PrivacyText(BuildInfo.IsBeta);
 
             footer = new Panel();
             footer.BackColor = footerBack;
@@ -3639,6 +4536,7 @@ namespace IPbind
             Controls.Add(licenseLink);
             Controls.Add(launchCheckBox);
             Controls.Add(launchCheckLabel);
+            Controls.Add(resetPopupsButton);
             Controls.Add(statusLabel);
             Controls.Add(privacyLabel);
             Controls.Add(footer);
@@ -3744,16 +4642,22 @@ namespace IPbind
         // TextRenderer as the rest of About (and stays clickable).
         int LayoutLaunchCheck(int x, int y, int textW, int chkBox, Size textNeed)
         {
-            int firstH = MeasureLine(launchCheckLabel.Text ?? "Ag", launchCheckLabel.Font).Height;
+            return LayoutCheckRow(launchCheckBox, launchCheckLabel, x, y, textW, chkBox, textNeed);
+        }
+
+        // One check box row: same glyph size, gap and caption font for every row.
+        int LayoutCheckRow(RoundCheckBox box, Label caption, int x, int y, int textW, int chkBox, Size textNeed)
+        {
+            int firstH = MeasureLine(caption.Text ?? "Ag", caption.Font).Height;
             int rowH = Math.Max(chkBox, textNeed.Height + U(6));
-            launchCheckLabel.Location = new Point(x + chkBox + U(12), y);
-            launchCheckLabel.Size = new Size(textW, rowH);
+            caption.Location = new Point(x + chkBox + U(12), y);
+            caption.Size = new Size(textW, rowH);
             int boxY = y + (firstH - chkBox) / 2;
             int ring = RoundCheckBox.RingFor(sc);
-            launchCheckBox.Size = new Size(chkBox + 2 * ring, chkBox + 2 * ring);
-            launchCheckBox.Location = new Point(x - ring, boxY - ring);
-            launchCheckBox.Visible = true;
-            launchCheckLabel.Visible = true;
+            box.Size = new Size(chkBox + 2 * ring, chkBox + 2 * ring);
+            box.Location = new Point(x - ring, boxY - ring);
+            box.Visible = true;
+            caption.Visible = true;
             return rowH;
         }
 
@@ -3794,6 +4698,11 @@ namespace IPbind
                 launchCheckLabel.ForeColor = fore;
                 launchCheckLabel.BackColor = Color.Transparent;
                 launchCheckBox.AccessibleName = launchCheckLabel.Text;
+                // Same font and secondary colors as "Check for updates".
+                resetPopupsButton.Font = fontButton;
+                resetPopupsButton.BackColor = secondaryBack;
+                resetPopupsButton.ForeColor = secondaryFore;
+                resetPopupsButton.FlatAppearance.BorderColor = secondaryBorder;
                 statusLabel.Font = fontStatus; statusLabel.ForeColor = quiet;
                 privacyLabel.Font = fontPrivacy; privacyLabel.ForeColor = quiet;
                 checkButton.Font = fontButton;
@@ -3901,6 +4810,20 @@ namespace IPbind
                 int chkBox = U(20);
                 Size boxNeed = MeasureWrap(launchCheckLabel.Text, fontBody, inner - chkBox - U(12));
                 y += LayoutLaunchCheck(padX, y, inner - chkBox - U(12), chkBox, boxNeed);
+                if (dismissedPopupFiles != null)
+                {
+                    y += U(GapCheckboxToReset);
+                    Size resetNeed = MeasureLine(resetPopupsButton.Text, fontButton);
+                    int resetW = Math.Min(inner, Math.Max(U(96), resetNeed.Width + U(32)));
+                    resetPopupsButton.Location = new Point(padX, y);
+                    resetPopupsButton.Size = new Size(resetW, U(FooterBtnH));
+                    resetPopupsButton.Visible = true;
+                    y = resetPopupsButton.Bottom;
+                }
+                else
+                {
+                    resetPopupsButton.Visible = false;
+                }
                 if (!string.IsNullOrEmpty(statusLabel.Text))
                 {
                     y += U(GapCheckboxToStatus);
@@ -4105,6 +5028,25 @@ namespace IPbind
             });
             thread.IsBackground = true;
             thread.Start();
+        }
+
+        // Deletes every dismissed-popup flag file. The button stays disabled
+        // until something is dismissed again (in a later session).
+        void ResetPopupsClicked(object sender, EventArgs e)
+        {
+            try
+            {
+                DismissedPopups.Reset(dismissedPopupFiles);
+                foreach (string f in dismissedPopupFiles ?? new string[0])
+                    DebugLog.LogSettingsFile(f, "about-reset-dismissed-popups");
+                resetPopupsButton.Enabled = DismissedPopups.AnyDismissed(dismissedPopupFiles);
+                SetStatus(ResetPopupsDone);
+            }
+            catch (Exception ex)
+            {
+                resetPopupsButton.Enabled = DismissedPopups.AnyDismissed(dismissedPopupFiles);
+                SetStatus("Could not reset the popups: " + ex.Message);
+            }
         }
 
         bool ReadLaunchCheckEnabled()
@@ -4360,6 +5302,248 @@ namespace IPbind
             }
             catch { }
             return "The privacy notice could not be loaded. See the Privacy section at https://ipbind.com/#privacy";
+        }
+    }
+
+    // Launch popup for a remembered adapter that is not connected. Same dark/light
+    // palette, font family, sizes, weights, check box and primary button as the
+    // Return-to-DHCP reminder (DhcpReminderForm); standard title bar via
+    // WindowTheme.ApplyTitleBar. The caption of "Don't remind me again" uses the
+    // same font, size and color as the message above it. Enter, Esc and the X all
+    // just close it; the check box is honored however the dialog closes. MainForm
+    // owns the once-per-launch rule and the adapter-popup-off.txt setting; the
+    // console WARN line is logged by MainForm either way.
+    sealed class AdapterMissingForm : PerMonitorDialog
+    {
+        readonly bool dark;
+        readonly Color bodyBack, footerBack, fore, messageColor, primaryBack, primaryFore;
+        readonly Label title;
+        readonly Label message;
+        readonly Panel footer;
+        readonly CheckBox dontRemindBox;
+        readonly Label dontRemindLabel;
+        readonly Button okButton;
+        readonly List<Font> fonts = new List<Font>();
+        readonly List<Font> retiredFonts = new List<Font>();
+        bool layingOut;
+
+        public bool DontRemindAgain { get { return dontRemindBox.Checked; } }
+
+        public static string MessageFor(string name, string desc, string mac)
+        {
+            return AdapterMemory.MissingMessage(name, desc, mac);
+        }
+
+        public AdapterMissingForm(Form owner, bool dark, float scale, string name, string desc, string mac)
+            : this(owner, dark, scale, MessageFor(name, desc, mac)) { }
+
+        // `text` is the already-built MissingMessage (or any body string). The
+        // four-argument form is also what TitleBarTest constructs.
+        public AdapterMissingForm(Form owner, bool dark, float scale, string text)
+            : this(owner, dark, scale, AdapterMemory.Heading("missing"), text) { }
+
+        // 2.3.152: the heading follows the reason (not connected, MAC shared,
+        // hidden, changed); the window title is "<app> - <heading>".
+        public AdapterMissingForm(Form owner, bool dark, float scale, string heading, string text)
+        {
+            DebugLog.WatchForm(this);
+            this.dark = dark;
+            InitScale(scale);
+            Text = BuildInfo.AppName + " - " + heading;
+            AutoScaleMode = AutoScaleMode.None;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            try { Icon = owner.Icon; } catch { }
+
+            if (dark)
+            {
+                bodyBack = Color.FromArgb(0x2B, 0x2B, 0x2B);
+                footerBack = Color.FromArgb(0x20, 0x20, 0x20);
+                fore = Color.White;
+                messageColor = Color.FromArgb(0xE4, 0xE4, 0xE4);
+                primaryBack = Color.FromArgb(0x60, 0xCD, 0xFF);
+                primaryFore = Color.FromArgb(0x10, 0x10, 0x10);
+            }
+            else
+            {
+                bodyBack = Color.FromArgb(0xF5, 0xF5, 0xF5);
+                footerBack = Color.FromArgb(0xEB, 0xEB, 0xEB);
+                fore = Color.FromArgb(0x1A, 0x1A, 0x1A);
+                messageColor = Color.FromArgb(0x2A, 0x2A, 0x2A);
+                primaryBack = Color.FromArgb(25, 90, 160);
+                primaryFore = Color.White;
+            }
+            BackColor = bodyBack;
+            ForeColor = fore;
+            Font = MakeFont(9f, FontStyle.Regular, false);
+
+            title = MakeLabel();
+            title.Text = heading;
+            message = MakeLabel();
+            message.Text = KeepMacsTogether(text);
+            Controls.Add(title);
+            Controls.Add(message);
+
+            footer = new Panel();
+            footer.BackColor = footerBack;
+            footer.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(dark ? Color.FromArgb(0x1A, 0x1A, 0x1A) : Color.FromArgb(0xD0, 0xD0, 0xD0)))
+                    e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+            };
+            dontRemindBox = new RoundCheckBox();
+            dontRemindBox.UseMnemonic = false;
+            dontRemindBox.AutoSize = false;
+            dontRemindBox.UseCompatibleTextRendering = false;
+            dontRemindLabel = MakeLabel();
+            dontRemindLabel.Text = "Don\u2019t remind me again";
+            dontRemindLabel.Click += delegate { dontRemindBox.Checked = !dontRemindBox.Checked; };
+            okButton = new Button();
+            okButton.Text = "OK";
+            okButton.DialogResult = DialogResult.OK;
+            okButton.FlatStyle = FlatStyle.Flat;
+            okButton.FlatAppearance.BorderSize = 1;
+            okButton.Cursor = Cursors.Hand;
+            footer.Controls.Add(dontRemindBox);
+            footer.Controls.Add(dontRemindLabel);
+            footer.Controls.Add(okButton);
+            Controls.Add(footer);
+            AcceptButton = okButton;
+            CancelButton = okButton;
+
+            LayoutContent();
+            Shown += delegate { FitOnScreen(); okButton.Focus(); };
+        }
+
+        // Display only (2.3.152): "MAC" never ends a line apart from its address
+        // (no-break space). Non-breaking hyphens and word joiners inside the
+        // address were tried and dropped: Segoe UI Variable has no glyph for
+        // them, so the fallback font drew gaps. The console WARN keeps plain text.
+        public static string KeepMacsTogether(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            return Regex.Replace(text, @"MAC ((?:[0-9A-F]{2}-){5}[0-9A-F]{2})", m => "MAC\u00A0" + m.Groups[1].Value);
+        }
+
+        Label MakeLabel()
+        {
+            Label label = new Label();
+            label.AutoSize = false;
+            label.UseMnemonic = false;
+            label.BackColor = Color.Transparent;
+            return label;
+        }
+
+        Font MakeFont(float px, FontStyle style, bool semibold)
+        {
+            Font font = NewUiFont(px * sc, style, semibold);
+            fonts.Add(font);
+            return font;
+        }
+
+        // A Label draws with its own padding and wrapping rules, so ask the Label
+        // itself how tall it needs to be at this width (font already set).
+        static int LabelHeight(Label label, int width)
+        {
+            return Math.Max(label.GetPreferredSize(new Size(width, 0)).Height, label.Font.Height);
+        }
+
+        protected override void LayoutContent()
+        {
+            if (layingOut) return;
+            layingOut = true;
+            try
+            {
+                List<Font> previousFonts = new List<Font>(fonts);
+                fonts.Clear();
+                Font fontTitle = MakeFont(22f, FontStyle.Regular, true);
+                Font fontText = MakeFont(15f, FontStyle.Regular, false);
+                Font fontButton = MakeFont(14f, FontStyle.Regular, true);
+                Font = MakeFont(9f, FontStyle.Regular, false);
+
+                title.Font = fontTitle;
+                title.ForeColor = fore;
+                message.Font = fontText;
+                message.ForeColor = messageColor;
+                dontRemindBox.Font = fontText;
+                dontRemindBox.ForeColor = messageColor;
+                dontRemindBox.BackColor = footerBack;
+                dontRemindBox.Text = "";
+                RoundCheckBox round = dontRemindBox as RoundCheckBox;
+                if (round != null) round.ApplyDialogColors(footerBack, fore, primaryBack, primaryFore, dark);
+                dontRemindLabel.Font = fontText;
+                dontRemindLabel.ForeColor = messageColor;
+                dontRemindBox.AccessibleName = dontRemindLabel.Text;
+                okButton.Font = fontButton;
+                okButton.BackColor = primaryBack;
+                okButton.ForeColor = primaryFore;
+                okButton.FlatAppearance.BorderColor = primaryBack;
+
+                int padX = U(32), padY = U(28), gap = U(14);
+                int footerPadX = U(32), footerPadTop = U(18), footerPadBot = U(22), footerGap = U(16);
+                int width = U(520);
+                Rectangle work = CurrentWorkArea();
+                width = Math.Min(width, Math.Max(U(360), work.Width - ChromeSize().Width - 4));
+                int inner = width - 2 * padX;
+
+                int y = padY;
+                int titleH = LabelHeight(title, inner);
+                title.Location = new Point(padX, y);
+                title.Size = new Size(inner, titleH);
+                y += titleH + gap;
+                int msgH = LabelHeight(message, inner);
+                message.Location = new Point(padX, y);
+                message.Size = new Size(inner, msgH);
+                y += msgH + padY;
+                int bodyBottom = y;
+
+                int chkBox = U(20);
+                int ring = RoundCheckBox.RingFor(sc);
+                int textX = footerPadX + chkBox + U(12);
+                int textW = width - footerPadX - textX;
+                int capH = LabelHeight(dontRemindLabel, textW);
+                int firstH = capH;
+                int rowH = Math.Max(chkBox, capH + U(6));
+                dontRemindLabel.Location = new Point(textX, footerPadTop);
+                dontRemindLabel.Size = new Size(textW, rowH);
+                dontRemindBox.Size = new Size(chkBox + 2 * ring, chkBox + 2 * ring);
+                dontRemindBox.Location = new Point(footerPadX - ring, footerPadTop + (firstH - chkBox) / 2 - ring);
+                dontRemindBox.CheckAlign = ContentAlignment.MiddleLeft;
+                dontRemindBox.TextAlign = ContentAlignment.MiddleLeft;
+
+                int btnW = U(150), btnH = U(40);
+                int btnY = footerPadTop + rowH + footerGap;
+                int footerH = btnY + btnH + footerPadBot;
+                footer.Location = new Point(0, bodyBottom);
+                footer.Size = new Size(width, footerH);
+                okButton.Size = new Size(btnW, btnH);
+                okButton.Location = new Point(width - footerPadX - btnW, btnY);
+
+                SetLayoutClientSize(new Size(width, bodyBottom + footerH));
+                retiredFonts.AddRange(previousFonts);
+            }
+            finally { layingOut = false; }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            WindowTheme.ApplyTitleBar(this, dark);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                foreach (Font font in fonts) font.Dispose();
+                fonts.Clear();
+                foreach (Font font in retiredFonts) font.Dispose();
+                retiredFonts.Clear();
+            }
+            base.Dispose(disposing);
         }
     }
 
@@ -6317,6 +7501,7 @@ namespace IPbind
         readonly string UpdateCheckFile;
         readonly string GatewayFile;
         readonly string DhcpReminderFile;   // exists once "Don't show this again" was confirmed
+        readonly string AdapterPopupOffFile; // exists once "Don't remind me again" was ticked on the adapter-missing popup
         readonly string KeepDhcpFile;       // "1"/"0": Keep DHCP preference (missing = on)
 
         // Optional Gateway support: one listed address may carry a gateway and DNS.
@@ -6365,6 +7550,8 @@ namespace IPbind
         Rectangle fittedWorkingArea = Rectangle.Empty;
         Color BgCol, PanelCol, FgCol, SubCol, BorderCol, InputCol;
         readonly List<Adapter> adapters = new List<Adapter>();
+        // Adapters the wired-only / virtual filter left out of the list (2.3.152).
+        readonly List<Adapter> hiddenAdapters = new List<Adapter>();
 
         public MainForm()
         {
@@ -6373,6 +7560,7 @@ namespace IPbind
             UpdateCheckFile = Path.Combine(AppDir, "update-check.txt");
             GatewayFile = Path.Combine(AppDir, "gateway.txt");
             DhcpReminderFile = Path.Combine(AppDir, "dhcp-reminder-dismissed.txt");
+            AdapterPopupOffFile = Path.Combine(AppDir, "adapter-popup-off.txt");
             KeepDhcpFile = Path.Combine(AppDir, "keep-dhcp.txt");
             BuildUi();
             LoadKeepDhcpPref();
@@ -6624,8 +7812,14 @@ namespace IPbind
             Log("Restored defaults (added " + added + " missing; kept custom entries).", "OK");
         }
 
-        void SaveAdapter(string name) { EnsureAppDir(); File.WriteAllText(AdapterFile, name); DebugLog.LogSettingsFile(AdapterFile, "save-adapter"); }
-        string GetSavedAdapter() { return File.Exists(AdapterFile) ? File.ReadAllText(AdapterFile).Trim() : null; }
+        void SaveAdapter(string name, string mac, string desc) { EnsureAppDir(); File.WriteAllText(AdapterFile, AdapterMemory.Format(name, mac, desc)); DebugLog.LogSettingsFile(AdapterFile, "save-adapter"); }
+        string GetSavedAdapterText() { return File.Exists(AdapterFile) ? File.ReadAllText(AdapterFile) : null; }
+
+        static string SafeMac(NetworkInterface ni)
+        {
+            try { return AdapterMemory.NormalizeMac(ni.GetPhysicalAddress().ToString()); }
+            catch { return null; }
+        }
 
         // update-check.txt is written by the installer: "auto" (default) or "manual".
         // Only an explicit "manual" turns off the launch check; a missing or unreadable
@@ -6633,13 +7827,7 @@ namespace IPbind
         // checks from About always work.
         bool LaunchUpdateCheckEnabled()
         {
-            try
-            {
-                if (!File.Exists(UpdateCheckFile)) return true;
-                string mode = File.ReadAllText(UpdateCheckFile).Trim();
-                return !string.Equals(mode, "manual", StringComparison.OrdinalIgnoreCase);
-            }
-            catch { return true; }
+            return UpdateChecker.LaunchCheckEnabled(UpdateCheckFile);
         }
 
         // ---------------- gateway support ----------------
@@ -6878,6 +8066,7 @@ namespace IPbind
         {
             combo.Items.Clear();
             adapters.Clear();
+            hiddenAdapters.Clear();
             NetworkInterface[] nics;
             try { nics = NetworkInterface.GetAllNetworkInterfaces(); }
             catch (Exception ex) { Log("Could not list adapters: " + ex.Message, "ERR"); return; }
@@ -6890,17 +8079,21 @@ namespace IPbind
                     ni.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet ||
                     ni.NetworkInterfaceType == NetworkInterfaceType.FastEthernetT ||
                     ni.NetworkInterfaceType == NetworkInterfaceType.FastEthernetFx;
-                if (!chkAll.Checked)
-                {
-                    if (!isEthernet) continue;
-                    if (VirtualRe.IsMatch(ni.Description ?? "")) continue;
-                }
-                adapters.Add(new Adapter
+                Adapter entry = new Adapter
                 {
                     Name = ni.Name,
                     Description = ni.Description,
-                    Status = ni.OperationalStatus.ToString()
-                });
+                    Status = ni.OperationalStatus.ToString(),
+                    Mac = SafeMac(ni)
+                };
+                if (!chkAll.Checked && (!isEthernet || VirtualRe.IsMatch(ni.Description ?? "")))
+                {
+                    // Kept aside only so a remembered adapter that the filter hides
+                    // gets the "hidden" wording instead of "isn't connected".
+                    hiddenAdapters.Add(entry);
+                    continue;
+                }
+                adapters.Add(entry);
             }
             adapters.Sort(delegate (Adapter a, Adapter b)
             {
@@ -6920,35 +8113,162 @@ namespace IPbind
                 dropDownWidth = Math.Max(dropDownWidth, itemWidth);
             }
             combo.DropDownWidth = dropDownWidth;
+            FinishAdapterList();
+        }
 
+        // 2.3.152 (gilfoyle audit M1): an empty list still runs the remembered-
+        // adapter resolution, so a missing adapter gets its WARN and launch popup
+        // even when no wired adapter is listed at all.
+        void FinishAdapterList()
+        {
             if (combo.Items.Count == 0)
-            {
                 Log("No wired LAN interfaces found. Tick 'Show all' to list every adapter.", "WARN");
+            SelectRemembered();
+            if (combo.Items.Count > 0)
+                Log("Listed " + adapters.Count + " interface(s)" + (chkAll != null && chkAll.Checked ? " (all)" : " (wired only)") + ".");
+        }
+
+        // Picks the remembered adapter after the list is (re)built, without
+        // saving anything unless a MAC re-match finds it under a new name, or
+        // the stored description is missing or has changed (then the file is
+        // rewritten with the same name, MAC and current description). A
+        // remembered adapter that is not here selects nothing (Apply refuses)
+        // and adapter.txt stays as it was, so plugging it in and clicking
+        // Refresh still finds it. Only a first run guesses.
+        bool selectingRemembered;
+        void SelectRemembered()
+        {
+            string savedName, savedMac, savedDesc, reason;
+            AdapterMemory.Parse(GetSavedAdapterText(), out savedName, out savedMac, out savedDesc);
+            List<Adapter> hidden = hiddenAdapters;
+            int idx = AdapterMemory.Resolve(savedName, savedMac, adapters, hidden, out reason);
+            if (idx >= combo.Items.Count) idx = -1;
+            selectingRemembered = true;
+            try { combo.SelectedIndex = idx; }
+            finally { selectingRemembered = false; }
+            if (idx < 0)
+            {
+                RefreshKeepDhcp(null);
+                if (reason == "first-run") return;
+                string warn;
+                if (reason == "duplicate")
+                    warn = AdapterMemory.DuplicateMacMessage(savedName, savedDesc, savedMac);
+                else if (reason == "hidden")
+                    warn = AdapterMemory.HiddenMessage(savedName, savedDesc, savedMac);
+                else if (reason == "conflict")
+                {
+                    Adapter now = null;
+                    foreach (Adapter a in adapters) if (a.Name == savedName) { now = a; break; }
+                    warn = AdapterMemory.ConflictMessage(savedName, savedDesc, savedMac,
+                        now == null ? null : now.Description, now == null ? null : now.Mac);
+                }
+                else
+                {
+                    reason = "missing";
+                    warn = AdapterMemory.MissingMessage(savedName, savedDesc, savedMac);
+                }
+                // Always logged; the popup is once per launch and can be turned off.
+                Log(warn, "WARN");
+                if (!launchAdapterPopupHandled)
+                {
+                    pendingMissingAdapter = warn;
+                    pendingMissingHeading = AdapterMemory.Heading(reason);
+                }
                 return;
             }
-            string target = GetSavedAdapter();
-            int idx = -1;
-            if (target != null)
-                for (int i = 0; i < adapters.Count; i++)
-                    if (adapters[i].Name == target) idx = i;
-            if (idx < 0)
-                for (int i = 0; i < adapters.Count; i++)
-                    if (adapters[i].Status == "Up") { idx = i; break; }
-            if (idx < 0) idx = 0;
-            combo.SelectedIndex = idx;
-            Log("Listed " + adapters.Count + " interface(s)" + (chkAll.Checked ? " (all)" : " (wired only)") + ".");
+            Adapter chosen = adapters[idx];
+            if (reason == "mac")
+            {
+                SaveAdapter(chosen.Name, chosen.Mac, chosen.Description);
+                bool nameTaken = false;
+                foreach (Adapter a in adapters) if (a != chosen && a.Name == savedName) { nameTaken = true; break; }
+                if (nameTaken)
+                    Log("Found your remembered adapter by its MAC under the name '" + chosen.Name + "'. The name '" + savedName
+                        + "' now belongs to a different adapter. Selected '" + chosen.Name + "'.", "OK");
+                else
+                    Log("Found your remembered adapter under its new name '" + chosen.Name + "' (was '" + savedName + "'). Selected it.", "OK");
+            }
+            else
+            {
+                if (reason == "name")
+                {
+                    Log("Interface set to '" + chosen.Name + "' (remembered).");
+                    // Backfill only. The MACs agree here, or one side has none; a
+                    // saved MAC is never replaced by a different adapter's MAC.
+                    string keepMac = AdapterMemory.NormalizeMac(savedMac) ?? chosen.Mac;
+                    if (AdapterMemory.SanitizeDesc(savedDesc) != AdapterMemory.SanitizeDesc(chosen.Description)
+                        || AdapterMemory.NormalizeMac(savedMac) == null && AdapterMemory.NormalizeMac(chosen.Mac) != null)
+                        SaveAdapter(chosen.Name, keepMac, chosen.Description);
+                }
+                else Log("Interface set to '" + chosen.Name + "'.");
+            }
+        }
+
+        // Launch popup for a missing remembered adapter. SelectRemembered logs
+        // the WARN and records the same message; the popup is shown at most once
+        // per launch, from OnShown after the Return-to-DHCP reminder, so Refresh
+        // and Show all never re-pop it. A user who ticked "Don't remind me again"
+        // has adapter-popup-off.txt, which suppresses the popup but never the
+        // WARN line. Tests replace the real dialog through AdapterMissingPrompt
+        // (message -> "don't remind me again" ticked).
+        string pendingMissingAdapter;
+        string pendingMissingHeading;
+        bool launchAdapterPopupHandled;
+        internal Func<string, bool> AdapterMissingPrompt = null;
+
+        void ShowAdapterMissingPopupIfNeeded()
+        {
+            launchAdapterPopupHandled = true;
+            string message = pendingMissingAdapter;
+            string heading = pendingMissingHeading ?? AdapterMemory.Heading("missing");
+            pendingMissingAdapter = null;
+            pendingMissingHeading = null;
+            if (message == null) return;
+            try { if (File.Exists(AdapterPopupOffFile)) return; } catch { }
+            bool dontRemind;
+            if (AdapterMissingPrompt != null) dontRemind = AdapterMissingPrompt(message);
+            else
+                using (AdapterMissingForm popup = new AdapterMissingForm(this, dark, sc, heading, message))
+                {
+                    popup.ShowDialog(this);
+                    dontRemind = popup.DontRemindAgain;
+                }
+            if (!dontRemind) return;
+            try
+            {
+                EnsureAppDir();
+                File.WriteAllText(AdapterPopupOffFile, "Adapter-missing popup turned off in v" + BuildInfo.DisplayVersion + "\r\n");
+                DebugLog.LogSettingsFile(AdapterPopupOffFile, "save-adapter-popup-off");
+            }
+            catch (Exception ex)
+            {
+                Log("Could not save the popup setting: " + ex.Message, "WARN");
+            }
+        }
+
+        void OnAdapterChanged(object sender, EventArgs e)
+        {
+            string a = GetSelectedAlias();
+            if (a != null && !selectingRemembered)
+            {
+                SaveAdapter(a, adapters[combo.SelectedIndex].Mac, adapters[combo.SelectedIndex].Description);
+                Log("Interface set to '" + a + "' (remembered).");
+            }
+            RefreshKeepDhcp(a);
         }
 
         // The real Windows connection name. Never parse the dropdown's display
         // string (that is tidied for reading only and is not an interface ID).
         string GetSelectedAlias()
         {
+            if (TestHost != null) return TestHost.SelectedAlias();
             if (combo.SelectedIndex < 0 || combo.SelectedIndex >= adapters.Count) return null;
             return adapters[combo.SelectedIndex].Name;
         }
 
         string AdapterStatus(string name)
         {
+            if (TestHost != null) return TestHost.Status(name);
             try
             {
                 foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -6988,7 +8308,19 @@ namespace IPbind
             }
         }
 
-        int Netsh(string args, out string output) { return RunProc("netsh", args, out output); }
+        // 2.3.163 (security review item 8): start Windows tools by their full System32
+        // path, never by bare name, so a netsh.exe or ipconfig.exe planted in the
+        // working folder or on PATH is never run elevated.
+        internal static string SysExe(string name)
+        {
+            return Path.Combine(Environment.SystemDirectory, name + ".exe");
+        }
+
+        int Netsh(string args, out string output)
+        {
+            if (TestHost != null) { output = TestHost.Netsh(args); return 0; }
+            return RunProc(SysExe("netsh"), args, out output);
+        }
 
         bool ValidateAdapterAlias(string alias)
         {
@@ -7005,6 +8337,8 @@ namespace IPbind
 
             try
             {
+                if (TestHost != null) { if (TestHost.Exists(alias)) return true; }
+                else
                 foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
                     if (string.Equals(ni.Name, alias, StringComparison.Ordinal))
                         return true;
@@ -7069,7 +8403,22 @@ namespace IPbind
         }
         // END CoexistParse
 
-        sealed class AdapterInfo
+        // CI seam (2.3.161): always null in the app. Tests drive Apply and Return to
+        // DHCP against an in-process fake adapter (fake netsh, lease and ARP probe).
+        internal interface IAdapterHost
+        {
+            string SelectedAlias();
+            bool Exists(string alias);
+            string Status(string alias);
+            AdapterInfo Info(string alias);
+            string Netsh(string args);
+            string NetshBatch(List<string> cmds);
+            List<ArpHit> Probe(List<string> ips, Dictionary<string, uint> srcByIp);
+            string DnsRegister(string guid);
+        }
+        internal IAdapterHost TestHost = null;
+
+        internal sealed class AdapterInfo
         {
             public string Guid;
             public int Index;
@@ -7159,6 +8508,7 @@ namespace IPbind
 
         AdapterInfo GetAdapterInfo(string alias)
         {
+            if (TestHost != null) return TestHost.Info(alias);
             try
             {
                 foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -7239,7 +8589,7 @@ namespace IPbind
 
         // What a Keep DHCP Apply added to one adapter, stored per adapter GUID in the
         // app's settings folder so Return to DHCP works after a restart.
-        sealed class KeepRecord
+        internal sealed class KeepRecord
         {
             public string Adapter;
             public readonly List<string[]> Addresses = new List<string[]>();   // { ip, prefix }
@@ -7262,6 +8612,7 @@ namespace IPbind
             try
             {
                 KeepRecord r = new KeepRecord();
+                bool sawMode = false, sawDns = false;
                 foreach (string raw in File.ReadAllLines(path))
                 {
                     string l = (raw ?? "").Trim();
@@ -7279,10 +8630,12 @@ namespace IPbind
                         uint g;
                         if (TryIPv4(v, out g) && IsUsableHost(g)) r.Gateway = IPv4Text(g);
                     }
-                    else if (k == "dns") r.DnsChanged = v == "1";
+                    else if (k == "dns") { r.DnsChanged = v == "1"; sawDns = true; }
                     else if (k == "adapter") r.Adapter = v;
+                    else if (k == "mode" && v == "keepdhcp") sawMode = true;
                 }
-                return r;
+                // 2.3.162 (X5): a record cut off mid-write has no closing dns= line; do not trust it.
+                return (sawMode && sawDns) ? r : null;
             }
             catch (Exception ex)
             {
@@ -7305,7 +8658,11 @@ namespace IPbind
                 foreach (string[] e in r.Addresses) lines.Add("address=" + e[0] + "/" + e[1]);
                 if (r.Gateway != null) lines.Add("gateway=" + r.Gateway);
                 lines.Add("dns=" + (r.DnsChanged ? "1" : "0"));
-                File.WriteAllLines(path, lines.ToArray());
+                // 2.3.162 (X5): write a temp file, then move it into place, so a crash or power
+                // loss never leaves a half-written record.
+                File.WriteAllLines(path + ".tmp", lines.ToArray());
+                if (File.Exists(path)) File.Replace(path + ".tmp", path, null);
+                else File.Move(path + ".tmp", path);
                 return true;
             }
             catch (Exception ex)
@@ -7323,7 +8680,7 @@ namespace IPbind
         }
 
         // Targeted undo. Route first, by next hop only: never "gateway=all".
-        List<string> RevertCommands(string alias, KeepRecord r)
+        List<string> RevertCommands(string alias, KeepRecord r, string register)
         {
             List<string> c = new List<string>();
             if (r.Gateway != null)
@@ -7331,8 +8688,161 @@ namespace IPbind
             foreach (string[] e in r.Addresses)
                 c.Add("interface ipv4 delete address name=\"" + alias + "\" address=" + e[0]);
             if (r.DnsChanged)
-                c.Add("interface ipv4 set dnsservers name=\"" + alias + "\" source=dhcp");
+                c.Add(DnsToDhcp(alias, register));
             return c;
+        }
+
+        // 2.3.161: only the recorded items still on the adapter. Deleting an address
+        // or route that is already gone makes netsh print "Element not found.".
+        static KeepRecord StillPresent(KeepRecord r, AdapterInfo info)
+        {
+            if (r == null || info == null) return r;
+            KeepRecord p = new KeepRecord();
+            p.Adapter = r.Adapter;
+            p.DnsChanged = r.DnsChanged;
+            HashSet<string> on = new HashSet<string>(StringComparer.Ordinal);
+            foreach (UnicastIPAddressInformation ua in info.V4) on.Add(ua.Address.ToString());
+            foreach (string[] e in r.Addresses) if (on.Contains(e[0])) p.Addresses.Add(e);
+            if (r.Gateway != null && info.Gateways.Contains(r.Gateway)) p.Gateway = r.Gateway;
+            return p;
+        }
+
+        static bool AllOn(AdapterInfo a, List<string[]> list)
+        {
+            HashSet<string> on = new HashSet<string>(StringComparer.Ordinal);
+            foreach (UnicastIPAddressInformation ua in a.V4) on.Add(ua.Address.ToString());
+            foreach (string[] e in list) if (!on.Contains(e[0])) return false;
+            return true;
+        }
+
+        static List<string[]> ManualOn(AdapterInfo info)
+        {
+            List<string[]> manual = new List<string[]>();
+            if (info != null)
+                foreach (UnicastIPAddressInformation ua in info.V4)
+                    if (ua.PrefixOrigin == PrefixOrigin.Manual)
+                        manual.Add(new string[] { ua.Address.ToString(), ua.PrefixLength.ToString() });
+            return manual;
+        }
+
+        // 2.3.162 (X2): the old record's items still on the adapter go into the new record
+        // before the batch runs. Returns what was carried over from the old record.
+        static KeepRecord AddOldLive(KeepRecord rec, KeepRecord old, AdapterInfo info)
+        {
+            KeepRecord carried = new KeepRecord();
+            KeepRecord live = StillPresent(old, info);
+            if (live == null) return carried;
+            foreach (string[] e in live.Addresses)
+            {
+                bool have = false;
+                foreach (string[] x in rec.Addresses) if (x[0] == e[0]) have = true;
+                if (!have) { rec.Addresses.Add(e); carried.Addresses.Add(e); }
+            }
+            if (rec.Gateway == null && live.Gateway != null) { rec.Gateway = live.Gateway; carried.Gateway = live.Gateway; }
+            if (!rec.DnsChanged && live.DnsChanged) { rec.DnsChanged = true; carried.DnsChanged = true; }
+            return carried;
+        }
+
+        // After the batch: the carried-over items that are gone were reverted by the batch, so
+        // they leave the record; the ones still there stay (the batch did not revert them).
+        // New entries are never pruned. Saves again.
+        void PruneCarried(KeepRecord rec, KeepRecord carried, AdapterInfo after, string guid)
+        {
+            if (carried == null) return;
+            HashSet<string> on = new HashSet<string>(StringComparer.Ordinal);
+            foreach (UnicastIPAddressInformation ua in after.V4) on.Add(ua.Address.ToString());
+            bool survived = false;
+            foreach (string[] e in carried.Addresses)
+            {
+                if (on.Contains(e[0])) { survived = true; continue; }
+                rec.Addresses.RemoveAll(delegate (string[] x) { return x[0] == e[0]; });
+            }
+            if (carried.Gateway != null)
+            {
+                if (after.Gateways.Contains(carried.Gateway)) survived = true;
+                else rec.Gateway = null;
+            }
+            if (carried.DnsChanged && !survived) rec.DnsChanged = false;
+            SaveRecord(guid, rec);
+        }
+
+        // 2.3.161: DNS registration ("Register with which suffix") as it was before
+        // IPbind's first DNS change, kept per adapter until Return to DHCP puts it back.
+        // A gateway + DNS Apply sets register=none, and "set dnsservers source=dhcp"
+        // alone leaves it at none.
+        static string DnsToDhcp(string alias, string register)
+        {
+            return "interface ipv4 set dnsservers name=\"" + alias + "\" source=dhcp" +
+                (register != null ? " register=" + register : "");
+        }
+
+        string DnsRegisterPath(string guid)
+        {
+            string safe = Regex.Replace(guid ?? "", "[^0-9A-Fa-f-]", "");
+            if (safe.Length == 0) return null;
+            return Path.Combine(AppDir, "dns-register-" + safe.ToLowerInvariant() + ".txt");
+        }
+
+        // Tcpip interface values: RegistrationEnabled 0 = none; otherwise
+        // RegisterAdapterName 1 = both (primary and connection suffix), else primary.
+        internal static string DnsRegisterMode(object registrationEnabled, object registerAdapterName)
+        {
+            int en = registrationEnabled is int ? (int)registrationEnabled : 1;
+            int an = registerAdapterName is int ? (int)registerAdapterName : 0;
+            if (en == 0) return "none";
+            return an != 0 ? "both" : "primary";
+        }
+
+        string ReadDnsRegister(string guid)
+        {
+            if (TestHost != null) return TestHost.DnsRegister(guid);
+            string safe = Regex.Replace(guid ?? "", "[^0-9A-Fa-f-]", "");
+            if (safe.Length == 0) return null;
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{" + safe + "}"))
+                    return k == null ? null : DnsRegisterMode(k.GetValue("RegistrationEnabled"), k.GetValue("RegisterAdapterName"));
+            }
+            catch { return null; }
+        }
+
+        // Before an Apply that sets DNS. Keeps the first original only.
+        void RememberDnsRegister(string guid)
+        {
+            string path = DnsRegisterPath(guid);
+            if (path == null || File.Exists(path)) return;
+            string mode = ReadDnsRegister(guid);
+            if (mode == null) return;
+            try
+            {
+                EnsureAppDir();
+                File.WriteAllText(path + ".tmp", mode);   // 2.3.162 (X5): temp file, then move
+                if (File.Exists(path)) File.Replace(path + ".tmp", path, null);
+                else File.Move(path + ".tmp", path);
+            }
+            catch { }
+        }
+
+        string SavedDnsRegister(string guid)
+        {
+            string path = DnsRegisterPath(guid);
+            try
+            {
+                if (path != null && File.Exists(path))
+                {
+                    string v = File.ReadAllText(path).Trim().ToLowerInvariant();
+                    if (v == "none" || v == "primary" || v == "both") return v;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        void ForgetDnsRegister(string guid)
+        {
+            string path = DnsRegisterPath(guid);
+            try { if (path != null && File.Exists(path)) File.Delete(path); } catch { }
         }
 
         static bool InSubnet(uint addr, uint ip, int prefix)
@@ -7411,7 +8921,7 @@ namespace IPbind
             return BitConverter.ToUInt32(b, 0);
         }
 
-        sealed class ArpHit
+        internal sealed class ArpHit
         {
             public string Ip;
             public string Mac;
@@ -7422,6 +8932,7 @@ namespace IPbind
         // A timeout or error is treated as "not in use" (the address is not skipped).
         List<ArpHit> ProbeInUse(List<string> ips, Dictionary<string, uint> srcByIp)
         {
+            if (TestHost != null) return TestHost.Probe(ips, srcByIp);
             List<ArpHit> hits = new List<ArpHit>();
             if (ips == null || ips.Count == 0) return hits;
             ArpHit[] found = new ArpHit[ips.Count];
@@ -7472,13 +8983,14 @@ namespace IPbind
         // endpoint security inspects every child process as it launches.
         string RunNetshBatch(List<string> cmds)
         {
+            if (TestHost != null) return TestHost.NetshBatch(cmds);
             string outp = "";
             string script = Path.Combine(Path.GetTempPath(), "ipbind-" + Guid.NewGuid().ToString("N") + ".netsh");
             try
             {
                 PrivateFile.WriteAllText(
                     script, string.Join("\r\n", cmds.ToArray()) + "\r\n");
-                RunProc("netsh", "-f \"" + script + "\"", out outp);
+                RunProc(SysExe("netsh"), "-f \"" + script + "\"", out outp);
             }
             catch (Exception ex) { outp = ex.Message; }
             finally { try { File.Delete(script); } catch { } }
@@ -7506,7 +9018,7 @@ namespace IPbind
         // are on the interface as manual addresses).
         bool RevertKeepDhcp(string alias, AdapterInfo info, KeepRecord rec)
         {
-            KeepRecord undo = rec;
+            KeepRecord undo = StillPresent(rec, info);
             if (undo != null)
             {
                 Log("Removing the addresses IPbind added to '" + alias + "'. DHCP stays on...");
@@ -7547,21 +9059,29 @@ namespace IPbind
                     }
                     if (mine && !dhcpSide) undo.Gateway = IPv4Text(gw);
                 }
+                // 2.3.162 (X4): the saved DNS registration shows IPbind changed DNS on this
+                // adapter, so the lost record's DNS goes back to automatic too.
+                undo.DnsChanged = SavedDnsRegister(info.Guid) != null;
                 if (undo.Addresses.Count == 0) Log("  None of the listed addresses are on the interface.");
             }
 
             HashSet<string> removing = new HashSet<string>();
             foreach (string[] e in undo.Addresses) removing.Add(e[0]);
             int others = 0;
+            List<string> otherNames = new List<string>();
             foreach (UnicastIPAddressInformation ua in info.V4)
-                if (ua.PrefixOrigin == PrefixOrigin.Manual && !removing.Contains(ua.Address.ToString())) others++;
+                if (ua.PrefixOrigin == PrefixOrigin.Manual && !removing.Contains(ua.Address.ToString()))
+                {
+                    others++;
+                    otherNames.Add(ua.Address + "/" + ua.PrefixLength);
+                }
 
-            List<string> cmds = RevertCommands(alias, undo);
+            List<string> cmds = RevertCommands(alias, undo, SavedDnsRegister(info.Guid));
             if (others == 0)
                 cmds.Add("interface ipv4 set interface \"" + alias + "\" dhcpstaticipcoexistence=disabled");
             else
                 Log("  Left " + others + " other static address(es) on '" + alias +
-                    "' alone, so Keep DHCP stays on for it.", "WARN");
+                    "' alone, so Keep DHCP stays on for it: " + string.Join(", ", otherNames.ToArray()) + ".", "WARN");
 
             LogNetshOutput(RunNetshBatch(cmds));
             foreach (string[] e in undo.Addresses) Log("  - " + e[0] + "/" + e[1], "OK");
@@ -7582,7 +9102,13 @@ namespace IPbind
                     }
             if (ok)
             {
-                if (rec != null) DeleteRecord(info.Guid);
+                // 2.3.163 (P4): a Return that leaves other addresses keeps an empty record, so a
+                // second Return does nothing and a later Apply knows those addresses are not IPbind's.
+                if (others == 0) DeleteRecord(info.Guid);
+                else SaveRecord(info.Guid, new KeepRecord { Adapter = alias });
+                // 2.3.162 (N11): always drop the saved DNS registration here, not only when this
+                // undo changed DNS, so an older saved value can never be put back later.
+                ForgetDnsRegister(info.Guid);
                 Log("  DHCP stayed on the whole time.", "OK");
             }
             return ok;
@@ -7781,7 +9307,7 @@ namespace IPbind
             List<string> cmds = new List<string>();
             cmds.Add("interface ipv4 set interface \"" + alias + "\" dadtransmits=0");
             // Undo an earlier Keep DHCP Apply first, so its items never linger.
-            if (old != null) cmds.AddRange(RevertCommands(alias, old));
+            if (old != null) cmds.AddRange(RevertCommands(alias, StillPresent(old, info), SavedDnsRegister(info.Guid)));
             if (keep && info != null)
             {
                 List<string[]> manual = new List<string[]>();
@@ -7801,6 +9327,9 @@ namespace IPbind
                 }
             }
             KeepRecord rec = null;
+            HashSet<string> preHeld = new HashSet<string>(StringComparer.Ordinal);
+            List<string[]> recEntries = new List<string[]>();
+            bool gwHeld = false, gwAsRoute = false;   // 2.3.163 (P3)
             if (keep)
             {
                 Log("Applying " + entries.Count + " static IP(s) to '" + alias + "' alongside DHCP (single batch)...");
@@ -7809,22 +9338,62 @@ namespace IPbind
                     // Left static (e.g. by Static only): back to DHCP before adding.
                     Log("  The interface is static; switching it to DHCP first.");
                     cmds.Add("interface ipv4 set address name=\"" + alias + "\" source=dhcp");
-                    cmds.Add("interface ipv4 set dnsservers name=\"" + alias + "\" source=dhcp");
+                    cmds.Add(DnsToDhcp(alias, SavedDnsRegister(info.Guid)));
                 }
                 cmds.Add("interface ipv4 set interface \"" + alias + "\" dhcpstaticipcoexistence=enabled");
+                // 2.3.162 (X3): a manual address that was already on the adapter before this
+                // Apply, and that neither the old record nor the leftover-default cleanup covers,
+                // is the user's: leave it, and do not record it (Return would delete it).
+                HashSet<string> oldIps = new HashSet<string>(StringComparer.Ordinal);
+                KeepRecord oldLiveForHeld = StillPresent(old, info);
+                if (oldLiveForHeld != null) foreach (string[] e in oldLiveForHeld.Addresses) oldIps.Add(e[0]);
+                HashSet<string> cleanedIps = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string[] e in StaleDefaultAddresses(ManualOn(info), old != null ? old.Addresses : null)) cleanedIps.Add(e[0]);
+                // (Not when the adapter is static: the switch to DHCP above clears every manual address.)
+                if (info.Dhcp)
+                    foreach (UnicastIPAddressInformation ua in info.V4)
+                    {
+                        string held = ua.Address.ToString();
+                        if (ua.PrefixOrigin == PrefixOrigin.Manual && !oldIps.Contains(held) && !cleanedIps.Contains(held))
+                            preHeld.Add(held);
+                    }
+                // 2.3.163 (P3): a gateway already on the adapter that the old record does not own
+                // (the user's route, or DHCP's own router) is left alone and not recorded.
+                string oldGw = oldLiveForHeld != null ? oldLiveForHeld.Gateway : null;
+                gwHeld = gwPlan != null && info.Dhcp && info.Gateways.Contains(gwPlan.Gateway) && oldGw != gwPlan.Gateway;
                 foreach (string[] e in entries)
                 {
                     string ip = e[0];
+                    bool isGwEntry = gwPlan != null && ip == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString();
+                    if (preHeld.Contains(ip))
+                    {
+                        // 2.3.163 (P2): name the adapter's own prefix; with no record, ownership is unknown, so warn.
+                        string heldPfx = e[1];
+                        foreach (UnicastIPAddressInformation ua in info.V4)
+                            if (ua.PrefixOrigin == PrefixOrigin.Manual && ua.Address.ToString() == ip) heldPfx = ua.PrefixLength.ToString();
+                        if (old != null)
+                            Log("  " + ip + "/" + heldPfx + " was already on the adapter; left as is and not recorded.", "INFO");
+                        else
+                            Log("  " + ip + "/" + heldPfx + " was already on the adapter; left as is and not recorded. IPbind has no record of an earlier Apply here, so if IPbind added it, Return to DHCP will not remove it (remove it in Windows network settings).", "WARN");
+                        // 2.3.163 (P3): the gateway's address is the user's: add only the gateway route.
+                        if (isGwEntry && !gwHeld)
+                        {
+                            cmds.Add("interface ipv4 add route prefix=0.0.0.0/0 interface=\"" + alias + "\" nexthop=" + gwPlan.Gateway + " metric=" + GatewayMetric);
+                            gwAsRoute = true;
+                        }
+                        continue;
+                    }
+                    recEntries.Add(e);
                     string mask = MaskFromPrefix(int.Parse(e[1]));
                     string c = "interface ipv4 add address name=\"" + alias + "\" address=" + ip + " mask=" + mask;
-                    if (gwPlan != null && ip == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString())
+                    if (isGwEntry && !gwHeld)
                         c += " gateway=" + gwPlan.Gateway + " gwmetric=" + GatewayMetric;
                     cmds.Add(c);
                 }
                 rec = new KeepRecord();
                 rec.Adapter = alias;
-                rec.Addresses.AddRange(entries);
-                rec.Gateway = gwPlan != null ? gwPlan.Gateway : null;
+                rec.Addresses.AddRange(recEntries);
+                rec.Gateway = (gwPlan != null && !gwHeld) ? gwPlan.Gateway : null;
                 rec.DnsChanged = gwPlan != null && gwPlan.Dns1 != null;
             }
             else
@@ -7860,20 +9429,33 @@ namespace IPbind
 
             // Record before running, so a crash mid-batch still leaves a way back.
             // Without a record, Return to DHCP could not undo this Apply: stop instead.
-            if (rec != null && !SaveRecord(info.Guid, rec))
+            // 2.3.161: a saved record is never deleted again here (2.3.160 deleted the
+            // record it had just saved whenever an older one existed).
+            // 2.3.162 (X2): the batch also reverts the old record. If it fails before that, the old
+            // addresses stay on the adapter, so the record keeps them until the batch has run.
+            KeepRecord carried = rec != null ? AddOldLive(rec, old, info) : null;
+            if (rec != null)
             {
-                Log("Nothing was applied. IPbind could not save its Keep DHCP record, so Return to DHCP could not undo this Apply.", "ERR");
-                return false;
+                if (!SaveRecord(info.Guid, rec))
+                {
+                    Log("Nothing was applied. IPbind could not save its Keep DHCP record, so Return to DHCP could not undo this Apply.", "ERR");
+                    return false;
+                }
             }
-            else if (old != null) DeleteRecord(info.Guid);
+            // 2.3.163 (P1b): an old record is deleted only after the batch is proven (below).
+            if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);
 
             string outp = RunNetshBatch(cmds);
 
-            foreach (string[] e in entries) Log("  + " + e[0] + "/" + e[1], "OK");
+            foreach (string[] e in (keep ? recEntries : entries))
+                Log("  + " + e[0] + "/" + e[1], "OK");
             if (gwPlan != null)
             {
-                Log("  gateway " + gwPlan.Gateway + " (metric " + GatewayMetric + ") on " +
-                    gwPlan.Ip + "/" + gwPlan.Prefix, "OK");
+                if (gwHeld)
+                    Log("  gateway " + gwPlan.Gateway + " was already on the adapter; left as is and not recorded.", "INFO");
+                else
+                    Log("  gateway " + gwPlan.Gateway + " (metric " + GatewayMetric + ") on " +
+                        gwPlan.Ip + "/" + gwPlan.Prefix + (gwAsRoute ? " (as a route)" : ""), "OK");
                 if (gwPlan.Dns1 != null)
                     Log("  DNS " + gwPlan.Dns1 + (gwPlan.Dns2 != null ? ", " + gwPlan.Dns2 : ""), "OK");
                 else if (!keep)
@@ -7898,6 +9480,7 @@ namespace IPbind
                     if (want.Contains(ua.Address.ToString())) found++;
                 if (gwPlan != null && after.Gateways.Contains(gwPlan.Gateway)) gwFound = true;
             }
+            if (rec != null && after != null) PruneCarried(rec, carried, after, info.Guid);
             if (gwPlan != null && !gwFound)
                 Log("Gateway " + gwPlan.Gateway + " is not showing on the interface yet.", "WARN");
             bool ok = found >= want.Count;
@@ -7909,6 +9492,15 @@ namespace IPbind
             }
             else if (keep && ok)
                 Log("  DHCP is still on.", "OK");
+            // 2.3.163 (P1, P1b): undo information is dropped only once the adapter shows the batch
+            // ran: every address this batch adds (pre-held ones excluded) is present.
+            List<string[]> added = keep ? recEntries : entries;
+            bool proven = after != null && info != null && (!keep || after.Dhcp) && added.Count > 0 && AllOn(after, added);
+            if (proven && rec == null && old != null) DeleteRecord(info.Guid);
+            // 2.3.162 (N11), moved after the proof: this Apply sets no DNS and the DNS registration
+            // saved by an earlier Apply was used (the undo, or the switch back to DHCP). Drop it,
+            // unless the record still carries an old DNS change that the batch did not undo.
+            if (proven && !(gwPlan != null && gwPlan.Dns1 != null) && ((old != null && old.DnsChanged) || (keep && !info.Dhcp)) && !(rec != null && rec.DnsChanged)) ForgetDnsRegister(info.Guid);
             if (status != "Up") Log("Interface is not connected - addresses will activate once it comes up.", "WARN");
             return ok;
         }
@@ -7928,45 +9520,48 @@ namespace IPbind
 
             // Same one-process batching as the bind path.
             List<string> cmds = new List<string>();
-            if (rec != null) cmds.AddRange(RevertCommands(alias, rec));
+            string register = info != null ? SavedDnsRegister(info.Guid) : null;
+            if (rec != null) cmds.AddRange(RevertCommands(alias, StillPresent(rec, info), register));
             cmds.Add("interface ipv4 set address name=\"" + alias + "\" source=dhcp");
-            cmds.Add("interface ipv4 set dnsservers name=\"" + alias + "\" source=dhcp");
+            cmds.Add(DnsToDhcp(alias, register));
             if (coexist == CoexistState.Enabled)
                 cmds.Add("interface ipv4 set interface \"" + alias + "\" dhcpstaticipcoexistence=disabled");
             string outp = RunNetshBatch(cmds);
-            if (rec != null && info != null) DeleteRecord(info.Guid);
+            // 2.3.162 (X1): the record and the saved DNS value are deleted only once DHCP is confirmed (below).
 
             // Kick off a lease renewal but DON'T wait for it. The interface is already
             // configured for DHCP at this point; blocking on ipconfig /renew waits for the
             // full discover/request handshake (often many seconds). Windows acquires the
             // lease on its own - we just nudge it in the background.
+            if (TestHost == null)
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo("ipconfig", "/renew \"" + alias + "\"");
+                ProcessStartInfo psi = new ProcessStartInfo(SysExe("ipconfig"), "/renew \"" + alias + "\"");
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 Process.Start(psi);
             }
             catch { }
-            Log("  DHCP re-enabled, DNS reset. Lease will refresh in the background.");
-            Log("Back to DHCP - verifying:", "OK");
-            ShowCurrentConfig(alias);
 
             // Success = the interface is configured for DHCP. This is a config flag, set the
             // instant source=dhcp ran - it does not wait for a lease to be acquired.
-            bool dhcpOk = false;
-            try
+            // 2.3.162 (X1): read through GetAdapterInfo (the test seam) before the verifying line.
+            AdapterInfo afterReturn = GetAdapterInfo(alias);
+            bool dhcpOk = afterReturn != null && afterReturn.Dhcp;
+            if (dhcpOk)
             {
-                foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
-                {
-                    if (ni.Name != alias) continue;
-                    IPv4InterfaceProperties p4 = ni.GetIPProperties().GetIPv4Properties();
-                    if (p4 != null && p4.IsDhcpEnabled) dhcpOk = true;
-                }
+                Log("  DHCP re-enabled, DNS reset. Lease will refresh in the background.");
+                Log("Back to DHCP - verifying:", "OK");
             }
-            catch { }
+            else Log("Return to DHCP did not finish. Checking the interface:", "WARN");
+            ShowCurrentConfig(alias);
+            if (dhcpOk && info != null)
+            {
+                if (rec != null) DeleteRecord(info.Guid);
+                ForgetDnsRegister(info.Guid);
+            }
             if (!dhcpOk) Log("DHCP does not appear to be enabled on the interface.", "WARN");
-            else StartLeaseWatch(alias);
+            else if (TestHost == null) StartLeaseWatch(alias);
             return dhcpOk;
         }
 
@@ -8010,18 +9605,61 @@ namespace IPbind
             lblStatus.Text = text;
             lblStatus.Update();
         }
+        void SetStatusLine(string text, string level)
+        {
+            if (level == "OK")
+                lblStatus.ForeColor = dark ? ConsoleBox.OkColor : Color.FromArgb(30, 120, 40);
+            else if (level == "WARN")
+                lblStatus.ForeColor = dark ? ConsoleBox.WarnColor : Color.FromArgb(160, 100, 10);
+            else if (level == "ERR")
+                lblStatus.ForeColor = dark ? ConsoleBox.ErrColor : Color.FromArgb(180, 40, 40);
+            else
+                lblStatus.ForeColor = dark ? Color.FromArgb(200, 200, 200) : Color.FromArgb(60, 60, 60);
+            lblStatus.Text = text;
+        }
         void EndBusy(bool ok, string okMsg, string failMsg)
         {
             btnBind.Enabled = true; btnDhcp.Enabled = true;
-            if (ok)
+            if (ok) SetStatusLine("OK - " + okMsg, "OK");
+            else SetStatusLine(failMsg, "ERR");
+        }
+
+        // Same wording for Apply and Return to DHCP. A missing selection is not
+        // a failed netsh run, so the status stays amber, not red.
+        const string PickInterfaceFirst = "Pick an interface first";
+        bool RequireInterface()
+        {
+            if (GetSelectedAlias() != null) return true;
+            Log("No interface selected.", "WARN");
+            SetStatusLine(PickInterfaceFirst, "WARN");
+            return false;
+        }
+        void OnApply()
+        {
+            using (DebugLog.Time("Apply"))
             {
-                lblStatus.ForeColor = dark ? Color.FromArgb(90, 200, 110) : Color.FromArgb(30, 120, 40);   // green
-                lblStatus.Text = "OK - " + okMsg;
+                if (!RequireInterface()) return;
+                string alias = GetSelectedAlias();
+                string before = CaptureAdapterState(alias);
+                SetBusy("Applying static IPs...");
+                bool ok = InvokeBind();
+                EndBusy(ok, "Static IPs applied",
+                            "Failed to apply static IPs");
+                LogAdapterDiff("Apply", before, CaptureAdapterState(alias));
             }
-            else
+        }
+        void OnReturnToDhcp()
+        {
+            using (DebugLog.Time("Return to DHCP"))
             {
-                lblStatus.ForeColor = dark ? Color.FromArgb(240, 100, 100) : Color.FromArgb(180, 40, 40);   // red
-                lblStatus.Text = failMsg;
+                if (!RequireInterface()) return;
+                string alias = GetSelectedAlias();
+                string before = CaptureAdapterState(alias);
+                SetBusy("Returning to DHCP...");
+                bool ok = InvokeDhcp();
+                EndBusy(ok, "Returned to DHCP",
+                            "Failed to return to DHCP");
+                LogAdapterDiff("Return", before, CaptureAdapterState(alias));
             }
         }
 
@@ -8298,16 +9936,26 @@ namespace IPbind
             }
             CheckForUpdatesOnLaunch();
             // After the main window has painted: the Return-to-DHCP reminder.
-            BeginInvoke((MethodInvoker)ShowDhcpReminderIfNeeded);
+            BeginInvoke((MethodInvoker)ShowStartupDialogs);
+        }
+
+        // Launch dialogs, one after the other: the Return-to-DHCP reminder (Exit
+        // there closes IPbind), then the missing-adapter popup if it applies.
+        void ShowStartupDialogs()
+        {
+            if (IsDisposed) return;
+            if (!ShowDhcpReminderIfNeeded()) return;
+            if (IsDisposed) return;
+            ShowAdapterMissingPopupIfNeeded();
         }
 
         // Shown at every launch until the user clicks Continue with "Don’t show this
         // again" ticked. Anything other than Continue closes IPbind. The flag file is new in 2.3.125, so fresh installs and the first
         // launch after updating from an older version both see it.
-        void ShowDhcpReminderIfNeeded()
+        bool ShowDhcpReminderIfNeeded()
         {
-            if (IsDisposed) return;
-            try { if (File.Exists(DhcpReminderFile)) return; } catch { }
+            if (IsDisposed) return false;
+            try { if (File.Exists(DhcpReminderFile)) return true; } catch { }
             bool proceed, remember;
             using (DhcpReminderForm reminder = new DhcpReminderForm(this, dark, sc))
             {
@@ -8319,9 +9967,9 @@ namespace IPbind
                 // Exit, Esc, X or Alt+F4 on the reminder: quit without touching any
                 // adapter and without saving the opt-out.
                 Close();
-                return;
+                return false;
             }
-            if (!remember) return;
+            if (!remember) return true;
             try
             {
                 EnsureAppDir();
@@ -8331,6 +9979,7 @@ namespace IPbind
             {
                 Log("Could not save the reminder setting: " + ex.Message, "WARN");
             }
+            return true;
         }
 
         protected override void OnLocationChanged(EventArgs e)
@@ -8614,12 +10263,7 @@ namespace IPbind
             combo.DrawItem += DrawAdapterItem;
             combo.DropDown += delegate { combo.Invalidate(); };
             combo.DropDownClosed += delegate { combo.Invalidate(); };
-            combo.SelectedIndexChanged += delegate
-            {
-                string a = GetSelectedAlias();
-                if (a != null) { SaveAdapter(a); Log("Interface set to '" + a + "' (remembered)."); }
-                RefreshKeepDhcp(a);
-            };
+            combo.SelectedIndexChanged += OnAdapterChanged;
             Controls.Add(combo);
 
             // Keep DHCP and Gateway support share one row above Refresh, 28 px apart
@@ -8765,19 +10409,7 @@ namespace IPbind
             btnBind.ForeColor = Color.White;
             btnBind.FlatStyle = FlatStyle.Flat;
             btnBind.FlatAppearance.BorderSize = 0;
-            btnBind.Click += delegate
-            {
-                using (DebugLog.Time("Apply"))
-                {
-                    string alias = GetSelectedAlias();
-                    string before = CaptureAdapterState(alias);
-                    SetBusy("Applying static IPs...");
-                    bool ok = InvokeBind();
-                    EndBusy(ok, "Static IPs applied",
-                                "Failed to apply static IPs");
-                    LogAdapterDiff("Apply", before, CaptureAdapterState(alias));
-                }
-            };
+            btnBind.Click += delegate { OnApply(); };
             Controls.Add(btnBind);
 
             btnDhcp = MakeButton(UiCopy.DhcpButton, 285, 406, 255, 60);
@@ -8786,19 +10418,7 @@ namespace IPbind
             btnDhcp.ForeColor = Color.White;
             btnDhcp.FlatStyle = FlatStyle.Flat;
             btnDhcp.FlatAppearance.BorderSize = 0;
-            btnDhcp.Click += delegate
-            {
-                using (DebugLog.Time("Return to DHCP"))
-                {
-                    string alias = GetSelectedAlias();
-                    string before = CaptureAdapterState(alias);
-                    SetBusy("Returning to DHCP...");
-                    bool ok = InvokeDhcp();
-                    EndBusy(ok, "Returned to DHCP",
-                                "Failed to return to DHCP");
-                    LogAdapterDiff("Return", before, CaptureAdapterState(alias));
-                }
-            };
+            btnDhcp.Click += delegate { OnReturnToDhcp(); };
             Controls.Add(btnDhcp);
 
             lblStatus = new Label();
@@ -8867,7 +10487,7 @@ namespace IPbind
             btnAbout.Click += delegate
             {
                 using (DebugLog.Time("About"))
-                using (AboutForm about = new AboutForm(this, dark, sc, UpdateCheckFile))
+                using (AboutForm about = new AboutForm(this, dark, sc, UpdateCheckFile, new string[] { DhcpReminderFile, AdapterPopupOffFile }))
                     about.ShowDialog(this);
             };
             Controls.Add(btnAbout);

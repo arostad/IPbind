@@ -290,10 +290,10 @@ namespace IPbindTest
             for (int w = 0; w < whichList.Length; w++)
             {
                 string which = whichList[w];
-                string updateFile = Path.Combine(Path.GetTempPath(), "ipb-rtrip-update-check.txt");
+                string updateFile = TestScratch.File("uishot", "ipb-rtrip-update-check.txt");
                 File.WriteAllText(updateFile, "auto");
                 Form f = which == "popup" ? (Form)new IPbind.DhcpReminderForm(owner, true, 2f)
-                    : new IPbind.AboutForm(owner, true, 2f, updateFile);
+                    : new IPbind.AboutForm(owner, true, 2f, updateFile, AboutPopupFile);
                 IPbind.PerMonitorDialog d = (IPbind.PerMonitorDialog)f;
                 d.SimulatedWorkArea = large;
                 f.StartPosition = FormStartPosition.Manual;
@@ -375,10 +375,10 @@ namespace IPbindTest
             lines.Add("system dpi " + GetDpiForSystem());
             foreach (string which in new string[] { "popup", "about" })
             {
-                string updateFile = Path.Combine(Path.GetTempPath(), "ipb-sim-update-check.txt");
+                string updateFile = TestScratch.File("uishot", "ipb-sim-update-check.txt");
                 File.WriteAllText(updateFile, "auto");
                 Form f = which == "popup" ? (Form)new IPbind.DhcpReminderForm(owner, true, 1.5f)
-                    : new IPbind.AboutForm(owner, true, 1.5f, updateFile);
+                    : new IPbind.AboutForm(owner, true, 1.5f, updateFile, AboutPopupFile);
                 f.StartPosition = FormStartPosition.Manual; f.Location = new Point(10, 10);
                 f.Show(owner); Pump(600);
                 PrepareChecked(f);
@@ -430,10 +430,10 @@ namespace IPbindTest
                 Pump(1500);
                 lines.Add("reset to system scale: " + start);
                 float sc = sys / 96f;
-                string updateFile = Path.Combine(Path.GetTempPath(), "ipb-real-update-check.txt");
+                string updateFile = TestScratch.File("uishot", "ipb-real-update-check.txt");
                 File.WriteAllText(updateFile, "auto");
                 Form f = which == "popup" ? (Form)new IPbind.DhcpReminderForm(owner, true, sc)
-                    : new IPbind.AboutForm(owner, true, sc, updateFile);
+                    : new IPbind.AboutForm(owner, true, sc, updateFile, AboutPopupFile);
                 f.StartPosition = FormStartPosition.CenterScreen;
                 f.Show(owner); Pump(1200);
                 PrepareChecked(f);
@@ -530,7 +530,7 @@ namespace IPbindTest
         {
             Form owner = new Form(); owner.ShowInTaskbar = false; owner.StartPosition = FormStartPosition.Manual;
             owner.Location = new Point(40, 40); owner.Size = new Size(800, 700); owner.Show();
-            IPbind.AboutForm f = new IPbind.AboutForm(owner, dark, scale, Path.Combine(Path.GetTempPath(), "ipb-about-update-check.txt"));
+            IPbind.AboutForm f = new IPbind.AboutForm(owner, dark, scale, TestScratch.File("uishot", "ipb-about-update-check.txt"), AboutPopupFile);
             f.StartPosition = FormStartPosition.Manual; f.Location = new Point(0, 0);
             List<string> lines = new List<string>();
             int rc = 0;
@@ -571,9 +571,13 @@ namespace IPbindTest
                 Label priv = (Label)typeof(IPbind.AboutForm).GetField("privacyLabel", F).GetValue(f);
                 string[] privLines = (priv.Text ?? "").Replace("\r\n", "\n").Split('\n');
                 lines.Add("privacy lines=" + privLines.Length + " text=" + (priv.Text ?? "").Replace("\r\n", " | ") + " bounds=" + priv.Bounds);
+                // 2.3.156: two lines in both channels. The Beta's second line names
+                // country and state or province from the start; prod stays country-only.
                 if (privLines.Length != 2
                     || privLines[0] != "Each update check sends one anonymous request to the IPbind update server."
-                    || privLines[1] != "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.")
+                    || privLines[1] != (IPbind.BuildInfo.IsBeta
+                        ? "It counts only the country and state or province the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used."
+                        : "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used."))
                     lines.Add("PRIVACY WORDING");
                 Size privNeed = TextRenderer.MeasureText(priv.Text ?? "", priv.Font, new Size(priv.Width, int.MaxValue),
                     TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
@@ -1316,14 +1320,14 @@ namespace IPbindTest
                 }
                 DestroyIcon(h[0]);
             }
-            File.WriteAllText(Path.Combine(Path.GetTempPath(), "ipb-icons-update-check.txt"), "manual");
+            File.WriteAllText(TestScratch.File("uishot", "ipb-icons-update-check.txt"), "manual");
             IPbind.MainForm main = new IPbind.MainForm();
             main.StartPosition = FormStartPosition.Manual; main.Location = new Point(20, 20);
             main.Show(); Pump(1500);
             Form popup = new IPbind.DhcpReminderForm(main, true, 1f);
             popup.StartPosition = FormStartPosition.Manual; popup.Location = new Point(60, 60);
             popup.Show(main); Pump(600);
-            Form about = new IPbind.AboutForm(main, true, 1f, Path.Combine(Path.GetTempPath(), "ipb-icons-update-check.txt"));
+            Form about = new IPbind.AboutForm(main, true, 1f, TestScratch.File("uishot", "ipb-icons-update-check.txt"), AboutPopupFile);
             about.StartPosition = FormStartPosition.Manual; about.Location = new Point(100, 100);
             about.Show(main); Pump(600);
             foreach (Form f in new Form[] { main, popup, about })
@@ -1441,13 +1445,13 @@ namespace IPbindTest
             Directory.CreateDirectory(outDir);
             List<string> lines = new List<string>();
             int bad = 0;
-            string file = Path.Combine(Path.GetTempPath(), "ipb-aboutcheck-update-check.txt");
+            string file = TestScratch.File("uishot", "ipb-aboutcheck-update-check.txt");
             Form owner = new Form(); owner.ShowInTaskbar = false; owner.StartPosition = FormStartPosition.Manual;
             owner.Location = new Point(40, 40); owner.Size = new Size(400, 200); owner.Show();
             foreach (string start in new string[] { "manual", "auto" })
             {
                 File.WriteAllText(file, start);
-                IPbind.AboutForm f = new IPbind.AboutForm(owner, true, 1f, file);
+                IPbind.AboutForm f = new IPbind.AboutForm(owner, true, 1f, file, AboutPopupFile);
                 f.StartPosition = FormStartPosition.Manual; f.Location = new Point(60, 60);
                 f.Show(owner); Pump(800);
                 CheckBox lc = (CheckBox)typeof(IPbind.AboutForm).GetField("launchCheckBox", F).GetValue(f);
@@ -1522,6 +1526,10 @@ namespace IPbindTest
         }
 
 
+        // 2.3.153: About gets the dismissed-popup flag files so the "Reset dismissed
+        // warning popups" button row is laid out and checked.
+        static readonly string[] AboutPopupFile = IPbind.DismissedPopups.FilesIn(TestScratch.Dir("uishot/ipb-about-popups"));
+
         static int CheckAboutGaps(IPbind.AboutForm f, List<string> lines, float scale)
         {
             int slop = 1;
@@ -1530,6 +1538,10 @@ namespace IPbindTest
             Label credit = (Label)typeof(IPbind.AboutForm).GetField("creditLink", F).GetValue(f);
             Label lic = (Label)typeof(IPbind.AboutForm).GetField("licenseLink", F).GetValue(f);
             Label cap = (Label)typeof(IPbind.AboutForm).GetField("launchCheckLabel", F).GetValue(f);
+            // 2.3.153: the "Reset dismissed warning popups" button sits under the
+            // update row; the privacy gap is measured from the last row.
+            Control reset = (Control)typeof(IPbind.AboutForm).GetField("resetPopupsButton", F).GetValue(f);
+            Control lastCap = reset != null && reset.Visible ? reset : (Control)cap;
             Label status = (Label)typeof(IPbind.AboutForm).GetField("statusLabel", F).GetValue(f);
             Label priv = (Label)typeof(IPbind.AboutForm).GetField("privacyLabel", F).GetValue(f);
             Panel footer = (Panel)typeof(IPbind.AboutForm).GetField("footer", F).GetValue(f);
@@ -1537,7 +1549,7 @@ namespace IPbindTest
                 credit.Top - tagline.Bottom,
                 lic.Top - credit.Bottom,
                 cap.Top - lic.Bottom,
-                priv.Top - (status.Visible ? status.Bottom : cap.Bottom),
+                priv.Top - (status.Visible ? status.Bottom : lastCap.Bottom),
                 footer.Top - priv.Bottom
             };
             int[] want = new int[] {

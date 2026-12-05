@@ -62,7 +62,11 @@ SetupIconFile={#SetupIcon}
 UninstallDisplayName={#AppTitle}
 UninstallDisplayIcon={app}\{#ExeName}
 LicenseFile=..\LICENSE
+#if Channel == "beta"
+InfoBeforeFile=privacy-beta.txt
+#else
 InfoBeforeFile=privacy.txt
+#endif
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -85,9 +89,12 @@ WizardInfoBefore={#AppTitle} privacy
 InfoBeforeLabel=Please read how {#AppTitle} uses the network before continuing.
 
 [Tasks]
-; Checked by default (also for silent installs). On upgrade, Inno restores the
-; previous choice (UsePreviousTasks=yes is the default). Saved to update-check.txt.
+; Checked by default (also for silent installs). 2.3.163 (R1): an existing
+; update-check.txt (the About choice) wins: a silent/in-app update keeps it, and an
+; interactive upgrade shows it on the Tasks page. Saved to update-check.txt.
 Name: "autoupdatecheck"; Description: "Check for updates at launch (recommended)"; GroupDescription: "Updates (you can change this later in About):"
+; 2.3.163 (R10): the desktop shortcut is a choice; UsePreviousTasks keeps it on updates.
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
 
 [Files]
 Source: "{#ExePath}"; DestDir: "{app}"; DestName: "{#ExeName}"; Flags: ignoreversion
@@ -95,12 +102,21 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 
 [Icons]
 Name: "{userprograms}\{#AppTitle}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"
-Name: "{userdesktop}\{#AppTitle}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"
+Name: "{userdesktop}\{#AppTitle}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"; Tasks: desktopicon; Check: KeepDesktopIcon
 
 [Run]
 ; Verb: open + shellexec = ShellExecute so UAC can prompt from unelevated Setup
 ; (Inno Setup 6.7 renamed the old shellexecute flag to shellexec)
 Filename: "{app}\{#ExeName}"; Description: "Launch {#AppTitle}"; Flags: nowait postinstall skipifsilent shellexec; Verb: open
+#if Channel == "beta"
+; 2.3.153 (Beta only): update helpers from Beta 2.3.152b and older look for
+; IPbind.exe after a silent update, not "IPbind Beta.exe", so they never restart
+; the app. When this silent install was started by such a helper (its
+; .IPbind-update-helper-*.exe is in {app}) and the helper did not pass
+; /IPBINDHELPERRELAUNCHES (Beta 2.3.153b and newer do, and restart it
+; themselves), start the app here. Prod never has this entry.
+Filename: "{app}\{#ExeName}"; Parameters: "--cleanup-update-helper ""{code:OldBetaHelperPath}"""; Flags: nowait skipifnotsilent shellexec; Verb: open; Check: OldBetaHelperNeedsRelaunch
+#endif
 
 [Code]
 var
@@ -170,6 +186,31 @@ begin
   end;
 end;
 
+#if Channel == "beta"
+{ 2.3.153: see the Beta-only [Run] entry. }
+function OldBetaHelperPath(Param: String): String;
+var
+  FindRec: TFindRec;
+begin
+  Result := '';
+  if FindFirst(ExpandConstant('{app}\.IPbind-update-helper-*.exe'), FindRec) then
+  begin
+    try
+      Result := ExpandConstant('{app}\') + FindRec.Name;
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+function OldBetaHelperNeedsRelaunch: Boolean;
+begin
+  Result := WizardSilent and (not CmdLineParamExists('/IPBINDHELPERRELAUNCHES'))
+    and (OldBetaHelperPath('') <> '');
+  Log('Old Beta helper relaunch: ' + IntToStr(Ord(Result)));
+end;
+#endif
+
 function RemoveDataCommandLineRequested: Boolean;
 begin
   Result := CmdLineParamExists('/REMOVEDATA=1');
@@ -178,6 +219,27 @@ end;
 function UninstallRegKey: String;
 begin
   Result := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{' + '{#AppIdGuid}' + '}_is1';
+end;
+
+{ 2.3.163 (R10, review L1): the desktop shortcut task is recorded as ticked, so deleting the
+  shortcut by hand did not stick: the next silent update brought it back. On a silent update of an
+  existing install the shortcut is created again only if it still exists. A fresh install and an
+  interactive install follow the task tick as before. }
+var
+  DesktopLnkAtStart: Boolean;
+  IsUpgradeInstall: Boolean;
+  TasksSeeded: Boolean;
+
+function InitializeSetup: Boolean;
+begin
+  DesktopLnkAtStart := FileExists(ExpandConstant('{userdesktop}\{#AppTitle}.lnk'));
+  IsUpgradeInstall := RegKeyExists(HKCU, UninstallRegKey);
+  Result := True;
+end;
+
+function KeepDesktopIcon: Boolean;
+begin
+  Result := not (WizardSilent and IsUpgradeInstall and not DesktopLnkAtStart);
 end;
 
 { Apps & Features should open our pre-uninstall prompt, not Inno's Yes/No
@@ -200,7 +262,7 @@ begin
     Log('Could not update UninstallString');
 end;
 
-function KeepDhcpRecordExists: Boolean;
+function KeepDhcpRecordExistsOnly: Boolean;
 var
   FindRec: TFindRec;
   Pattern: String;
@@ -271,23 +333,59 @@ begin
 end;
 #endif
 
+{ 2.3.163 (R9): a saved DNS registration (dns-register-*.txt) is also a record of
+  a change Return to DHCP still has to undo. }
+function ReturnRecordExists: Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := KeepDhcpRecordExistsOnly;
+  if Result then Exit;
+  if FindFirst(ExpandConstant('{userappdata}\{#AppTitle}\dns-register-*.txt'), FindRec) then
+  begin
+    try
+      repeat
+        if FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then
+        begin
+          Result := True;
+          Break;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+{ 2.3.163 (R8): leftovers in the install folder go on every uninstall (data or
+  not), with the real staging names, and the empty folder is removed. }
+procedure DeleteAppLeftovers;
+var
+  AppDir: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  if DirExists(AppDir) then
+  begin
+    DeletePattern(AppDir + '\.IPbind-update-helper-*.exe');
+    DeletePattern(AppDir + '\.IPbind-write-*.tmp');
+    DeletePattern(AppDir + '\IPbind-Installer-v*.exe.*.new');
+    DeletePattern(AppDir + '\IPbind.exe.*.new');
+    DeletePattern(AppDir + '\{#ExeName}.*.new');
+    DeleteFile(AppDir + '\update-error.txt');
+    DeleteFile(AppDir + '\{#ExeName}.update-backup');
+    RemoveDir(AppDir);
+  end;
+end;
+
 procedure DeleteAppData;
 var
-  AppDir, TempDir: String;
+  TempDir: String;
 begin
   DelTree(ExpandConstant('{userappdata}\{#AppTitle}'), True, True, True);
   DelTree(ExpandConstant('{localappdata}\{#AppTitle}'), True, True, True);
   TempDir := GetTempDir;
   DeletePattern(TempDir + 'ipbind-*.netsh');
   DeletePattern(TempDir + '.IPbind-update-helper-*.exe');
-  AppDir := ExpandConstant('{app}');
-  if DirExists(AppDir) then
-  begin
-    DeletePattern(AppDir + '\.IPbind-update-helper-*.exe');
-    DeletePattern(AppDir + '\.IPbind-write-*.tmp');
-    DeletePattern(AppDir + '\{#ExeName}.*.new');
-    DeleteFile(AppDir + '\update-error.txt');
-  end;
   Log('Removed {#AppTitle} data from this user profile');
 end;
 
@@ -381,7 +479,7 @@ begin
     Warn.Width := InnerW;
     Warn.AutoSize := True;
     Warn.WordWrap := True;
-    Warn.Caption := '{#AppTitle} still has a Keep DHCP record. If those addresses are still applied, use Return to DHCP first. Uninstall will also delete the record used to remove them.';
+    Warn.Caption := '{#AppTitle} still has a record of changes it made to an adapter. If they are still applied, use Return to DHCP first. Uninstall will also delete the record used to undo them.';
     Y := Warn.Top + Warn.Height + ScaleY(14);
   end;
 
@@ -477,7 +575,7 @@ var
   ShowWarn: Boolean;
   NeedPx, DesignH: Integer;
 begin
-  ShowWarn := KeepDhcpRecordExists;
+  ShowWarn := ReturnRecordExists;
   Form := NewPromptForm(400);
   try
     NeedPx := BuildUninstallPrompt(Form, ShowWarn, 0);
@@ -561,26 +659,156 @@ begin
   Result := RelaunchWithPrompt;
 end;
 
-procedure CurPageChanged(CurPageID: Integer);
+{ 2.3.163 (R1): the user's current launch-check choice (About writes it). }
+function ExistingUpdateMode(var Mode: String): Boolean;
+var S: AnsiString;
 begin
+  Result := False;
+  if LoadStringFromFile(ExpandConstant('{userappdata}\{#AppTitle}\update-check.txt'), S) then
+  begin
+    Mode := Lowercase(Trim(String(S)));
+    Result := (Mode = 'auto') or (Mode = 'manual');
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  M: String;
+begin
+  { Review L2: seed the tick from update-check.txt only the first time the Tasks page is shown,
+    so going Back and forward again keeps what the user ticked or unticked. }
+  if (CurPageID = wpSelectTasks) and (not TasksSeeded) and ExistingUpdateMode(M) then
+  begin
+    TasksSeeded := True;
+    if M = 'auto' then WizardSelectTasks('autoupdatecheck')
+    else WizardSelectTasks('!autoupdatecheck');
+  end;
   { RunList is filled when the Finished page is shown; re-apply in case a
     later Inno version resets Offset. }
   if (CurPageID = wpSelectTasks) or (CurPageID = wpFinished) then
     UnclipInnoChecks(WizardForm);
 end;
 
+{ 2.3.164 (C1, gilfoyle Critical): Inno deletes the old exe before it renames the new copy
+  into place, and does not back it up. When that rename failed (MoveFile code 5 while
+  Bitdefender held the new file on Dec 5 2026), rollback left no exe at all. Now the old exe
+  is copied aside at ssInstall and put back in DeinitializeSetup if the install did not
+  finish or the exe is missing; the copy is removed once the install succeeded. A failed backup is retried, then aborts before any replace. }
+var
+  UpdExe, UpdBackup: String;
+  { UpdBackupMade is set only when THIS run copied a backup at ssInstall.
+    DeinitializeSetup must not restore a leftover .update-backup from an earlier run
+    (for example if Setup is cancelled before ssInstall). }
+  UpdBackupMade, UpdInstallDone: Boolean;
+
+function TryBackupExistingExe: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  UpdExe := ExpandConstant('{app}\{#ExeName}');
+  UpdBackup := UpdExe + '.update-backup';
+  if not FileExists(UpdExe) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  DeleteFile(UpdBackup);
+  for I := 1 to 5 do
+  begin
+    if CopyFile(UpdExe, UpdBackup, False) then
+    begin
+      UpdBackupMade := True;
+      Log('IPbind: backed up ' + UpdExe + ' to ' + UpdBackup);
+      Result := True;
+      Exit;
+    end;
+    Log('IPbind: backup attempt ' + IntToStr(I) + ' of 5 failed');
+    Sleep(500);
+  end;
+  Log('IPbind: could not back up ' + UpdExe + '; aborting so the existing exe is left in place');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  UpdExe := ExpandConstant('{app}\{#ExeName}');
+  UpdBackup := UpdExe + '.update-backup';
+  { Test only: abort once the install folder is known and before a backup or
+    any file replace, so a leftover .update-backup can be checked against the
+    this-run flag. }
+  if CmdLineParamExists('/IPBINDTESTABORTBEFOREINSTALL') then
+  begin
+    Log('IPbind: test abort before ssInstall');
+    Result := 'IPbind test abort before install.';
+    Exit;
+  end;
+  if not TryBackupExistingExe then
+    Result := 'IPbind could not back up the existing app and will not replace it.';
+end;
+
+procedure DeinitializeSetup;
+var
+  I: Integer;
+  Restored: Boolean;
+begin
+  if not UpdBackupMade then
+    Exit;
+  if UpdInstallDone and FileExists(UpdExe) then
+  begin
+    if not DeleteFile(UpdBackup) then
+      Log('IPbind: could not delete ' + UpdBackup + ' after a successful update');
+    Exit;
+  end;
+  if not FileExists(UpdBackup) then
+  begin
+    Log('IPbind: backup missing; cannot restore ' + UpdExe);
+    Exit;
+  end;
+  Log('IPbind: the install did not finish or ' + UpdExe + ' is missing; restoring the previous exe');
+  Restored := False;
+  for I := 1 to 60 do
+  begin
+    if CopyFile(UpdBackup, UpdExe, False) then
+    begin
+      Restored := True;
+      Break;
+    end;
+    Sleep(500);
+  end;
+  if Restored then
+  begin
+    Log('IPbind: restored the previous exe from ' + UpdBackup);
+    if not DeleteFile(UpdBackup) then
+      Log('IPbind: could not delete ' + UpdBackup);
+  end
+  else
+    Log('IPbind: could not restore the previous exe; it is kept at ' + UpdBackup);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   SettingsDir: String;
-  Mode: String;
+  Mode, Existing: String;
 begin
   if CurStep = ssPostInstall then
   begin
+    UpdInstallDone := True;
     SettingsDir := ExpandConstant('{userappdata}\{#AppTitle}');
-    if WizardIsTaskSelected('autoupdatecheck') then
+    if WizardSilent and ExistingUpdateMode(Existing) then
+      Mode := Existing   { 2.3.163 (R1): keep the user's About choice on silent/in-app updates }
+    else if WizardIsTaskSelected('autoupdatecheck') then
       Mode := 'auto'
     else
       Mode := 'manual';
+    { 2.3.156 (gilfoyle L1): CI and test runs set IPBIND_SKIP_UPDATE_PING=1.
+      Every install used to write 'auto' here and undo the CI 'manual' guard,
+      so with that variable set the installer writes 'manual' instead. }
+    if GetEnv('IPBIND_SKIP_UPDATE_PING') = '1' then
+    begin
+      Mode := 'manual';
+      Log('IPBIND_SKIP_UPDATE_PING=1: saving update-check.txt as manual');
+    end;
     if not ForceDirectories(SettingsDir) or
        not SaveStringToFile(SettingsDir + '\update-check.txt', Mode, False) then
       Log('Could not save update-check.txt in ' + SettingsDir);
@@ -592,6 +820,10 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if (CurUninstallStep = usPostUninstall) and RemoveDataRequested then
-    DeleteAppData;
+  if CurUninstallStep = usPostUninstall then
+  begin
+    if RemoveDataRequested then
+      DeleteAppData;
+    DeleteAppLeftovers;
+  end;
 end;

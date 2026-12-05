@@ -4,9 +4,41 @@ name: Beta
 # any ref) builds with -Channel beta and publishes the GitHub PRE-RELEASE tagged
 # "beta". Beta copies update only from this pre-release; prod (main -> latest)
 # is handled by build.yml and is never touched here.
+#
+# Signed since 2.3.149 (Dec 1 2026). The build job compiles and tests only and
+# uploads an unsigned intermediate (1 day). The sign job mirrors build.yml's
+# release job: sign IPbind.exe, copy those bytes to IPbind-Portable-beta.exe,
+# build the installer from the signed exe (Inno signs the embedded uninstaller),
+# sign the installer, write every .sha256 from the signed bytes, and verify a
+# silent install. Only that signed output is handed to the publish job, so
+# nothing unsigned is ever uploaded to the release. Signing works only on a push
+# to the beta branch: the Azure federated credential matches
+# repo:arostad/IPbind:ref:refs/heads/beta, so other refs fail OIDC by design.
+#
+# The Beta "b" (Andy, Dec 1 2026; simplified in 2.3.153): the release title, a
+# permanent git tag v<ver>b, beta/version.txt ("2.3.153b") and the only
+# installer, IPbind-Installer-v<ver>b-beta.exe, all carry it. version-b.txt and
+# the numeric installer name are no longer published, and version-b.txt is
+# deleted from the release: Beta 2.3.152b asks for version-b.txt first, gets a
+# 404, falls back to version.txt (it parses the b) and downloads the b
+# installer. Beta 2.3.151 and older can't parse the b and stop updating (Andy
+# accepted that). The moving "beta" tag stays the channel pointer. The
+# intermediate version.txt between jobs stays numeric; the sign job writes the
+# b form after the installer is renamed and verified.
+# 2.3.157 (gilfoyle L3): a push that changes ONLY tests or docs (every changed
+# file under .github/test/, docs/, or a .md file) does not start this workflow.
+# Before, such a push to beta re-ran the whole pipeline and went red by design
+# at "Refuse an already published beta version" (PR #66's run 46990243280).
+# GitHub skips a push only when ALL its changed files match paths-ignore, so a
+# release commit that also touches tests (or any app, installer or workflow
+# file) still runs it. To rebuild without a code change, use workflow_dispatch.
 on:
   push:
     branches: [beta]
+    paths-ignore:
+      - '.github/test/**'
+      - 'docs/**'
+      - '**.md'
   workflow_dispatch:
 
 permissions:
@@ -22,9 +54,24 @@ jobs:
 
   build:
     runs-on: windows-latest
+    env:
+      # 2.3.155: test launches must never count as usage. With this set the app's
+      # update check skips the ping Worker and reads GitHub only.
+      IPBIND_SKIP_UPDATE_PING: '1'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # 2.3.155: shipped exes (which do not know IPBIND_SKIP_UPDATE_PING) read
+      # update-check.txt, so write "manual" before anything launches.
+      - name: Skip update pings in CI
+        shell: pwsh
+        run: |
+          foreach ($n in 'IPbind Beta', 'IPbind') {
+            $d = Join-Path $env:APPDATA $n
+            New-Item -ItemType Directory -Force $d | Out-Null
+            Set-Content (Join-Path $d 'update-check.txt') 'manual'
+          }
 
       - name: Build IPbind Beta exe
         shell: pwsh
@@ -40,53 +87,288 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File .\.github\test\run-apply-safety-tests.ps1
 
-      - name: Write beta release metadata
+      - name: Write beta version
         shell: pwsh
         run: |
           $script = Get-Content -Raw .\Build-Exe.ps1
           $versionMatch = [regex]::Match($script, "(?m)^\`$Version\s*=\s*'([^']+)'")
           if (-not $versionMatch.Success) { throw 'Could not read $Version from Build-Exe.ps1.' }
-          $version = $versionMatch.Groups[1].Value
-          Set-Content -Path .\version.txt -Value $version -NoNewline
-          # Updater assets: same names the updater expects, read from the beta tag.
-          $hash = (Get-FileHash -Path .\IPbind.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -Path .\IPbind.exe.sha256 -Value "$hash  IPbind.exe" -NoNewline
-          Copy-Item .\IPbind.exe .\IPbind-Portable-beta.exe -Force
-          Set-Content -Path .\IPbind-Portable-beta.exe.sha256 -Value "$hash  IPbind-Portable-beta.exe" -NoNewline
+          # Numeric here (the sign job checks it); the published version.txt gets the b.
+          Set-Content -Path .\version.txt -Value $versionMatch.Groups[1].Value -NoNewline
 
+      # Compile check only. The installer is rebuilt in the sign job from the
+      # signed exe, and this unsigned one is never uploaded.
       - name: Install Inno Setup 6
         shell: pwsh
-        run: choco install innosetup --yes --no-progress
+        run: choco install innosetup --version 6.7.1 --yes --no-progress
 
-      - name: Build IPbind Beta installer
+      - name: Check the IPbind Beta installer compiles
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File .\Build-Installer.ps1 -Channel beta -ExePath .\IPbind.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = Get-Content -Raw .\version.txt
-          $installer = "IPbind-Installer-v$version-beta.exe"
-          if (-not (Test-Path ".\dist\$installer")) { throw "Missing dist\$installer" }
-          $hash = (Get-FileHash -Path ".\dist\$installer" -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -Path ".\dist\$installer.sha256" -Value "$hash  $installer" -NoNewline
-          Get-ChildItem .\dist | Format-Table Name, Length
+          if (-not (Test-Path ".\dist\IPbind-Installer-v$version-beta.exe")) { throw "Missing dist\IPbind-Installer-v$version-beta.exe" }
 
-      - name: Upload beta files
-        uses: actions/upload-artifact@v4
+      # 2.3.163 (R4): the Beta publish needs this job, so a surviving mutant now
+      # stops the Beta release (before, only the separate Build workflow went red).
+      - name: Mutation checks (tests must fail on known-bad code)
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File .\.github\test\run-mutation-checks.ps1
+
+      # 2.3.163 (R6): the version gate refuses the same or a lower version.
+      # The cases live in check-beta-version-gate.ps1, which exits 0 only when
+      # every case matched. The previous inline step ended on the expected-fail
+      # case ('garbage'), so the runner took $LASTEXITCODE 1 as the step result
+      # after printing PASS (beta.yml run 47484278910).
+      - name: Beta version gate self-test
+        shell: pwsh
+        run: powershell -NoProfile -File .\.github\test\check-beta-version-gate.ps1
+
+      - name: Upload unsigned intermediate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: IPbind-Beta
+          name: IPbind-Beta-unsigned
           path: |
             IPbind.exe
-            IPbind.exe.sha256
             version.txt
-            IPbind-Portable-beta.exe
-            IPbind-Portable-beta.exe.sha256
-            dist/IPbind-Installer-v*-beta.exe
-            dist/IPbind-Installer-v*-beta.exe.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  # Signs with Azure Artifact Signing, same account and profile as build.yml's
+  # release job. Runs only after the build and the full UI suite are green.
+  sign:
+    needs: [build, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download unsigned intermediate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: IPbind-Beta-unsigned
+          path: ./release
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw .\release\version.txt).Trim()
+          if ($version -notmatch '^\d+(?:\.\d+){2,3}$') { throw "Bad version '$version'" }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Never republish a version that is already on the beta release. Checked
+      # here so nothing is signed for a number that cannot be published, and
+      # again in the publish job.
+      - name: Refuse an already published beta version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          gh release view beta -R $repo --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) { Write-Host 'No beta release yet.'; exit 0 }
+          $dir = Join-Path $env:RUNNER_TEMP 'pub-beta'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download beta -R $repo --pattern version.txt --dir $dir --clobber 2>$null
+          # 2.3.163 (R6): fail closed. A release that exists but whose version.txt
+          # cannot be read stops the run (it used to pass), and the new version
+          # must be higher than the published one (a lower one used to publish).
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the published beta version.txt; refusing to sign.' }
+          $published = (Get-Content -Raw (Join-Path $dir 'version.txt')).Trim()
+          powershell -NoProfile -File .\.github\test\beta-version-gate.ps1 -Published $published -Version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw "Beta $env:VERSION is not higher than the published $published." }
+
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: 279ed538-cae3-4126-b135-802441078312
+          tenant-id: 1c2fb260-9f5d-4e07-835e-2d77192dce2b
+          subscription-id: df55fdae-4936-4809-8263-1a247d615f3f
+
+      - name: Sign IPbind.exe
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: dataspike
+          certificate-profile-name: dataspike
+          files: ${{ github.workspace }}\release\IPbind.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # IPbind-Portable-beta.exe is the same signed bytes as IPbind.exe.
+      - name: Make portable from the signed exe
+        shell: pwsh
+        run: Copy-Item .\release\IPbind.exe .\release\IPbind-Portable-beta.exe -Force
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup --version 6.7.1 --yes --no-progress
+
+      # Inno signs the embedded uninstaller (unins000.exe) while compiling, so it
+      # needs a sign tool command. Same Azure account, through signtool + the
+      # Artifact Signing dlib, authenticated by the azure/login session above
+      # (Azure CLI credential only). Pinned to the versions the action uses.
+      - name: Prepare SignTool with the Artifact Signing dlib
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'artifact-signing'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $ProgressPreference = 'SilentlyContinue'
+          $pkgs = @(
+            @{ Id = 'Microsoft.Windows.SDK.BuildTools'; Version = '10.0.26100.4188'
+               Sha256 = '180deb372659029864c10a0c04787833234d64aacd1d2c0661d2c00295d8e022' },
+            @{ Id = 'Microsoft.ArtifactSigning.Client'; Version = '1.0.128'
+               Sha256 = '74bd7d27e6ce1051409c38d9b46bc8df0400ecd643d51ffbf2ac00869061e40b' }
+          )
+          # 2.3.163 (R11): SHA256 of the .nupkg bytes (verified Dec 3-4 2026); a mismatch stops before anything runs.
+          foreach ($p in $pkgs) {
+            $zip = Join-Path $root "$($p.Id).zip"
+            Invoke-WebRequest "https://www.nuget.org/api/v2/package/$($p.Id)/$($p.Version)" -OutFile $zip
+            $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $p.Sha256) { throw "$($p.Id) $($p.Version): SHA256 $actual does not match the pinned $($p.Sha256)" }
+            Expand-Archive $zip -DestinationPath (Join-Path $root $p.Id) -Force
+          }
+          $signtool = Join-Path $root 'Microsoft.Windows.SDK.BuildTools\bin\10.0.26100.0\x64\signtool.exe'
+          $dlib = Join-Path $root 'Microsoft.ArtifactSigning.Client\bin\x64\Azure.CodeSigning.Dlib.dll'
+          foreach ($f in $signtool, $dlib) { if (-not (Test-Path $f)) { throw "Missing $f" } }
+          $metadata = Join-Path $root 'metadata.json'
+          @{
+            Endpoint               = 'https://eus.codesigning.azure.net/'
+            CodeSigningAccountName = 'dataspike'
+            CertificateProfileName = 'dataspike'
+            ExcludeCredentials     = @(
+              'EnvironmentCredential', 'ManagedIdentityCredential', 'WorkloadIdentityCredential',
+              'SharedTokenCacheCredential', 'VisualStudioCredential', 'VisualStudioCodeCredential',
+              'AzurePowerShellCredential', 'AzureDeveloperCliCredential', 'InteractiveBrowserCredential'
+            )
+          } | ConvertTo-Json | Set-Content -Path $metadata -Encoding utf8
+          # Inno sign tool syntax: $q is a quote, $f is the quoted file to sign.
+          $cmd = '$q' + $signtool + '$q sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $q' + $dlib + '$q /dmdf $q' + $metadata + '$q $f'
+          "INNO_SIGNTOOL=$cmd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build Beta installer from the signed exe (signed uninstaller)
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\Build-Installer.ps1 -Channel beta -ExePath .\release\IPbind.exe -OutputDirectory .\release\dist -SignToolCommand $env:INNO_SIGNTOOL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path ".\release\dist\IPbind-Installer-v$env:VERSION-beta.exe")) { throw "Missing release\dist\IPbind-Installer-v$env:VERSION-beta.exe" }
+
+      - name: Sign installer
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: dataspike
+          certificate-profile-name: dataspike
+          files: ${{ github.workspace }}\release\dist\IPbind-Installer-v${{ steps.ver.outputs.version }}-beta.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # Hashes come from the signed bytes (the updater checks IPbind.exe.sha256).
+      # Every published exe, plus the installed exe and unins000.exe, must carry
+      # a valid, timestamped Andrew Rostad signature, or nothing is uploaded.
+      - name: Write checksums and verify signatures
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $errors = [System.Collections.Generic.List[string]]::new()
+          function Test-Signed([string]$label, [string]$path) {
+            if (-not (Test-Path $path)) { $errors.Add("$label is missing ($path)"); return }
+            $sig = Get-AuthenticodeSignature -FilePath $path
+            $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
+            $stamp = if ($sig.TimeStamperCertificate) { $sig.TimeStamperCertificate.Subject } else { '' }
+            $hash = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "$label  sha256=$hash  status=$($sig.Status)  signer=$subject  timestamp=$stamp"
+            if ($sig.Status -ne 'Valid') { $errors.Add("$label signature status is $($sig.Status)") }
+            if ($subject -notmatch 'CN=Andrew Rostad') { $errors.Add("$label signer is '$subject', expected Andrew Rostad") }
+            if (-not $sig.TimeStamperCertificate) { $errors.Add("$label has no timestamp") }
+          }
+          # 2.3.153: only the b-named installer is published. Rename (not copy)
+          # the signed installer so nothing under the numeric name leaves this job.
+          $numericInstaller = "IPbind-Installer-v$env:VERSION-beta.exe"
+          $installer = "IPbind-Installer-v$($env:VERSION)b-beta.exe"
+          Move-Item ".\release\dist\$numericInstaller" ".\release\dist\$installer" -Force
+          if (Test-Path ".\release\dist\$numericInstaller") { $errors.Add("$numericInstaller still exists") }
+          $files = [ordered]@{
+            'IPbind.exe'               = '.\release\IPbind.exe'
+            'IPbind-Portable-beta.exe' = '.\release\IPbind-Portable-beta.exe'
+            $installer                 = ".\release\dist\$installer"
+          }
+          foreach ($name in $files.Keys) {
+            $path = $files[$name]
+            $hash = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -Path "$path.sha256" -Value "$hash  $name" -NoNewline
+            Test-Signed $name $path
+          }
+          $exeHash = (Get-FileHash .\release\IPbind.exe -Algorithm SHA256).Hash
+          if ($exeHash -ne (Get-FileHash .\release\IPbind-Portable-beta.exe -Algorithm SHA256).Hash) {
+            $errors.Add('IPbind-Portable-beta.exe does not match the signed IPbind.exe')
+          }
+
+          # Install the signed installer to a temp dir and check what lands on disk.
+          $dir = Join-Path $env:RUNNER_TEMP 'ipbind-beta-install-check'
+          Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath ".\release\dist\$installer" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`"" -PassThru -Wait
+          if ($p.ExitCode -ne 0) {
+            $errors.Add("Silent install exited $($p.ExitCode)")
+          } else {
+            $installedExe = Join-Path $dir 'IPbind Beta.exe'
+            $uninstaller = Join-Path $dir 'unins000.exe'
+            Test-Signed 'installed IPbind Beta.exe' $installedExe
+            Test-Signed 'installed unins000.exe' $uninstaller
+            if ((Test-Path $installedExe) -and (Get-FileHash $installedExe -Algorithm SHA256).Hash -ne $exeHash) {
+              $errors.Add('Installed IPbind Beta.exe does not match the signed IPbind.exe')
+            }
+            if (Test-Path $uninstaller) {
+              $q = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+              if ($q.ExitCode -ne 0) { $errors.Add("Silent uninstall exited $($q.ExitCode)") }
+            }
+          }
+
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+          # The published version.txt carries the b (Beta 2.3.152b+ parse it).
+          Set-Content -Path .\release\version.txt -Value "$($env:VERSION)b" -NoNewline
+          Write-Host 'IPbind.exe, Portable, the installer, and the installed exe + unins000.exe are signed by Andrew Rostad and timestamped.'
+
+      # 2.3.163 (review M1): the update helper's own rules (signature, signer name, staged file
+      # names) are run against the real signed files before anything is uploaded. Fails, never skips.
+      - name: Update helper accepts the signed release files
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\test\check-signed-update-files.ps1 -Channel beta -Exe .\release\IPbind.exe -Installer ".\release\dist\IPbind-Installer-v$($env:VERSION)b-beta.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'The update helper rejected the signed release files.' }
+
+      # Only signed, verified files leave this job.
+      - name: Upload signed beta files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: IPbind-Beta-signed
+          path: |
+            release/IPbind.exe
+            release/IPbind.exe.sha256
+            release/version.txt
+            release/IPbind-Portable-beta.exe
+            release/IPbind-Portable-beta.exe.sha256
+            release/dist/IPbind-Installer-v*b-beta.exe
+            release/dist/IPbind-Installer-v*b-beta.exe.sha256
           if-no-files-found: error
           retention-days: 1
 
   release:
-    needs: [build, ci]
+    needs: [build, ci, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -95,42 +377,92 @@ jobs:
       REPO: ${{ github.repository }}
       SHA: ${{ github.sha }}
     steps:
-      - name: Download beta files
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - name: Download signed beta files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: IPbind-Beta
+          name: IPbind-Beta-signed
           path: ./release
 
       - name: Publish beta pre-release
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="$(tr -d '\r\n' < release/version.txt)"
-          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){2,3}$ ]] || { echo "Bad version '$VERSION'"; exit 1; }
-          INSTALLER="IPbind-Installer-v${VERSION}-beta.exe"
+          VERSION_TEXT="$(tr -d '\r\n' < release/version.txt)"
+          [[ "$VERSION_TEXT" =~ ^[0-9]+(\.[0-9]+){2,3}b$ ]] || { echo "::error::Bad beta version.txt '$VERSION_TEXT' (expected <version>b)"; exit 1; }
+          VERSION="${VERSION_TEXT%b}"
+          INSTALLER_B="IPbind-Installer-v${VERSION}b-beta.exe"
+          [[ -f "release/dist/${INSTALLER_B}" ]] || { echo "::error::missing installer ${INSTALLER_B}"; exit 1; }
+          [[ ! -e "release/dist/IPbind-Installer-v${VERSION}-beta.exe" ]] || { echo "::error::numeric-name installer must not be published"; exit 1; }
           # Publish-job only: never republish a version that is already on the
           # beta release (different contents under the same number). This is
           # not run on PRs, where a previously shipped version would trip it.
+          # 2.3.163 (R6): fail closed (an unreadable version.txt stops the publish)
+          # and the new version must be higher than the published one.
           if gh release view beta -R "$REPO" >/dev/null 2>&1; then
-            if gh release download beta -R "$REPO" --pattern version.txt --dir /tmp/pub-beta >/dev/null 2>&1; then
-              PUB="$(tr -d '\r\n' < /tmp/pub-beta/version.txt)"
-              if [[ "$PUB" == "$VERSION" ]]; then
-                echo "::error::Beta $VERSION is already on the beta release. Bump the version; never republish."
-                exit 1
-              fi
+            gh release download beta -R "$REPO" --pattern version.txt --dir /tmp/pub-beta --clobber >/dev/null 2>&1 || { echo "::error::could not read the published beta version.txt"; exit 1; }
+            PUB="$(tr -d '\r\n' < /tmp/pub-beta/version.txt)"; PUB="${PUB%b}"
+            if [[ "$(printf '%s\n%s\n' "$PUB" "$VERSION" | sort -V | tail -1)" != "$VERSION" || "$PUB" == "$VERSION" ]]; then
+              echo "::error::Beta $VERSION must be higher than the published $PUB. Bump the version; never republish or go back."
+              exit 1
             fi
           fi
           BASE="https://github.com/${REPO}/releases/download/beta"
           NOTES="$(cat <<NOTES_EOF
-          **Pre-release test build. Not for general use.** This is IPbind Beta ${VERSION}, built from commit ${SHA}.
+          **Pre-release test build. Not for general use.** This is IPbind Beta ${VERSION}b, built from commit ${SHA}.
 
-          IPbind Beta is a separate app: its own name, dark-gray and amber icon, install folder, shortcuts and settings (%APPDATA%\\IPbind Beta). It installs side by side with IPbind and never changes it. Beta copies update only from this pre-release; IPbind (prod) updates only from the Latest release.
+          IPbind Beta is a separate app: its own name, dark-gray and amber icon, install folder, shortcuts and settings (%APPDATA%\\IPbind Beta). It installs side by side with IPbind and never changes it. Beta copies update only from this pre-release; IPbind (prod) updates only from the Latest release. Every file is signed (Andrew Rostad), including the installer and the uninstaller.
 
-          Keep DHCP and Gateway support now sit together above Refresh, so turning on Gateway support no longer squeezes the gateway fields. Uninstall now stops first and asks whether to also remove your saved data. Nothing is removed until you click Uninstall, and Cancel leaves everything as it was.
+          **What's new since IPbind 2.3.148 (Betas 2.3.149 to ${VERSION}b)**
 
-          **Installer:** [${INSTALLER}](${BASE}/${INSTALLER})
+          - Built on IPbind 2.3.148, so it has all of that release's fixes.
+          - IPbind remembers your adapter by its Windows name and its MAC address, and saves its description. If Windows renames it, for example when a USB Ethernet adapter moves to another port, IPbind finds it by the MAC.
+          - If the remembered adapter isn't found, nothing is selected. Apply and Return to DHCP show "Pick an interface first" in amber, and the console logs a WARN line every time.
+          - A popup at launch says which adapter is missing, with its name, description and MAC. "Don't remind me again" turns off only the popup; the WARN line still appears. To get it back, open About and click "Reset dismissed warning popups".
+          - Since 2.3.152b: separate messages for an adapter that isn't connected, one whose MAC is shared by two adapters, one hidden because the list shows only wired adapters (tick Show all adapters), and one whose name now belongs to a different adapter. In that last case IPbind looks for the adapter by its MAC. If it can't find exactly one match, it selects nothing and the warning names both MACs. The warning and popup now also appear when no wired adapter is listed at all.
+          - New in 2.3.153b: About has a "Reset dismissed warning popups" button in place of the popup check box. It brings back every warning you turned off (the "Before you start" Return to DHCP reminder and the missing-adapter popup), and it's grayed out when nothing is turned off.
+          - New in 2.3.153b: after an in-app update, IPbind Beta restarts by itself again. Before, the update installed but the app stayed closed.
+          - New in 2.3.153b: the Beta has its own update-check counter. Like prod's, it keeps no IP address or identifier; it also counts the state or province the request came from.
+          - The version reads ${VERSION}b in the release title, the installer name, version.txt and the program's product version. Only the b installer is published.
+          - New in 2.3.154b: fixed a crash at launch ("SetCompatibleTextRenderingDefault must be called before...") that could happen when the first-launch uninstaller refresh failed to download. IPbind Beta now logs a warning and starts normally.
+          - New in 2.3.155b: test runs of IPbind no longer count as update checks (an internal switch skips the counter); real installs are counted as before.
+          - New in 2.3.156b: the Beta privacy text (installer page and About) now says in one place that the counter keeps the country and the state or province.
+          - New in 2.3.156b: with "Check for updates at launch" turned off, IPbind Beta no longer downloads the one-time uninstaller repair on its own, so it makes no network calls unless you ask. If that repair download fails, it isn't retried at every launch.
+          - New in 2.3.157b: if that one-time uninstaller repair download fails because of a connection problem (offline, a proxy or captive portal, a GitHub outage, a timeout), IPbind Beta tries it again at a later launch (at most about once an hour) instead of giving up for good. It stops for a version only when GitHub no longer has that version's installer (HTTP 404).
+          - New in 2.3.157b: the Beta privacy text (installer page) now mentions that one-time repair download; before, it said downloads happen only after you choose to update.
+          - New in 2.3.158b: the one-time uninstaller repair download gives up after 30 seconds if the connection hangs (a proxy or captive portal that goes quiet), so it can no longer freeze a launch for up to 15 minutes. That counts as a connection problem: it is retried at a later launch, and the wait between tries grows after repeated failures (1 hour, then 6 hours from the third failure, 24 hours from the fifth). The normal update download is unchanged.
+          - New in 2.3.158b: the README on the Beta branch points to the Beta release for downloads until this line is promoted.
+          - New in 2.3.159b: the one-time uninstaller repair download no longer has a fixed 30 second total. It gives up after 30 seconds with NO progress (a connection that goes quiet), but a slow connection that keeps delivering data now finishes (with a 5 minute limit on the whole attempt), so a slow link no longer fails the repair every time and backs off for a day. The normal update download is unchanged.
+          - New in 2.3.160b: the repair download's limit on the whole attempt is now 2 minutes (it was 5), so a very slow link can no longer hold up a launch for as long. The internal update-test check also now catches update-error lines.
+          - New in 2.3.161b: Apply and Return to DHCP fixes. With Keep DHCP on, a second Apply no longer forgets what IPbind added, so Return to DHCP removes all of it (before, addresses from the earlier Apply could stay on the adapter and Keep DHCP stayed switched on). Return to DHCP now puts the adapter's DNS registration setting back the way it was after an Apply with Gateway support and DNS (it was left at "None"). Apply and Return to DHCP no longer show "netsh: Element not found" warnings when something IPbind added was already removed outside IPbind.
+          - New in 2.3.162b: Return to DHCP no longer puts an old DNS registration setting ("Register with which suffix") back over one you changed in Windows. Before, after an Apply with Gateway support and DNS, a later Apply without DNS left the old setting saved, and a Return to DHCP after that restored it over your own choice, for example "Both".
+          - New in 2.3.162b: Return to DHCP on a static adapter now deletes IPbind's saved undo information only after Windows confirms DHCP is back. Before, a Return that failed (for example when security software blocked the netsh script) could throw that information away, and the console said "Back to DHCP - verifying: OK" before the check had run.
+          - New in 2.3.162b: if an Apply fails part-way with Keep DHCP on, IPbind keeps the earlier addresses in its record, so a later Return to DHCP still removes them. Before, they could stay on the adapter.
+          - New in 2.3.162b: with Keep DHCP on, an address you had already set by hand that is also in the list is now left alone (the console says so) and Return to DHCP no longer deletes it.
+          - New in 2.3.162b: if IPbind's record of what it added is missing, Return to DHCP now still puts DNS back to automatic, and restores the DNS registration setting, when IPbind had changed them.
+          - New in 2.3.162b: IPbind's saved record and saved DNS registration are written safely (to a temporary file first, then moved into place), and a record that was cut off while being written is ignored instead of trusted.
+          - New in 2.3.162b: tests only, no change to what the app does: the automatic checks now cover keeping the first saved DNS registration across two Applies, and check that Return to DHCP reports success or failure correctly.
+          - New in ${VERSION}b: an Apply that could not be confirmed no longer forgets the saved DNS registration ("Register with which suffix"), so Return to DHCP can still put it back. IPbind now drops its undo information only after the adapter shows the change went through.
+          - New in ${VERSION}b: a Static only Apply over an earlier Keep DHCP Apply no longer deletes IPbind's record of those earlier addresses before the change runs, so if the change fails, Return to DHCP still removes them.
+          - New in ${VERSION}b: when the gateway is on an address you had already set by hand, IPbind now adds only the gateway route and records only that, so Return to DHCP no longer deletes your address. A gateway that was already on the adapter (yours, or the one DHCP gave you) is left alone and not recorded.
+          - New in ${VERSION}b: if IPbind has no record of an earlier Apply and a listed address is already on the adapter, the console now warns, naming the address, that Return to DHCP will not remove it. Return's note about other static addresses it left alone now names them.
+          - New in ${VERSION}b: a Return to DHCP that leaves your own addresses in place now keeps an empty record instead of none, so a second Return does nothing instead of deleting them.
+          - New in ${VERSION}b: when IPbind is started by a different Windows account than the one that installed it (for example a standard user approving the admin prompt with an administrator's password), it no longer downloads and runs the one-time uninstaller repair, which used to add a second IPbind entry to that other account's installed apps.
+          - New in ${VERSION}b: tests only, no change to what the app does: a deliberately broken copy of the code now counts as caught only when a test check fails on it (not when it simply crashes), and each test is first run on the real code to prove it passes there.
+          - New in ${VERSION}b: release process only: the Beta release now uploads version.txt last, after the installer and its checksum, so the app can no longer see a new version before its installer exists. A Beta release also stops if the published version can't be read or the new number is not higher, and it now requires the mutation checks to pass.
+          - New in ${VERSION}b: IPbind now starts the Windows netsh and ipconfig tools by their full path in the Windows System32 folder, so a program with the same name in another folder can never be run in their place.
+          - New in ${VERSION}b: build process only: every GitHub Action the builds use is pinned to an exact, reviewed version, the signing tools downloaded during the build are checked against known fingerprints before they run, and the installer compiler is pinned to Inno Setup 6.7.1.
+          - New in ${VERSION}b: build process only: the regular (non-Beta) release now signs in one step and publishes in another, so the step that can change releases never has access to the code-signing identity, the same layout the Beta release already uses.
+          - New in ${VERSION}b: an update no longer changes your "Check for updates at launch" choice. If you turned it off in About, a silent in-app update used to turn it back on (and the reverse); now the choice you made in About is kept, and the installer shows your current choice when you run it yourself, and going Back to that page in the installer keeps the tick you just set.
+          - New in ${VERSION}b: the desktop shortcut is now a choice in the installer ("Create a desktop shortcut", on by default). If you untick it or delete the shortcut, an update from inside IPbind no longer puts it back (running the installer yourself with the option ticked creates it again).
+          - New in ${VERSION}b: uninstalling now always removes leftover update files from IPbind's install folder, and the folder itself, even when you do not tick "remove data"; your settings stay unless you choose to remove them.
+          - New in ${VERSION}b: the uninstall prompt now also warns when IPbind still holds a saved DNS-registration setting that Return to DHCP needs to put back, not only a Keep DHCP record.
+          - New in ${VERSION}b: the update helper, which runs with administrator rights, now only accepts an update file that has a valid signature from Andrew Rostad, and only files and helper copies named and placed the way IPbind's own updater creates them. Updates between signed Betas keep working, including a Portable copy under any .exe name, as long as the file being replaced is itself signed by Andrew Rostad.
+
+          **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 
           <sub>Portable: [IPbind-Portable-beta.exe](${BASE}/IPbind-Portable-beta.exe)</sub>
+
+          <sub>Beta 2.3.151 and older can't read the b in version.txt and won't update in the app; install this one by hand.</sub>
           NOTES_EOF
           )"
           NOTES="$(printf '%s\n' "$NOTES" | sed 's/^          //')"
@@ -145,28 +477,37 @@ jobs:
 
           if gh release view beta -R "$REPO" >/dev/null 2>&1; then
             gh release edit beta -R "$REPO" --prerelease --latest=false --target "${SHA}" \
-              --title "IPbind Beta ${VERSION} (pre-release)" --notes "$NOTES"
+              --title "IPbind Beta ${VERSION}b (pre-release)" --notes "$NOTES"
           else
             gh release create beta -R "$REPO" --verify-tag --prerelease --latest=false --target "${SHA}" \
-              --title "IPbind Beta ${VERSION} (pre-release)" --notes "$NOTES"
+              --title "IPbind Beta ${VERSION}b (pre-release)" --notes "$NOTES"
           fi
 
+          # 2.3.163 (R5): files first, version.txt last, so a client never reads
+          # a new version before its installer and checksum exist.
           gh release upload beta -R "$REPO" --clobber \
             release/IPbind.exe \
             release/IPbind.exe.sha256 \
-            release/version.txt \
             release/IPbind-Portable-beta.exe \
             release/IPbind-Portable-beta.exe.sha256 \
-            "release/dist/${INSTALLER}" \
-            "release/dist/${INSTALLER}.sha256"
+            "release/dist/${INSTALLER_B}" \
+            "release/dist/${INSTALLER_B}.sha256"
+          gh release upload beta -R "$REPO" --clobber release/version.txt
 
-          # Remove beta installers from earlier versions.
+          # Remove every other installer and version-b.txt (2.3.153: with
+          # version-b.txt gone, Beta 2.3.152b falls back to the b version.txt).
           gh release view beta -R "$REPO" --json assets --jq '.assets[].name' | while read -r name; do
-            if [[ "$name" =~ ^IPbind-Installer-v.*-beta\.exe(\.sha256)?$ && "$name" != "$INSTALLER" && "$name" != "$INSTALLER.sha256" ]]; then
+            if [[ ( "$name" =~ ^IPbind-Installer-v.*-beta\.exe(\.sha256)?$ && "$name" != "$INSTALLER_B" && "$name" != "$INSTALLER_B.sha256" ) || "$name" == "version-b.txt" ]]; then
               echo "Deleting stale asset $name"
               gh release delete-asset beta "$name" -R "$REPO" --yes
             fi
           done
+
+          # Permanent per-version tag with the b (never moved; the beta tag above
+          # stays the channel pointer old copies download from).
+          if ! gh api "repos/${REPO}/git/ref/tags/v${VERSION}b" >/dev/null 2>&1; then
+            gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/tags/v${VERSION}b" -f sha="${SHA}" >/dev/null
+          fi
 
           # Safety: the prod release must still be GitHub's Latest.
           LATEST_TAG="$(gh api "repos/${REPO}/releases/latest" --jq .tag_name)"
