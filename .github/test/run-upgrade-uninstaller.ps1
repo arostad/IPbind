@@ -18,7 +18,7 @@ $Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{A42A329A-EDE5
 $Work = New-IPbindScratchDir -Name 'upgrade-uninstaller'
 $InstDir = Join-Path $Work 'inst'
 $OldSetup = Join-Path $Work "IPbind-Installer-v$OldVersion.exe"
-$Pending = Join-Path $Work 'pending-setup.exe'
+$Pending = Join-Path $InstDir ('IPbind-Installer-v2.3.163b-beta.exe.' + [guid]::NewGuid().ToString('N') + '.new')  # 2.3.163 item 9: the helper only takes an updater-made name in the install folder
 $log = if ($Out) { Join-Path $Out 'upgrade-uninstaller.txt' } else { $null }
 
 function L([string]$s) {
@@ -122,7 +122,8 @@ try {
   # Run as a uniquely named helper, the same way the app does, so Inno
   # CloseApplications does not wait on an IPbind.exe helper. Launch via
   # ProcessStartInfo so -Wait cannot stick on the restarted app window.
-  $helperPath = Join-Path $Work '.IPbind-update-helper-test.exe'
+  $helperPath = Join-Path $Work ('.IPbind-update-helper-' + [guid]::NewGuid().ToString('N') + '.exe')  # 2.3.163 item 9: the updater's own helper-copy name
+  $env:IPBIND_TEST_ALLOW_UNSIGNED_UPDATE = '1'  # 2.3.163 item 9: this new exe and installer are unsigned test builds; honored only by an unsigned helper
   Copy-Item -Path $NewExe -Destination $helperPath -Force
   # 999999 is not a running process; the helper treats that as "parent already exited".
   $helperArgs = "--apply-installer-update `"$Pending`" `"$InstDir`" $pendingHash 999999"
@@ -297,6 +298,7 @@ catch {
   L "ERROR: $($_.Exception.Message)"
 }
 finally {
+  $env:IPBIND_TEST_ALLOW_UNSIGNED_UPDATE = $null
   try { Uninstall-Silent } catch { L "cleanup uninstall error: $($_.Exception.Message)" }
   try { if (Test-Path $Work) { Remove-Item -Recurse -Force $Work } } catch { L "cleanup workdir error: $($_.Exception.Message)" }
 }

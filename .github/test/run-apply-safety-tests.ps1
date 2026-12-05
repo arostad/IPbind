@@ -62,6 +62,19 @@ if ($LASTEXITCODE -ne 0) { throw 'Console color test compile failed' }
 & .\console-color-tests.exe
 if ($LASTEXITCODE -ne 0) { throw 'Console color tests failed' }
 
+# 2.3.163 (security item 9): the update helper only takes updater-made files and only a
+# file validly signed by Andrew Rostad (tampered pending with a matching hash is refused).
+$hhArgs = @(
+  '/nologo', '/warnaserror+', '/target:exe', '/out:update-helper-hardening-tests.exe',
+  '/main:IPbindTest.UpdateHelperHardeningTest',
+  '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
+  '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
+  'IPbind.cs', 'Version.cs', '.github\test\UpdateHelperHardeningTest.cs', '.github\test\TestScratch.cs'
+)
+& $csc @hhArgs
+if ($LASTEXITCODE -ne 0) { throw 'Update helper hardening test compile failed' }
+& .\update-helper-hardening-tests.exe
+if ($LASTEXITCODE -ne 0) { throw 'Update helper hardening tests failed' }
 # Prod-channel compile of the same sources: DebugLog must create no files or folders.
 $prodVer = @'
 using System.Reflection;
@@ -213,3 +226,9 @@ foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-pr
   & ".\$out"
   if ($LASTEXITCODE -ne 0) { throw "UpdatePingSkipTest ($($pair[0])) failed" }
 }
+
+# 2.3.163 (security item 8): netsh and ipconfig only by full System32 path.
+$srcText = Get-Content -Raw .\IPbind.cs
+$bare = [regex]::Matches($srcText, '(RunProc|ProcessStartInfo|Process\.Start)\(\s*"(netsh|ipconfig)(\.exe)?"')
+if ($bare.Count -gt 0) { throw "IPbind.cs starts netsh/ipconfig by bare name: $(($bare | ForEach-Object { $_.Value }) -join ', ')" }
+Write-Host 'PASS netsh/ipconfig are started by full System32 path'

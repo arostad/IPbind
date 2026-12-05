@@ -879,6 +879,9 @@ namespace IPbind
             @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{0}_is1";
         const string ProdAppId = "{A42A329A-EDE5-4D63-B2C7-92947FE79E14}";
         const string BetaAppId = "{3E0BECC0-9CDB-47D6-BFFB-5A6B0DEEFC27}";
+        // 2.3.163 (R3): test-only. When set, TryReadUninstallString reads
+        // HKCU\<override>\{AppId}_is1 instead of the real Uninstall key.
+        internal static string UninstallKeyRootOverride { get; set; }
 
         public static void Run()
         {
@@ -921,6 +924,8 @@ namespace IPbind
             catch { return false; }
             string keyPath = string.Format(
                 UninstallKeyFormat, BuildInfo.IsBeta ? BetaAppId : ProdAppId);
+            if (!string.IsNullOrEmpty(UninstallKeyRootOverride))
+                keyPath = UninstallKeyRootOverride + "\\" + (BuildInfo.IsBeta ? BetaAppId : ProdAppId) + "_is1";
             try
             {
                 using (Microsoft.Win32.RegistryKey key =
@@ -1402,9 +1407,13 @@ namespace IPbind
         {
             if (!IsInstallerManaged(installDirectory)) return false;
             string uninstallString;
+            // 2.3.163 (R3): no matching key in THIS user's HKCU means another Windows
+            // user installed it, or the app runs elevated as a different admin (over-the-
+            // shoulder UAC). Never repair then: it would download and install a second
+            // copy of the installer under the wrong user's Apps & Features.
             if (!InstalledVersionSync.TryReadUninstallString(
                     installDirectory, out uninstallString))
-                return true;
+                return false;
             return !UninstallStringIsCurrent(uninstallString);
         }
 
@@ -1945,6 +1954,200 @@ namespace IPbind
             }
         }
 
+        // ---- 2.3.163 (security item 9): what the elevated update helper accepts ----
+        // The helper runs with the app's rights and gets its paths and hash on the
+        // command line, so a same-user process could start it with its own file.
+        // (a) the staged file must be a name the updater creates, in the install
+        // folder or the local update folder; (b) the helper must be the updater's own
+        // copy; (c) the staged file must carry a valid Authenticode signature from
+        // "CN=Andrew Rostad" (the same rule CI uses) before it is run or swapped in.
+        static readonly Regex PendingNameRegex = new Regex(
+            @"\A(IPbind\.exe|IPbind-Installer-v[0-9.]+b?(-beta)?\.exe)\.[0-9a-f]{32}\.new\z",
+            RegexOptions.CultureInvariant);
+        static readonly Regex HelperNameRegex = new Regex(
+            @"\A\.IPbind-update-helper-[0-9a-f]{32}\.exe\z", RegexOptions.CultureInvariant);
+        // The certificate's simple name (its CN) must be exactly this. Review L3: a substring match
+        // also accepted names such as "Andrew Rostad Holdings". A future change of the Artifact
+        // Signing identity needs a bridge release first, signed by the old identity.
+        public const string RequiredSignerName = "Andrew Rostad";
+        // Test seam only (tests compile this file in): the path the helper checks for rule (b).
+        internal static string HelperPathForChecks = null;
+        // Test seam only: stands in for the Authenticode check of an existing exe-update target.
+        internal static Func<string, string> TargetSignatureCheckForTests = null;
+        // Rule (c) signer test on the certificate's simple name (CN).
+        internal static bool IsRequiredSigner(string simpleName)
+        {
+            return string.Equals(simpleName, RequiredSignerName, StringComparison.Ordinal);
+        }
+
+        static bool SameFolder(string a, string b)
+        {
+            try
+            {
+                return string.Equals(
+                    Path.GetFullPath(a).TrimEnd('\\', '/'),
+                    Path.GetFullPath(b).TrimEnd('\\', '/'),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        static bool SignedExeTargetInHelperFolder(string folder, string targetFileName)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(targetFileName)
+                    || !string.Equals(targetFileName, Path.GetFileName(targetFileName), StringComparison.Ordinal)
+                    || !targetFileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    return false;
+                string helperDir = Path.GetDirectoryName(Path.GetFullPath(HelperPathForChecks ?? Application.ExecutablePath));
+                if (!SameFolder(helperDir, folder)) return false;
+                string target = Path.Combine(folder, targetFileName);
+                if (!File.Exists(target)) return false;
+                Func<string, string> check = TargetSignatureCheckForTests ?? SignatureProblem;
+                return check(target) == null;
+            }
+            catch { return false; }
+        }
+
+        // Rules (a) and (b). folder = the target's folder (exe update) or the install folder.
+        internal static void CheckHelperArguments(
+            string pending, string folder, string targetFileName, bool installer)
+        {
+            string pendingName = Path.GetFileName(pending);
+            if (!PendingNameRegex.IsMatch(pendingName)
+                || pendingName.StartsWith("IPbind-Installer-", StringComparison.Ordinal) != installer)
+                throw new InvalidOperationException("The update file name is not one the updater creates.");
+            string pendingFolder = Path.GetDirectoryName(pending);
+            if (!SameFolder(pendingFolder, folder) && !SameFolder(pendingFolder, LocalUpdateDirectory()))
+                throw new InvalidOperationException("The update file is not in the install folder or the update folder.");
+            if (!installer)
+            {
+                // Installed copies are named IPbind.exe / IPbind Beta.exe. A Portable copy keeps the
+                // release file name (IPbind-Portable-beta.exe), a browser suffix, or any name the user
+                // chose, so any other target is accepted only when it is an existing .exe in the
+                // helper's own folder whose current file is signed by Andrew Rostad (review H1).
+                bool installedName = string.Equals(targetFileName, "IPbind.exe", StringComparison.Ordinal)
+                    || string.Equals(targetFileName, "IPbind Beta.exe", StringComparison.Ordinal);
+                if (!installedName && !SignedExeTargetInHelperFolder(folder, targetFileName))
+                    throw new InvalidOperationException("The update target is not an IPbind executable.");
+            }
+            string helperName = Path.GetFileName(HelperPathForChecks ?? Application.ExecutablePath);
+            if (!HelperNameRegex.IsMatch(helperName ?? ""))
+                throw new InvalidOperationException("The update helper is not the updater's own copy.");
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WinTrustFileInfo
+        {
+            public uint cbStruct;
+            [MarshalAs(UnmanagedType.LPWStr)] public string pcwszFilePath;
+            public IntPtr hFile;
+            public IntPtr pgKnownSubject;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WinTrustData
+        {
+            public uint cbStruct;
+            public IntPtr pPolicyCallbackData;
+            public IntPtr pSIPClientData;
+            public uint dwUIChoice;
+            public uint fdwRevocationChecks;
+            public uint dwUnionChoice;
+            public IntPtr pFile;
+            public uint dwStateAction;
+            public IntPtr hWVTStateData;
+            public IntPtr pwszURLReference;
+            public uint dwProvFlags;
+            public uint dwUIContext;
+            public IntPtr pSignatureSettings;
+        }
+
+        [DllImport("wintrust.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, IntPtr data);
+
+        // WinVerifyTrust (WINTRUST_ACTION_GENERIC_VERIFY_V2): 0 means a valid, trusted signature.
+        internal static int WinVerifyTrustFile(string path)
+        {
+            Guid action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+            WinTrustFileInfo file = new WinTrustFileInfo();
+            file.cbStruct = (uint)Marshal.SizeOf(typeof(WinTrustFileInfo));
+            file.pcwszFilePath = path;
+            IntPtr pFile = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WinTrustFileInfo)));
+            IntPtr pData = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WinTrustData)));
+            try
+            {
+                Marshal.StructureToPtr(file, pFile, false);
+                WinTrustData data = new WinTrustData();
+                data.cbStruct = (uint)Marshal.SizeOf(typeof(WinTrustData));
+                data.dwUIChoice = 2;            // WTD_UI_NONE
+                data.fdwRevocationChecks = 0;   // WTD_REVOKE_NONE (no network from the elevated helper)
+                data.dwUnionChoice = 1;         // WTD_CHOICE_FILE
+                data.pFile = pFile;
+                data.dwStateAction = 0;         // WTD_STATEACTION_IGNORE
+                data.dwProvFlags = 0x1000;      // WTD_CACHE_ONLY_URL_RETRIEVAL
+                Marshal.StructureToPtr(data, pData, false);
+                return WinVerifyTrust(new IntPtr(-1), ref action, pData);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pData);
+                Marshal.FreeHGlobal(pFile);
+            }
+        }
+
+        // Rule (c). Returns null when the file is validly signed by the required signer,
+        // else the reason.
+        internal static string SignatureProblem(string path)
+        {
+            int trust = WinVerifyTrustFile(path);
+            if (trust != 0)
+                return "its signature is missing or not valid (WinVerifyTrust 0x"
+                    + trust.ToString("X8") + ")";
+            string subject, signerName;
+            try
+            {
+                System.Security.Cryptography.X509Certificates.X509Certificate2 cert =
+                    new System.Security.Cryptography.X509Certificates.X509Certificate2(
+                        System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(path));
+                subject = cert.Subject;
+                signerName = cert.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false);
+            }
+            catch (Exception ex) { return "its signer could not be read (" + ex.Message + ")"; }
+            if (!IsRequiredSigner(signerName))
+                return "it is not signed by Andrew Rostad (signer: " + subject + ")";
+            return null;
+        }
+
+        // Test builds only: IPBIND_TEST_ALLOW_UNSIGNED_UPDATE=1 skips rule (c), and only
+        // when this exe is itself not validly signed. A released (signed) build never
+        // honors it, so it cannot be used to bypass the check.
+        static bool UnsignedTestSkipAllowed()
+        {
+            if (Environment.GetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE") != "1")
+                return false;
+            try { return WinVerifyTrustFile(Application.ExecutablePath) != 0; }
+            catch { return false; }
+        }
+
+        internal static void RequireSignedUpdate(string pending)
+        {
+            if (UnsignedTestSkipAllowed()) return;
+            string problem = SignatureProblem(pending);
+            if (problem != null)
+                throw new InvalidOperationException(
+                    "The downloaded update was refused: " + problem + ".");
+        }
+
+        internal static bool IsHelperCleanupTarget(string helperPath, string runningExePath)
+        {
+            string name = Path.GetFileName(helperPath);
+            if (!HelperNameRegex.IsMatch(name ?? "")) return false;
+            string folder = Path.GetDirectoryName(Path.GetFullPath(helperPath));
+            return SameFolder(folder, Path.GetDirectoryName(runningExePath))
+                || SameFolder(folder, LocalUpdateDirectory());
+        }
         static void ApplyUpdate(string[] args)
         {
             if (args.Length != 5)
@@ -1961,6 +2164,7 @@ namespace IPbind
                 throw new ArgumentException("The update helper arguments were invalid.");
             }
 
+            CheckHelperArguments(pending, Path.GetDirectoryName(target), Path.GetFileName(target), false);
             WaitForParent(parentPid);
 
             FileInfo downloaded = new FileInfo(pending);
@@ -1977,6 +2181,7 @@ namespace IPbind
                     "The downloaded update failed its integrity check.");
             }
 
+            RequireSignedUpdate(pending);
             ReplaceTarget(pending, target);
             if (!File.Exists(target))
                 throw new InvalidOperationException("The updated executable is missing.");
@@ -2013,6 +2218,7 @@ namespace IPbind
                 throw new ArgumentException("The update helper arguments were invalid.");
             }
 
+            CheckHelperArguments(pending, installDir, null, true);
             WaitForParent(parentPid);
 
             FileInfo downloaded = new FileInfo(pending);
@@ -2029,6 +2235,7 @@ namespace IPbind
                     "The downloaded update failed its integrity check.");
             }
 
+            RequireSignedUpdate(pending);
             ProcessStartInfo setup = new ProcessStartInfo();
             setup.FileName = pending;
             setup.Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART "
@@ -2139,6 +2346,9 @@ namespace IPbind
             catch { return; }
             if (string.Equals(
                 helperPath, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (!IsHelperCleanupTarget(helperPath, Application.ExecutablePath))
                 return;
 
             Thread cleanup = new Thread(delegate()
@@ -8098,10 +8308,18 @@ namespace IPbind
             }
         }
 
+        // 2.3.163 (security review item 8): start Windows tools by their full System32
+        // path, never by bare name, so a netsh.exe or ipconfig.exe planted in the
+        // working folder or on PATH is never run elevated.
+        internal static string SysExe(string name)
+        {
+            return Path.Combine(Environment.SystemDirectory, name + ".exe");
+        }
+
         int Netsh(string args, out string output)
         {
             if (TestHost != null) { output = TestHost.Netsh(args); return 0; }
-            return RunProc("netsh", args, out output);
+            return RunProc(SysExe("netsh"), args, out output);
         }
 
         bool ValidateAdapterAlias(string alias)
@@ -8489,6 +8707,14 @@ namespace IPbind
             return p;
         }
 
+        static bool AllOn(AdapterInfo a, List<string[]> list)
+        {
+            HashSet<string> on = new HashSet<string>(StringComparer.Ordinal);
+            foreach (UnicastIPAddressInformation ua in a.V4) on.Add(ua.Address.ToString());
+            foreach (string[] e in list) if (!on.Contains(e[0])) return false;
+            return true;
+        }
+
         static List<string[]> ManualOn(AdapterInfo info)
         {
             List<string[]> manual = new List<string[]>();
@@ -8764,7 +8990,7 @@ namespace IPbind
             {
                 PrivateFile.WriteAllText(
                     script, string.Join("\r\n", cmds.ToArray()) + "\r\n");
-                RunProc("netsh", "-f \"" + script + "\"", out outp);
+                RunProc(SysExe("netsh"), "-f \"" + script + "\"", out outp);
             }
             catch (Exception ex) { outp = ex.Message; }
             finally { try { File.Delete(script); } catch { } }
@@ -8842,15 +9068,20 @@ namespace IPbind
             HashSet<string> removing = new HashSet<string>();
             foreach (string[] e in undo.Addresses) removing.Add(e[0]);
             int others = 0;
+            List<string> otherNames = new List<string>();
             foreach (UnicastIPAddressInformation ua in info.V4)
-                if (ua.PrefixOrigin == PrefixOrigin.Manual && !removing.Contains(ua.Address.ToString())) others++;
+                if (ua.PrefixOrigin == PrefixOrigin.Manual && !removing.Contains(ua.Address.ToString()))
+                {
+                    others++;
+                    otherNames.Add(ua.Address + "/" + ua.PrefixLength);
+                }
 
             List<string> cmds = RevertCommands(alias, undo, SavedDnsRegister(info.Guid));
             if (others == 0)
                 cmds.Add("interface ipv4 set interface \"" + alias + "\" dhcpstaticipcoexistence=disabled");
             else
                 Log("  Left " + others + " other static address(es) on '" + alias +
-                    "' alone, so Keep DHCP stays on for it.", "WARN");
+                    "' alone, so Keep DHCP stays on for it: " + string.Join(", ", otherNames.ToArray()) + ".", "WARN");
 
             LogNetshOutput(RunNetshBatch(cmds));
             foreach (string[] e in undo.Addresses) Log("  - " + e[0] + "/" + e[1], "OK");
@@ -8871,7 +9102,10 @@ namespace IPbind
                     }
             if (ok)
             {
-                if (rec != null) DeleteRecord(info.Guid);
+                // 2.3.163 (P4): a Return that leaves other addresses keeps an empty record, so a
+                // second Return does nothing and a later Apply knows those addresses are not IPbind's.
+                if (others == 0) DeleteRecord(info.Guid);
+                else SaveRecord(info.Guid, new KeepRecord { Adapter = alias });
                 // 2.3.162 (N11): always drop the saved DNS registration here, not only when this
                 // undo changed DNS, so an older saved value can never be put back later.
                 ForgetDnsRegister(info.Guid);
@@ -9095,6 +9329,7 @@ namespace IPbind
             KeepRecord rec = null;
             HashSet<string> preHeld = new HashSet<string>(StringComparer.Ordinal);
             List<string[]> recEntries = new List<string[]>();
+            bool gwHeld = false, gwAsRoute = false;   // 2.3.163 (P3)
             if (keep)
             {
                 Log("Applying " + entries.Count + " static IP(s) to '" + alias + "' alongside DHCP (single batch)...");
@@ -9122,25 +9357,43 @@ namespace IPbind
                         if (ua.PrefixOrigin == PrefixOrigin.Manual && !oldIps.Contains(held) && !cleanedIps.Contains(held))
                             preHeld.Add(held);
                     }
+                // 2.3.163 (P3): a gateway already on the adapter that the old record does not own
+                // (the user's route, or DHCP's own router) is left alone and not recorded.
+                string oldGw = oldLiveForHeld != null ? oldLiveForHeld.Gateway : null;
+                gwHeld = gwPlan != null && info.Dhcp && info.Gateways.Contains(gwPlan.Gateway) && oldGw != gwPlan.Gateway;
                 foreach (string[] e in entries)
                 {
                     string ip = e[0];
-                    if (preHeld.Contains(ip) && !(gwPlan != null && ip == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString()))
+                    bool isGwEntry = gwPlan != null && ip == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString();
+                    if (preHeld.Contains(ip))
                     {
-                        Log("  " + ip + "/" + e[1] + " was already on the adapter; left as is and not recorded.", "INFO");
+                        // 2.3.163 (P2): name the adapter's own prefix; with no record, ownership is unknown, so warn.
+                        string heldPfx = e[1];
+                        foreach (UnicastIPAddressInformation ua in info.V4)
+                            if (ua.PrefixOrigin == PrefixOrigin.Manual && ua.Address.ToString() == ip) heldPfx = ua.PrefixLength.ToString();
+                        if (old != null)
+                            Log("  " + ip + "/" + heldPfx + " was already on the adapter; left as is and not recorded.", "INFO");
+                        else
+                            Log("  " + ip + "/" + heldPfx + " was already on the adapter; left as is and not recorded. IPbind has no record of an earlier Apply here, so if IPbind added it, Return to DHCP will not remove it (remove it in Windows network settings).", "WARN");
+                        // 2.3.163 (P3): the gateway's address is the user's: add only the gateway route.
+                        if (isGwEntry && !gwHeld)
+                        {
+                            cmds.Add("interface ipv4 add route prefix=0.0.0.0/0 interface=\"" + alias + "\" nexthop=" + gwPlan.Gateway + " metric=" + GatewayMetric);
+                            gwAsRoute = true;
+                        }
                         continue;
                     }
                     recEntries.Add(e);
                     string mask = MaskFromPrefix(int.Parse(e[1]));
                     string c = "interface ipv4 add address name=\"" + alias + "\" address=" + ip + " mask=" + mask;
-                    if (gwPlan != null && ip == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString())
+                    if (isGwEntry && !gwHeld)
                         c += " gateway=" + gwPlan.Gateway + " gwmetric=" + GatewayMetric;
                     cmds.Add(c);
                 }
                 rec = new KeepRecord();
                 rec.Adapter = alias;
                 rec.Addresses.AddRange(recEntries);
-                rec.Gateway = gwPlan != null ? gwPlan.Gateway : null;
+                rec.Gateway = (gwPlan != null && !gwHeld) ? gwPlan.Gateway : null;
                 rec.DnsChanged = gwPlan != null && gwPlan.Dns1 != null;
             }
             else
@@ -9189,22 +9442,20 @@ namespace IPbind
                     return false;
                 }
             }
-            else if (old != null) DeleteRecord(info.Guid);
+            // 2.3.163 (P1b): an old record is deleted only after the batch is proven (below).
             if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);
 
             string outp = RunNetshBatch(cmds);
-            // 2.3.162 (N11): this Apply sets no DNS and the DNS registration saved by an earlier
-            // Apply was just used (the undo above, or the switch back to DHCP). Drop it, so a
-            // later Return to DHCP cannot put it back over what the user has set since.
-            if (info != null && !(gwPlan != null && gwPlan.Dns1 != null) && ((old != null && old.DnsChanged) || (keep && !info.Dhcp))) ForgetDnsRegister(info.Guid);
 
-            foreach (string[] e in entries)
-                if (!preHeld.Contains(e[0]) || (gwPlan != null && e[0] == gwPlan.Ip && e[1] == gwPlan.Prefix.ToString()))
-                    Log("  + " + e[0] + "/" + e[1], "OK");
+            foreach (string[] e in (keep ? recEntries : entries))
+                Log("  + " + e[0] + "/" + e[1], "OK");
             if (gwPlan != null)
             {
-                Log("  gateway " + gwPlan.Gateway + " (metric " + GatewayMetric + ") on " +
-                    gwPlan.Ip + "/" + gwPlan.Prefix, "OK");
+                if (gwHeld)
+                    Log("  gateway " + gwPlan.Gateway + " was already on the adapter; left as is and not recorded.", "INFO");
+                else
+                    Log("  gateway " + gwPlan.Gateway + " (metric " + GatewayMetric + ") on " +
+                        gwPlan.Ip + "/" + gwPlan.Prefix + (gwAsRoute ? " (as a route)" : ""), "OK");
                 if (gwPlan.Dns1 != null)
                     Log("  DNS " + gwPlan.Dns1 + (gwPlan.Dns2 != null ? ", " + gwPlan.Dns2 : ""), "OK");
                 else if (!keep)
@@ -9241,6 +9492,15 @@ namespace IPbind
             }
             else if (keep && ok)
                 Log("  DHCP is still on.", "OK");
+            // 2.3.163 (P1, P1b): undo information is dropped only once the adapter shows the batch
+            // ran: every address this batch adds (pre-held ones excluded) is present.
+            List<string[]> added = keep ? recEntries : entries;
+            bool proven = after != null && info != null && (!keep || after.Dhcp) && added.Count > 0 && AllOn(after, added);
+            if (proven && rec == null && old != null) DeleteRecord(info.Guid);
+            // 2.3.162 (N11), moved after the proof: this Apply sets no DNS and the DNS registration
+            // saved by an earlier Apply was used (the undo, or the switch back to DHCP). Drop it,
+            // unless the record still carries an old DNS change that the batch did not undo.
+            if (proven && !(gwPlan != null && gwPlan.Dns1 != null) && ((old != null && old.DnsChanged) || (keep && !info.Dhcp)) && !(rec != null && rec.DnsChanged)) ForgetDnsRegister(info.Guid);
             if (status != "Up") Log("Interface is not connected - addresses will activate once it comes up.", "WARN");
             return ok;
         }
@@ -9276,7 +9536,7 @@ namespace IPbind
             if (TestHost == null)
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo("ipconfig", "/renew \"" + alias + "\"");
+                ProcessStartInfo psi = new ProcessStartInfo(SysExe("ipconfig"), "/renew \"" + alias + "\"");
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 Process.Start(psi);

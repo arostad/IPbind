@@ -23,22 +23,67 @@ function Mutate([string]$text, [string]$from, [string]$to, [string]$name) {
   return $text.Replace($from, $to)
 }
 
-# Compiles <test> against a mutated IPbind.cs and expects a nonzero exit.
-function Expect-Killed([string]$name, [string]$test, [string]$chan, [string]$mutated) {
-  if ($mutated -eq $null) { return }
-  $d = Join-Path $work ($name -replace '[^A-Za-z0-9]+', '-')
+# 2.3.163 (R7): build and run <test> against <source> in its own scratch folder.
+# Returns @{ Compiled; Code; Fails } where Fails are the test's own FAIL lines.
+function Run-TestOn([string]$d, [string]$test, [string]$chan, [string]$source) {
   New-Item -ItemType Directory -Force $d | Out-Null
-  [IO.File]::WriteAllText((Join-Path $d 'IPbind.cs'), $mutated)
+  [IO.File]::WriteAllText((Join-Path $d 'IPbind.cs'), $source)
   Copy-Item (Join-Path $root "Version-$chan-test.cs") $d
   Copy-Item (Join-Path $root ".github\test\$test.cs") $d
   $exe = Join-Path $d 'mutant.exe'
-  $null = & $csc /nologo /target:exe "/out:$exe" "/main:IPbindTest.$test" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+  $cscOut = & $csc /nologo /target:exe "/out:$exe" "/main:IPbindTest.$test" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
     (Join-Path $d 'IPbind.cs') (Join-Path $d "Version-$chan-test.cs") (Join-Path $d "$test.cs") (Join-Path $root '.github\test\TestScratch.cs') 2>&1
-  if ($LASTEXITCODE -ne 0) { Write-Host "ERROR mutant '$name' did not compile"; $script:bad++; return }
+  if ($LASTEXITCODE -ne 0) { $cscOut | ForEach-Object { Write-Host "  $_" }; return @{ Compiled = $false; Code = $null; Fails = @() } }
   Push-Location $d
-  try { $null = & $exe 2>&1; $code = $LASTEXITCODE } finally { Pop-Location }
-  if ($code -ne 0) { Write-Host "PASS mutant killed: $name ($test $chan exit $code)" }
-  else { Write-Host "FAIL mutant survived: $name ($test $chan passed on bad code)"; $script:bad++ }
+  # A crashing mutant writes to stderr; with 'Stop' PowerShell 5.1 would turn that into
+  # a terminating error and end the whole run, so read the output with 'Continue'.
+  $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { $out = & $exe 2>&1; $code = $LASTEXITCODE } finally { $ErrorActionPreference = $eap; Pop-Location }
+  $fails = @($out | ForEach-Object { "$_" } | Where-Object { $_ -match '^FAIL[: ]' })
+  return @{ Compiled = $true; Code = $code; Fails = $fails }
+}
+
+# 2.3.163 (R7): the unmutated code must pass each (test, channel) pair once, so a
+# crash or a broken channel can never be counted as "killed".
+$script:controls = @{}
+function Ensure-Control([string]$test, [string]$chan) {
+  $k = "$test|$chan"
+  if ($script:controls.ContainsKey($k)) { return $script:controls[$k] }
+  $r = Run-TestOn (Join-Path $work ("control-$test-$chan")) $test $chan $src
+  $ok = $r.Compiled -and $r.Code -eq 0
+  if ($ok) { Write-Host "PASS control: $test $chan passes on the real code" }
+  else { Write-Host "ERROR control failed: $test $chan (compiled=$($r.Compiled) exit $($r.Code))"; $script:bad++ }
+  $script:controls[$k] = $ok
+  return $ok
+}
+
+# A mutant counts as killed only when the test exits 1 with at least one of its own
+# FAIL lines (an assertion), never for a crash or any other nonzero exit.
+function Test-Mutant([string]$name, [string]$test, [string]$chan, [string]$mutated) {
+  # 2.3.163: beta and prod of the same mutant used to share one folder (name only),
+  # so csc CS0016-failed the second channel when mutant.exe was still open.
+  $d = Join-Path $work (($name -replace '[^A-Za-z0-9]+', '-') + '-' + $chan)
+  return Run-TestOn $d $test $chan $mutated
+}
+
+# Compiles <test> against a mutated IPbind.cs and expects an assertion failure.
+function Expect-Killed([string]$name, [string]$test, [string]$chan, [string]$mutated) {
+  if ($mutated -eq $null) { return }
+  if (-not (Ensure-Control $test $chan)) { Write-Host "ERROR mutant '$name' not judged (control failed)"; $script:bad++; return }
+  $r = Test-Mutant $name $test $chan $mutated
+  if (-not $r.Compiled) { Write-Host "ERROR mutant '$name' did not compile"; $script:bad++; return }
+  if ($r.Code -eq 1 -and $r.Fails.Count -gt 0) { Write-Host "PASS mutant killed: $name ($test $chan; $($r.Fails[0]))" }
+  elseif ($r.Code -eq 0) { Write-Host "FAIL mutant survived: $name ($test $chan passed on bad code)"; $script:bad++ }
+  else { Write-Host "FAIL mutant not killed by an assertion: $name ($test $chan exit $($r.Code), no FAIL line)"; $script:bad++ }
+}
+
+# 2.3.163 (R7): expected negative. A mutant that crashes must NOT be counted as killed.
+function Expect-NotAssertionKill([string]$name, [string]$test, [string]$chan, [string]$mutated) {
+  if ($mutated -eq $null) { return }
+  $r = Test-Mutant $name $test $chan $mutated
+  if (-not $r.Compiled) { Write-Host "ERROR mutant '$name' did not compile"; $script:bad++; return }
+  if ($r.Code -ne 0 -and -not ($r.Code -eq 1 -and $r.Fails.Count -gt 0)) { Write-Host "PASS harness: crash mutant '$name' is not counted as killed ($test $chan exit $($r.Code))" }
+  else { Write-Host "FAIL harness: crash mutant '$name' was judged as an assertion kill or a pass ($test $chan exit $($r.Code))"; $script:bad++ }
 }
 
 # 1. RefreshCrashTest: the verbatim 2.3.153 startup order (no InitWinForms
@@ -52,6 +97,10 @@ foreach ($c in 'beta', 'prod') { Expect-Killed "refresh-crash old 2.3.153 Main o
 # 2. UninstallerRefreshGateTest: the launch-check gate removed (M2).
 $m2 = Mutate $src 'if (!LaunchCheckEnabled(Path.Combine(settings, "update-check.txt")))' 'if (false && !LaunchCheckEnabled(Path.Combine(settings, "update-check.txt")))' 'gate-removed'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'refresh gate removed' 'UninstallerRefreshGateTest' $c $m2 }
+
+# 2b. 2.3.163 (R3): other-user / OTS-elevated runs must never repair.
+$mR3 = Mutate $src "installDirectory, out uninstallString))`n                return false;" "installDirectory, out uninstallString))`n                return true;" 'refresh-other-user'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'R3: other user (no HKCU key) triggers a repair' 'UpgradeUninstallerTest' $c $mR3 }
 
 # 3. UninstallerRefreshGateTest: the failure marker never read (L3).
 $m3 = Mutate $src 'if (File.Exists(failedFile)' 'if (false && File.Exists(failedFile)' 'marker-ignored'
@@ -97,7 +146,8 @@ foreach ($c in 'beta', 'prod') { Expect-Killed 'repair cap back to 5 minutes (bu
 
 # 3i. 2.3.161 (Andy, Test-LAN run on 2.3.160b): ApplyRecordTest drives Apply and
 # Return to DHCP against a fake adapter. Each 2.3.160 bug, put back, must fail it.
-$m4a = Mutate $src "            else if (old != null) DeleteRecord(info.Guid);`n            if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);" "            if (old != null) DeleteRecord(info.Guid);`n            if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);" 'record-deleted-after-save'
+# 2.3.163: the pre-batch delete is gone (P1b); B1's bad code deletes the old record before the batch again.
+$m4a = Mutate $src 'if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);' 'if (old != null) DeleteRecord(info.Guid); if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);' 'record-deleted-after-save'
 # 2.3.162: Apply now saves the record again after the batch (X2), so this mutant also deletes after that save.
 if ($m4a) { $m4a = Mutate $m4a "            if (rec != null && after != null) PruneCarried(rec, carried, after, info.Guid);`n" "            if (rec != null && after != null) PruneCarried(rec, carried, after, info.Guid);`n            if (old != null) DeleteRecord(info.Guid);`n" 'record-deleted-after-second-save' }
 Expect-Killed 'B1: a second Keep DHCP Apply deletes the record it just saved' 'ApplyRecordTest' 'beta' $m4a
@@ -115,7 +165,7 @@ Expect-Killed 'B4: an address already in use is applied anyway' 'ApplyRecordTest
 # without DNS leaves the value an earlier Apply saved.
 $m5a = Mutate $src "                ForgetDnsRegister(info.Guid);`n                Log(`"  DHCP stayed on the whole time.`", `"OK`");" "                if (undo.DnsChanged) ForgetDnsRegister(info.Guid);`n                Log(`"  DHCP stayed on the whole time.`", `"OK`");" 'forget-only-if-dns-changed'
 Expect-Killed 'N11: Keep DHCP Return keeps a saved DNS registration unless it changed DNS' 'ApplyRecordTest' 'beta' $m5a
-$m5b = Mutate $src 'if (info != null && !(gwPlan != null && gwPlan.Dns1 != null) && ((old != null && old.DnsChanged) || (keep && !info.Dhcp))) ForgetDnsRegister(info.Guid);' '' 'apply-keeps-saved-dns'
+$m5b = Mutate $src 'if (proven && !(gwPlan != null && gwPlan.Dns1 != null) && ((old != null && old.DnsChanged) || (keep && !info.Dhcp)) && !(rec != null && rec.DnsChanged)) ForgetDnsRegister(info.Guid);' '' 'apply-keeps-saved-dns'
 Expect-Killed 'N11: an Apply without DNS leaves the DNS registration an earlier Apply saved' 'ApplyRecordTest' 'beta' $m5b
 
 # 3k. 2.3.162 (gilfoyle's extra review of 161b): X1-X5 and T1, each put back, must fail ApplyRecordTest.
@@ -124,7 +174,7 @@ if ($m6a) { $m6a = Mutate $m6a "            // 2.3.162 (X1): the record and the 
 Expect-Killed 'X1: a failed static Return deletes the record and the saved DNS value' 'ApplyRecordTest' 'beta' $m6a
 $m6b = Mutate $src 'KeepRecord carried = rec != null ? AddOldLive(rec, old, info) : null;' 'KeepRecord carried = null;' 'x2-no-union'
 Expect-Killed 'X2: a failed Apply forgets the old addresses' 'ApplyRecordTest' 'beta' $m6b
-$m6c = Mutate $src 'if (preHeld.Contains(ip) && !(gwPlan != null' 'if (false && !(gwPlan != null' 'x3-no-preheld'
+$m6c = Mutate $src 'preHeld.Add(held);' '{ }' 'x3-no-preheld'
 Expect-Killed 'X3: Return deletes an address the user set by hand' 'ApplyRecordTest' 'beta' $m6c
 $m6d = Mutate $src 'undo.DnsChanged = SavedDnsRegister(info.Guid) != null;' '' 'x4-no-dns-undo'
 Expect-Killed 'X4: Return without a record leaves DNS changed' 'ApplyRecordTest' 'beta' $m6d
@@ -133,6 +183,55 @@ Expect-Killed 'X5: a cut-off record is trusted' 'ApplyRecordTest' 'beta' $m6e
 $m6f = Mutate $src 'if (path == null || File.Exists(path)) return;' 'if (path == null) return;' 't1-no-first-original-guard'
 Expect-Killed 'T1: the first saved DNS registration is overwritten by a second Apply' 'ApplyRecordTest' 'beta' $m6f
 
+# 3l. 2.3.163 (P1-P4, gilfoyle's design): each fix put back must fail ApplyRecordTest.
+$m7a = Mutate $src 'bool proven = after != null &&' 'bool proven = true ||' 'p1-proven-always'
+Expect-Killed 'P1: undo information dropped without proof the batch ran' 'ApplyRecordTest' 'beta' $m7a
+$m7b = Mutate $src 'if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);' 'if (rec == null && old != null) DeleteRecord(info.Guid); if (gwPlan != null && gwPlan.Dns1 != null && info != null) RememberDnsRegister(info.Guid);' 'p1b-delete-before-batch'
+Expect-Killed 'P1b: Static only Apply deletes the old Keep DHCP record before the batch' 'ApplyRecordTest' 'beta' $m7b
+$m7c = Mutate $src 'if (preHeld.Contains(ip))' 'if (preHeld.Contains(ip) && !(gwPlan != null && ip == gwPlan.Ip))' 'p3-gateway-exception'
+Expect-Killed "P3: the user's address that carries the gateway is recorded" 'ApplyRecordTest' 'beta' $m7c
+$m7d = Mutate $src 'gwHeld = gwPlan != null &&' 'gwHeld = false &&' 'p3-gwheld-never'
+Expect-Killed 'P3: a gateway already on the adapter is recorded' 'ApplyRecordTest' 'beta' $m7d
+$m7e = Mutate $src '(remove it in Windows network settings).", "WARN");' '(remove it in Windows network settings).", "INFO");' 'p2-info-not-warn'
+Expect-Killed 'P2: unknown ownership is only INFO' 'ApplyRecordTest' 'beta' $m7e
+$m7f = Mutate $src 'else SaveRecord(info.Guid, new KeepRecord { Adapter = alias });' 'else DeleteRecord(info.Guid);' 'p4-no-empty-record'
+Expect-Killed 'P4: a Return that leaves addresses deletes the record' 'ApplyRecordTest' 'beta' $m7f
+$m8a = Mutate $src 'return Path.Combine(Environment.SystemDirectory, name + ".exe");' 'return name;' 'sysexe-bare'
+Expect-Killed 'Item 8: netsh/ipconfig started by bare name' 'ApplyRecordTest' 'beta' $m8a
+
+# 3m. 2.3.163 (security item 9): the update helper hardening. The helper checks,
+# each put back, must fail UpdateHelperHardeningTest.
+$h1 = Mutate $src "            RequireSignedUpdate(pending);`n            ProcessStartInfo setup = new ProcessStartInfo();" "            ProcessStartInfo setup = new ProcessStartInfo();" 'h1-installer-unsigned-ok'
+Expect-Killed 'Item 9c: the installer update runs a pending file without checking its signature' 'UpdateHelperHardeningTest' 'beta' $h1
+$h2 = Mutate $src "            RequireSignedUpdate(pending);`n            ReplaceTarget(pending, target);" "            ReplaceTarget(pending, target);" 'h2-exe-unsigned-ok'
+Expect-Killed 'Item 9c: the exe update swaps in a pending file without checking its signature' 'UpdateHelperHardeningTest' 'beta' $h2
+$h3 = Mutate $src "            CheckHelperArguments(pending, installDir, null, true);`n" '' 'h3-installer-no-placement'
+Expect-Killed 'Item 9a: the installer update takes a staged file from any folder' 'UpdateHelperHardeningTest' 'beta' $h3
+$h3b = Mutate $src "            CheckHelperArguments(pending, Path.GetDirectoryName(target), Path.GetFileName(target), false);`n" '' 'h3b-exe-no-placement'
+Expect-Killed 'Item 9a: the exe update takes any target name' 'UpdateHelperHardeningTest' 'beta' $h3b
+$h4 = Mutate $src '@"\A(IPbind\.exe|IPbind-Installer-v[0-9.]+b?(-beta)?\.exe)\.[0-9a-f]{32}\.new\z"' '@"\A.*\z"' 'h4-any-pending-name'
+Expect-Killed 'Item 9a: any staged file name is accepted' 'UpdateHelperHardeningTest' 'beta' $h4
+$h5 = Mutate $src "            if (!IsHelperCleanupTarget(helperPath, Application.ExecutablePath))`n                return;`n" '' 'h5-cleanup-any-file'
+Expect-Killed 'Item 9d: --cleanup-update-helper deletes any file it is given' 'UpdateHelperHardeningTest' 'beta' $h5
+$h6 = Mutate $src 'if (!IsRequiredSigner(signerName))' 'if (false)' 'h6-any-signer'
+Expect-Killed 'Item 9c: a valid signature from any signer is accepted' 'UpdateHelperHardeningTest' 'beta' $h6
+$h7 = Mutate $src 'if (trust != 0)' 'if (false)' 'h7-ignore-wvt'
+Expect-Killed 'Item 9c: the WinVerifyTrust result is ignored' 'UpdateHelperHardeningTest' 'beta' $h7
+$h8 = Mutate $src 'if (!HelperNameRegex.IsMatch(helperName ?? ""))' 'if (false)' 'h8-any-helper'
+Expect-Killed 'Item 9b: any exe may act as the update helper' 'UpdateHelperHardeningTest' 'beta' $h8
+$h9 = Mutate $src '|| string.Equals(targetFileName, "IPbind Beta.exe", StringComparison.Ordinal);' '|| true;' 'h9-any-target'
+Expect-Killed 'Item 9a: any exe-update target name is accepted' 'UpdateHelperHardeningTest' 'beta' $h9
+# 2.3.163 review round 2 (gilfoyle H1, M1, L3): Portable targets, the signer name.
+$h10 = Mutate $src 'if (!installedName && !SignedExeTargetInHelperFolder(folder, targetFileName))' 'if (!installedName)' 'h10-name-only-whitelist'
+Expect-Killed 'Item 9a (H1): the name-only whitelist is back, so a Portable copy cannot update' 'UpdateHelperHardeningTest' 'beta' $h10
+$h11 = Mutate $src 'return check(target) == null;' 'return true;' 'h11-target-unsigned-ok'
+Expect-Killed 'Item 9a (H1): an unsigned existing .exe is accepted as the update target' 'UpdateHelperHardeningTest' 'beta' $h11
+$h12 = Mutate $src 'if (!SameFolder(helperDir, folder)) return false;' '' 'h12-target-any-folder'
+Expect-Killed "Item 9a (H1): the target need not be in the helper's own folder" 'UpdateHelperHardeningTest' 'beta' $h12
+$h13 = Mutate $src 'return string.Equals(simpleName, RequiredSignerName, StringComparison.Ordinal);' 'return simpleName != null && simpleName.IndexOf(RequiredSignerName, StringComparison.Ordinal) >= 0;' 'h13-signer-substring'
+Expect-Killed 'Item 9c (L3): the signer name is a substring match again' 'UpdateHelperHardeningTest' 'beta' $h13
+$h14 = Mutate $src 'public const string RequiredSignerName = "Andrew Rostad";' 'public const string RequiredSignerName = "Andrew Rostadx";' 'h14-signer-subject'
+Expect-Killed 'Item 9c (M1): the required signer string does not match the real signer' 'UpdateHelperHardeningTest' 'beta' $h14
 # 3h. 2.3.159 (gilfoyle N5): the update-test verdict script. check-update-verdict.ps1
 # must fail against each broken copy (a free-text search that turns a harmless line into a
 # false FAIL, a verdict that can never fail, one that passes a cut-short log).
@@ -170,6 +269,11 @@ Expect-VerdictKilled 'verdict runs without -ExpectVersion' $mv5
 # 4. UpdatePingSkipTest: the env check removed (2.3.155).
 $m4 = Mutate $src 'get { return Environment.GetEnvironmentVariable("IPBIND_SKIP_UPDATE_PING") == "1"; }' 'get { return false; }' 'skip-removed'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'ping skip removed' 'UpdatePingSkipTest' $c $m4 }
+
+# 4b. 2.3.163 (R7): harness self-check. A mutant that only crashes (unhandled exception,
+# no FAIL line) must be reported as NOT killed by an assertion.
+$mCrash = Mutate $src "        public static UpdateInfo Check()`n        {`n" "        public static UpdateInfo Check()`n        {`n            if (Environment.TickCount != 0 || true) throw new Exception(`"boom`");`n" 'crash-not-kill'
+Expect-NotAssertionKill 'crash-not-kill' 'UpdatePingSkipTest' 'beta' $mCrash
 
 # 5. Prod privacy guard: a real prod build from a temp copy. The unmutated copy
 # must pass; each wording mutant must fail.

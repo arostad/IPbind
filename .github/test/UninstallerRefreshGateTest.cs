@@ -11,8 +11,8 @@
 //      skipped the repair forever after one offline launch (and prod would have
 //      inherited that at promotion).
 // Each case runs the real startup sequence (Program.Run) in a child process
-// from a folder that looks installer-managed (unins000.exe beside the exe, no
-// matching uninstall key), with the download replaced by one that counts the
+// from a folder that looks installer-managed (unins000.exe beside the exe, a
+// test-only uninstall key with an old UninstallString, 2.3.163 R3), with the download replaced by one that counts the
 // call and fails the way the case says. Compiled for Beta and prod by
 // run-apply-safety-tests.ps1, so both channels are covered.
 //  N1 (2.3.158, gilfoyle): the repair download has its own short deadline
@@ -140,6 +140,29 @@ namespace IPbindTest
             return new InvalidOperationException("unknown failure " + kind);
         }
 
+        // 2.3.163 (R3): the refresh now runs only for the user whose HKCU owns the install.
+        // Give the child a test-only Uninstall key (old UninstallString, no /IPBINDPROMPT)
+        // for its own folder, the way a 2.3.128/141 install looks, so it still needs a repair.
+        static string FakeOwnInstallKey(string self)
+        {
+            string root = @"Software\IPbindTest\child-" + Guid.NewGuid().ToString("N");
+            string dir = Path.GetDirectoryName(Path.GetFullPath(self));
+            foreach (string id in new string[] { "{A42A329A-EDE5-4D63-B2C7-92947FE79E14}", "{3E0BECC0-9CDB-47D6-BFFB-5A6B0DEEFC27}" })
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(root + "\\" + id + "_is1"))
+                {
+                    k.SetValue("InstallLocation", dir + "\\");
+                    k.SetValue("UninstallString", "\"" + Path.Combine(dir, "unins000.exe") + "\"");
+                }
+            IPbind.InstalledVersionSync.UninstallKeyRootOverride = root;
+            return root;
+        }
+
+        static void DropFakeKey(string root)
+        {
+            IPbind.InstalledVersionSync.UninstallKeyRootOverride = null;
+            try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(root); } catch { }
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -152,6 +175,7 @@ namespace IPbindTest
                 {
                     IPbind.DebugLog.SetLogDirectoryForTest(Path.Combine(dir, "logs"));
                     IPbind.UpdateChecker.SettingsDirOverride = Path.Combine(dir, "settings");
+                    string fakeKey = FakeOwnInstallKey(self);
                     // The hang cases use a short deadline so the child finishes quickly;
                     // the parent checks the real default separately.
                     IPbind.UpdateChecker.RefreshDownloadTimeout = TimeSpan.FromSeconds(2);
@@ -208,6 +232,7 @@ namespace IPbindTest
                     {
                         File.WriteAllText(Path.Combine(dir, "main-window-reached.txt"), "ok");
                     });
+                    DropFakeKey(fakeKey);
                     return 0;
                 }
                 catch (Exception ex)
@@ -476,6 +501,7 @@ namespace IPbindTest
                     try { Directory.Delete(work, true); break; } catch { Thread.Sleep(250); }
                 }
             }
+            try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\IPbindTest"); } catch { }   // killed children
             Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAIL");
             return fails == 0 ? 0 : 1;
         }
