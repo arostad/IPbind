@@ -197,6 +197,20 @@ jobs:
           powershell -ExecutionPolicy Bypass -File .\.github\test\run-upgrade-uninstaller.ps1 `
             -NewExe .\IPbind.exe -NewInstaller $installer -SkipPrompt
 
+      # 2.3.164 (C1, RC pass list item 3): a failed update must leave the old exe.
+      # Forces Inno's MoveFile code 5 on the new copy (the Dec 5 MateBookX failure);
+      # the real installer must exit non-zero and put the original exe back, and
+      # mutants with the backup or the restore removed must fail that check.
+      - name: Failed-update safety (held-handle upgrade + C1 mutants)
+        shell: pwsh
+        run: |
+          $version = Get-Content -Raw .\version.txt
+          $installer = ".\dist\IPbind-Installer-v$version.exe"
+          powershell -NoProfile -File .\.github\test\run-held-handle-upgrade.ps1 -Installer $installer
+          if ($LASTEXITCODE -ne 0) { throw "held-handle upgrade test failed ($LASTEXITCODE)" }
+          powershell -NoProfile -File .\.github\test\run-held-handle-mutants.ps1 -ExePath .\IPbind.exe -RealInstaller $installer
+          if ($LASTEXITCODE -ne 0) { throw "C1 mutation check failed ($LASTEXITCODE)" }
+
       - name: Upload release files
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -372,6 +372,7 @@ begin
     DeletePattern(AppDir + '\IPbind.exe.*.new');
     DeletePattern(AppDir + '\{#ExeName}.*.new');
     DeleteFile(AppDir + '\update-error.txt');
+    DeleteFile(AppDir + '\{#ExeName}.update-backup');
     RemoveDir(AppDir);
   end;
 end;
@@ -688,13 +689,72 @@ begin
     UnclipInnoChecks(WizardForm);
 end;
 
+{ 2.3.164 (C1, gilfoyle Critical): Inno deletes the old exe before it renames the new copy
+  into place, and does not back it up. When that rename failed (MoveFile code 5 while
+  Bitdefender held the new file on Dec 5 2026), rollback left no exe at all. Now the old exe
+  is copied aside at ssInstall and put back in DeinitializeSetup if the install did not
+  finish or the exe is missing; the copy is removed once the install succeeded. }
+var
+  UpdExe, UpdBackup: String;
+  UpdBackupMade, UpdInstallDone: Boolean;
+
+procedure BackupExistingExe;
+begin
+  UpdExe := ExpandConstant('{app}\{#ExeName}');
+  UpdBackup := UpdExe + '.update-backup';
+  if not FileExists(UpdExe) then
+    Exit;
+  DeleteFile(UpdBackup);
+  UpdBackupMade := CopyFile(UpdExe, UpdBackup, False);
+  if UpdBackupMade then
+    Log('IPbind: backed up ' + UpdExe + ' to ' + UpdBackup)
+  else
+    Log('IPbind: could not back up ' + UpdExe);
+end;
+
+procedure DeinitializeSetup;
+var
+  I: Integer;
+  Restored: Boolean;
+begin
+  if not UpdBackupMade then
+    Exit;
+  if UpdInstallDone and FileExists(UpdExe) then
+  begin
+    DeleteFile(UpdBackup);
+    Exit;
+  end;
+  Log('IPbind: the install did not finish or ' + UpdExe + ' is missing; restoring the previous exe');
+  Restored := False;
+  for I := 1 to 60 do
+  begin
+    if CopyFile(UpdBackup, UpdExe, False) then
+    begin
+      Restored := True;
+      Break;
+    end;
+    Sleep(500);
+  end;
+  if Restored then
+  begin
+    Log('IPbind: restored the previous exe from ' + UpdBackup);
+    if not DeleteFile(UpdBackup) then
+      Log('IPbind: could not delete ' + UpdBackup);
+  end
+  else
+    Log('IPbind: could not restore the previous exe; it is kept at ' + UpdBackup);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   SettingsDir: String;
   Mode, Existing: String;
 begin
+  if CurStep = ssInstall then
+    BackupExistingExe;
   if CurStep = ssPostInstall then
   begin
+    UpdInstallDone := True;
     SettingsDir := ExpandConstant('{userappdata}\{#AppTitle}');
     if WizardSilent and ExistingUpdateMode(Existing) then
       Mode := Existing   { 2.3.163 (R1): keep the user's About choice on silent/in-app updates }
