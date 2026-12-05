@@ -1969,6 +1969,13 @@ namespace IPbind
         public const string RequiredSignerSubject = "CN=Andrew Rostad";
         // Test seam only (tests compile this file in): the path the helper checks for rule (b).
         internal static string HelperPathForChecks = null;
+        // Test seam only: stands in for the Authenticode check of an existing exe-update target.
+        internal static Func<string, string> TargetSignatureCheckForTests = null;
+        // Rule (c) signer test on the certificate's simple name (CN).
+        internal static bool IsRequiredSigner(string simpleName)
+        {
+            return simpleName != null && ("CN=" + simpleName).IndexOf(RequiredSignerSubject, StringComparison.Ordinal) >= 0;
+        }
 
         static bool SameFolder(string a, string b)
         {

@@ -106,6 +106,43 @@ namespace IPbindTest
                     "b: a helper that is not the updater's own copy is refused");
                 IPbind.UpdateChecker.HelperPathForChecks = helper;
 
+                // H1: Portable and renamed copies. On the exe-update path the target must be an
+                // existing .exe in the helper's own folder whose current file is signed by Andrew
+                // Rostad (the seam stands in for the signature; the real check is used where noted).
+                string instHelper = Path.Combine(inst, ".IPbind-update-helper-" + Hex32() + ".exe");
+                Func<string, string> signedOk = delegate(string sp0) { return null; };
+                Func<string, string> notSigned = delegate(string sp0) { return "its signature is missing or not valid (test)"; };
+                foreach (string tn in new string[] { "IPbind-Portable-beta.exe", "IPbind-Portable.exe", "IPbind-Portable (1).exe", "my renamed ipbind.exe" })
+                {
+                    string tname = tn;
+                    File.WriteAllText(Path.Combine(inst, tname), "stand-in portable");
+                    IPbind.UpdateChecker.HelperPathForChecks = instHelper;
+                    IPbind.UpdateChecker.TargetSignatureCheckForTests = signedOk;
+                    Expect(!Throws(delegate { IPbind.UpdateChecker.CheckHelperArguments(Path.Combine(inst, "IPbind.exe." + Hex32() + ".new"), inst, tname, false); }, null),
+                        "h1: a signed portable/renamed target '" + tname + "' in the helper's folder is accepted");
+                }
+                File.WriteAllText(Path.Combine(work, "IPbind-Portable.exe"), "stand-in outside the folder");
+                File.WriteAllText(Path.Combine(inst, "IPbind-Portable.txt"), "not an exe");
+                IPbind.UpdateChecker.HelperPathForChecks = instHelper;
+                IPbind.UpdateChecker.TargetSignatureCheckForTests = notSigned;
+                Expect(Throws(delegate { IPbind.UpdateChecker.CheckHelperArguments(Path.Combine(inst, "IPbind.exe." + Hex32() + ".new"), inst, "IPbind-Portable.exe", false); }, "target"),
+                    "h1: an existing .exe target that is NOT signed by Andrew Rostad is refused");
+                IPbind.UpdateChecker.TargetSignatureCheckForTests = signedOk;
+                Expect(Throws(delegate { IPbind.UpdateChecker.CheckHelperArguments(Path.Combine(inst, "IPbind.exe." + Hex32() + ".new"), inst, "gone.exe", false); }, "target"),
+                    "h1: a target that does not exist is refused");
+                Expect(Throws(delegate { IPbind.UpdateChecker.CheckHelperArguments(Path.Combine(inst, "IPbind.exe." + Hex32() + ".new"), inst, "IPbind-Portable.txt", false); }, "target"),
+                    "h1: a non-.exe target is refused");
+                Expect(Throws(delegate { IPbind.UpdateChecker.CheckHelperArguments(Path.Combine(inst, "IPbind.exe." + Hex32() + ".new"), inst, @"..\IPbind-Portable.exe", false); }, "target"),
+                    "h1: a target outside the helper's folder (..\\) is refused");
+                IPbind.UpdateChecker.HelperPathForChecks = Path.Combine(work, ".IPbind-update-helper-" + Hex32() + ".exe");
+                Expect(Throws(delegate { IPbind.UpdateChecker.CheckHelperArguments(Path.Combine(inst, "IPbind.exe." + Hex32() + ".new"), inst, "IPbind-Portable.exe", false); }, "target"),
+                    "h1: a signed target in a folder other than the helper's own is refused");
+                IPbind.UpdateChecker.HelperPathForChecks = instHelper;
+                IPbind.UpdateChecker.TargetSignatureCheckForTests = null;
+                Expect(Throws(delegate { IPbind.UpdateChecker.CheckHelperArguments(Path.Combine(inst, "IPbind.exe." + Hex32() + ".new"), inst, "IPbind-Portable.exe", false); }, "target"),
+                    "h1: with the real signature check, an unsigned portable target is refused");
+                IPbind.UpdateChecker.HelperPathForChecks = helper;
+
                 // (d) cleanup only deletes the updater's own helper copy next to the running exe
                 string running = Path.Combine(inst, ExpectedExeName());
                 Expect(IPbind.UpdateChecker.IsHelperCleanupTarget(Path.Combine(inst, ".IPbind-update-helper-" + Hex32() + ".exe"), running),
@@ -143,7 +180,13 @@ namespace IPbindTest
                     string p3 = IPbind.UpdateChecker.SignatureProblem(signedBeta);
                     Expect(p3 == null, "c: a published, signed Beta exe is accepted (signed-to-signed updates keep working) (" + p3 + ")");
                 }
-                else Console.WriteLine("SKIP c: no signed installed Beta exe on this machine (the CI post-publish update test covers signed-to-signed)");
+                else Console.WriteLine("SKIP c: no signed installed Beta exe on this machine (the sign jobs in beta.yml and build.yml run this test on the signed release files via IPBIND_TEST_SIGNED_FILES)");
+                // L3: the signer is the certificate's simple name, exactly.
+                Expect(IPbind.UpdateChecker.IsRequiredSigner("Andrew Rostad"), "l3: the simple name 'Andrew Rostad' is the required signer");
+                Expect(!IPbind.UpdateChecker.IsRequiredSigner("Andrew Rostad Holdings"), "l3: 'Andrew Rostad Holdings' is not the required signer");
+                Expect(!IPbind.UpdateChecker.IsRequiredSigner("Not Andrew Rostad"), "l3: 'Not Andrew Rostad' is not the required signer");
+                Expect(!IPbind.UpdateChecker.IsRequiredSigner("andrew rostad"), "l3: the match is case-sensitive");
+                Expect(!IPbind.UpdateChecker.IsRequiredSigner(null) && !IPbind.UpdateChecker.IsRequiredSigner(""), "l3: an empty name is not the required signer");
                 Expect(Throws(delegate { IPbind.UpdateChecker.RequireSignedUpdate(unsignedExe); }, "refused"),
                     "c: RequireSignedUpdate refuses an unsigned file when the test flag is off");
                 Environment.SetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE", "1");
@@ -213,6 +256,69 @@ namespace IPbindTest
                     new string[] { "--apply-update", pendingExe2, evil, Sha256(pendingExe2), "999999" });
                 Environment.SetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE", null);
                 Expect(Sha256(evil) == evilHash, "e2e exe update to evil.exe (flag on): the target is not replaced");
+
+                // H1 end to end: an exe update of a Portable-named copy whose current file is signed
+                // (seam) is applied; with the real check the unsigned stand-in target is left alone.
+                IPbind.UpdateChecker.HelperPathForChecks = instHelper;
+                string portable = Path.Combine(inst, "IPbind-Portable-beta.exe");
+                CopyRetry(self, portable);
+                string portableOld = Sha256(portable);
+                string pendingP = Path.Combine(inst, "IPbind.exe." + Hex32() + ".new");
+                File.Copy(self, pendingP, true);
+                using (FileStream fs = new FileStream(pendingP, FileMode.Append)) { byte[] junk = new byte[] { 7, 7, 7 }; fs.Write(junk, 0, junk.Length); }
+                string pendingPHash = Sha256(pendingP);
+                Environment.SetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE", "1");
+                IPbind.UpdateChecker.TargetSignatureCheckForTests = null;
+                IPbind.UpdateChecker.TryRunApplyUpdate(
+                    new string[] { "--apply-update", pendingP, portable, pendingPHash, "999999" });
+                Expect(Sha256(portable) == portableOld, "h1 e2e exe update of an unsigned portable target (real check): the target is not replaced");
+                string pendingP2 = Path.Combine(inst, "IPbind.exe." + Hex32() + ".new");
+                File.Copy(self, pendingP2, true);
+                using (FileStream fs = new FileStream(pendingP2, FileMode.Append)) { byte[] junk = new byte[] { 7, 7, 7 }; fs.Write(junk, 0, junk.Length); }
+                IPbind.UpdateChecker.TargetSignatureCheckForTests = signedOk;
+                IPbind.UpdateChecker.TryRunApplyUpdate(
+                    new string[] { "--apply-update", pendingP2, portable, pendingPHash, "999999" });
+                IPbind.UpdateChecker.TargetSignatureCheckForTests = null;
+                Environment.SetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE", null);
+                for (int i = 0; i < 40 && Sha256(portable) != pendingPHash; i++) Thread.Sleep(250);
+                Expect(Sha256(portable) == pendingPHash, "h1 e2e exe update of a signed IPbind-Portable-beta.exe target: the target IS replaced");
+                IPbind.UpdateChecker.HelperPathForChecks = helper;
+
+                // M1: the real signed release files (sign jobs set IPBIND_TEST_SIGNED_FILES). The updater's
+                // own rules must accept them; this FAILS (never skips) when they do not.
+                string signedList = Environment.GetEnvironmentVariable("IPBIND_TEST_SIGNED_FILES");
+                if (!string.IsNullOrEmpty(signedList))
+                {
+                    IPbind.UpdateChecker.TargetSignatureCheckForTests = null;
+                    foreach (string sp in signedList.Split(';'))
+                    {
+                        string spath = sp.Trim();
+                        if (spath.Length == 0) continue;
+                        bool present = File.Exists(spath);
+                        Expect(present, "m1: signed release file present: " + spath);
+                        if (!present) continue;
+                        string spName = Path.GetFileName(spath);
+                        string spDir = Path.GetDirectoryName(spath);
+                        string spProblem = IPbind.UpdateChecker.SignatureProblem(spath);
+                        Expect(spProblem == null, "m1: " + spName + " passes SignatureProblem (real Andrew Rostad signature)" + (spProblem == null ? "" : " (" + spProblem + ")"));
+                        bool spInstaller = spName.StartsWith("IPbind-Installer-", StringComparison.Ordinal);
+                        IPbind.UpdateChecker.HelperPathForChecks = Path.Combine(spDir, ".IPbind-update-helper-" + Hex32() + ".exe");
+                        if (spInstaller)
+                        {
+                            Expect(!Throws(delegate { IPbind.UpdateChecker.CheckHelperArguments(spath, spDir, null, true); }, null),
+                                "m1: " + spName + " passes CheckHelperArguments as an installer update");
+                        }
+                        else
+                        {
+                            string renamed = Path.Combine(spDir, "IPbind-Portable-renamed.exe");
+                            File.Copy(spath, renamed, true);
+                            Expect(!Throws(delegate { IPbind.UpdateChecker.CheckHelperArguments(spath, spDir, "IPbind-Portable-renamed.exe", false); }, null),
+                                "m1: " + spName + " as an exe update over a renamed signed copy passes CheckHelperArguments (real signature check)");
+                            try { File.Delete(renamed); } catch { }
+                        }
+                    }
+                    IPbind.UpdateChecker.HelperPathForChecks = helper;
+                }
 
                 // (d) end to end: --cleanup-update-helper deletes only the updater's own helper copy.
                 string selfDir = Path.GetDirectoryName(self);
