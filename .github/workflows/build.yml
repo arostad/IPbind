@@ -206,6 +206,21 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # 2.3.163 (review N1): dry run of the signed-file check (check-signed-update-files.ps1, run by
+      # the sign jobs on the new signed files) on the currently published, signed Beta files, so a
+      # mistake in that script fails here, before any merge. Last step on purpose: the script runs
+      # Build-Exe.ps1 -Channel beta, which rewrites .\IPbind.exe and Version.cs in the workspace.
+      # CI-only download from our own release, not an app network call.
+      - name: M1 dry run on the published signed files
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download beta -R $env:GITHUB_REPOSITORY --pattern IPbind.exe --pattern 'IPbind-Installer-v*b-beta.exe' --dir .\published --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the published Beta files.' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\test\check-signed-update-files.ps1 -Channel beta -Exe .\published\IPbind.exe -Installer (Get-ChildItem .\published\IPbind-Installer-v*b-beta.exe).FullName
+          if ($LASTEXITCODE -ne 0) { throw 'M1 dry run failed' }
+
   # Publishes Latest and v<version>, signed with Azure Artifact Signing. Only a
   # push to main can sign: the Azure federated credential (IPbind-main) matches
   # refs/heads/main only, so PR and branch runs would fail OIDC. The build job
