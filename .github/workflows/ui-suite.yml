@@ -109,7 +109,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [static-shots, aboutcheck, simdpi, realdpi, dpirtrip, dpirtrip-139, main, scrollhide, flicker, walk-100, walk-150, walk-175, installer-clip, installer-clip-139, installer-manual-mutant]
+        suite: [static-shots, aboutcheck, simdpi, realdpi, dpirtrip, dpirtrip-139, main, scrollhide, flicker, walk-100, walk-150, walk-175, installer-clip, installer-clip-139, installer-manual-mutant, update-error-notice]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -350,6 +350,16 @@ jobs:
               if ($killed -and $reached) { Write-Host 'PASS mutant killed: installer without the IPBIND_SKIP_UPDATE_PING block saved auto and the check failed'; $global:LASTEXITCODE = 0 }
               elseif (-not $reached) { throw 'mutant run: the wizard did not reach the Tasks and Finish pages, so the check proves nothing' }
               else { throw 'FAIL mutant survived: the installer-writes-manual check passed on an installer without the IPBIND_SKIP_UPDATE_PING block' }
+            }
+            'update-error-notice' {
+              # 2.3.165 (RC pass list item 3): the app shows update-error.txt once at
+              # startup and deletes it; the mutant with that read removed must fail.
+              Set-ItemProperty $pers AppsUseLightTheme 0 -Type DWord
+              SetScale '100' 'update-error-notice'
+              powershell -NoProfile -File .\.github\test\run-update-error-notice.ps1 -ExePath .\IPbind.exe -Out "$PWD\shots\update-error-notice"
+              if ($LASTEXITCODE -ne 0) { throw "update-error notice test failed ($LASTEXITCODE)" }
+              powershell -NoProfile -File .\.github\test\run-update-error-notice-mutant.ps1 -RealExe .\IPbind.exe -Channel beta
+              if ($LASTEXITCODE -ne 0) { throw "update-error notice mutation check failed ($LASTEXITCODE)" }
             }
             default { throw "unknown suite $suite" }
 

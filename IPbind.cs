@@ -5305,6 +5305,48 @@ namespace IPbind
         }
     }
 
+    // 2.3.165 (RC pass list item 3): reads the helper's update-error.txt once.
+    // Returns the failure details (without the helper's "Update failed: " prefix),
+    // or null when there is no file. The file is deleted before anything is shown;
+    // a file that cannot be deleted is still reported, with a debug-log WARN.
+    static class UpdateErrorNotice
+    {
+        public const string FileName = "update-error.txt";
+        public const string Heading = "Update failed";
+        const int MaxChars = 2000;
+
+        public static string Take(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return null;
+            string path = Path.Combine(dir, FileName);
+            string text;
+            try
+            {
+                if (!File.Exists(path)) return null;
+                text = File.ReadAllText(path);
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Warn("could not read " + path + ": " + ex.Message);
+                return null;
+            }
+            try { File.Delete(path); }
+            catch (Exception ex) { DebugLog.Warn("could not delete " + path + ": " + ex.Message); }
+            text = (text ?? "").Trim();
+            const string prefix = "Update failed:";
+            if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                text = text.Substring(prefix.Length).Trim();
+            if (text.Length > MaxChars) text = text.Substring(0, MaxChars);
+            if (text.Length == 0) text = "No details were recorded.";
+            return text;
+        }
+
+        public static string Message(string details)
+        {
+            return "IPbind couldn\u2019t install the update, so your current version was kept.\r\n\r\nDetails: " + details;
+        }
+    }
+
     // Launch popup for a remembered adapter that is not connected. Same dark/light
     // palette, font family, sizes, weights, check box and primary button as the
     // Return-to-DHCP reminder (DhcpReminderForm); standard title bar via
@@ -5325,9 +5367,15 @@ namespace IPbind
         readonly Button okButton;
         readonly List<Font> fonts = new List<Font>();
         readonly List<Font> retiredFonts = new List<Font>();
+        // 2.3.165: false for the one-time "Update failed" notice, which reuses this
+        // dialog (same palette, fonts, sizes, weights and OK button) without the
+        // "Don't remind me again" row (HideDontRemindRow). Not a constructor
+        // argument: a sixth bool parameter made AdapterMemoryTest's reflection
+        // CreateInstance(owner, dark, scale, name, null, null) ambiguous.
+        bool showDontRemind = true;
         bool layingOut;
 
-        public bool DontRemindAgain { get { return dontRemindBox.Checked; } }
+        public bool DontRemindAgain { get { return showDontRemind && dontRemindBox.Checked; } }
 
         public static string MessageFor(string name, string desc, string mac)
         {
@@ -5416,6 +5464,17 @@ namespace IPbind
 
             LayoutContent();
             Shown += delegate { FitOnScreen(); okButton.Focus(); };
+        }
+
+        // 2.3.165: the "Update failed" notice has no "Don't remind me again" row;
+        // the OK button moves up to where that row was.
+        public void HideDontRemindRow()
+        {
+            showDontRemind = false;
+            dontRemindBox.Checked = false;
+            dontRemindBox.Visible = false;
+            dontRemindLabel.Visible = false;
+            LayoutContent();
         }
 
         // Display only (2.3.152): "MAC" never ends a line apart from its address
@@ -5515,7 +5574,7 @@ namespace IPbind
                 dontRemindBox.TextAlign = ContentAlignment.MiddleLeft;
 
                 int btnW = U(150), btnH = U(40);
-                int btnY = footerPadTop + rowH + footerGap;
+                int btnY = showDontRemind ? footerPadTop + rowH + footerGap : footerPadTop;
                 int footerH = btnY + btnH + footerPadBot;
                 footer.Location = new Point(0, bodyBottom);
                 footer.Size = new Size(width, footerH);
@@ -9946,7 +10005,27 @@ namespace IPbind
             if (IsDisposed) return;
             if (!ShowDhcpReminderIfNeeded()) return;
             if (IsDisposed) return;
+            ShowUpdateFailedNoticeIfNeeded();
+            if (IsDisposed) return;
             ShowAdapterMissingPopupIfNeeded();
+        }
+
+        // 2.3.165 (RC pass list item 3): the update helper writes update-error.txt
+        // next to the exe when an update fails and then relaunches this exe. Show
+        // that once, after the Return-to-DHCP reminder, in the same dialog style as
+        // the missing-adapter popup. UpdateErrorNotice.Take deletes the file before
+        // the dialog opens, so the notice can never repeat on the next launch.
+        void ShowUpdateFailedNoticeIfNeeded()
+        {
+            string details = UpdateErrorNotice.Take(Path.GetDirectoryName(Path.GetFullPath(Application.ExecutablePath)));
+            if (details == null) return;
+            Log("The last update failed and the current version was kept: " + details, "WARN");
+            using (AdapterMissingForm notice = new AdapterMissingForm(
+                this, dark, sc, UpdateErrorNotice.Heading, UpdateErrorNotice.Message(details)))
+            {
+                notice.HideDontRemindRow();
+                notice.ShowDialog(this);
+            }
         }
 
         // Shown at every launch until the user clicks Continue with "Don’t show this

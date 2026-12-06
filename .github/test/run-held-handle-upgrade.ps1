@@ -20,6 +20,10 @@
 #            before a backup is made.
 #   backup-fail (M1): if the existing exe cannot be backed up, Setup must abort
 #            before replacing anything, and the marked exe must still be there.
+# 2.3.165 (RC item 3): restore and backup-fail must also give the user the
+# update-failed notice. Every setup run here passes /IPBINDTESTNOTICELOG, so the
+# installer logs the notice text instead of showing its MsgBox (which would block
+# an unattended run); the checks look for that log line, and clean must not have it.
 # Default install path unless -InstallDir is given (MateBookX local runs use a
 # scratch folder; unsigned local builds never go to the default path there).
 # The install-folder ACL is always put back in a finally block; if that restore
@@ -63,13 +67,23 @@ function Check([bool]$ok, [string]$what) {
 function Sha([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
 function Run-Setup([string]$name, [string]$extra = '') {
   $setupLog = Join-Path $Work "$name.log"
-  $argLine = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=`"autoupdatecheck`" /DIR=`"$InstallDir`" /LOG=`"$setupLog`" $extra"
+  $argLine = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /IPBINDTESTNOTICELOG /TASKS=`"autoupdatecheck`" /DIR=`"$InstallDir`" /LOG=`"$setupLog`" $extra"
   L "setup ($name): $argLine"
   $p = Start-Process -FilePath $Installer -ArgumentList $argLine.Trim() -PassThru
   $null = $p.Handle
   if (-not $p.WaitForExit(180000)) { L "setup ($name) still running after 180s"; Stop-Process -Id $p.Id -Force; throw "setup $name hung" }
   $p.WaitForExit()
   return @{ Code = $p.ExitCode; Log = $setupLog }
+}
+# The notice line must carry the exact user text, including the log path.
+function Test-Notice([string]$path) {
+  if (-not (Test-Path $path)) { return $false }
+  $line = Select-String -Path $path -SimpleMatch 'IPbind: update-failed notice (test switch, not shown): ' | Select-Object -First 1
+  if (-not $line) { return $false }
+  $want = "IPbind couldn't install the update, so your current version was kept. Another program (often antivirus) blocked the file. Details: $path."
+  $ok = $line.Line.EndsWith($want)
+  if (-not $ok) { L "  notice line: $($line.Line)" }
+  return $ok
 }
 function Show-SetupLog([string]$path) {
   if (-not (Test-Path $path)) { L "  (no setup log at $path)"; return }
@@ -195,12 +209,14 @@ try {
       Check ($present -and (Sha $Exe) -eq $marked) 'restore: the exe has the marked pre-upgrade bytes (M2)'
       Check ($present -and (Sha $Exe) -ne $shipped) 'restore: the exe is not the shipped (unmarked) bytes'
       Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'IPbind: restored the previous' -Quiet)) 'restore: setup log says it restored the previous exe'
+      Check (Test-Notice $r.Log) 'restore: setup log has the update-failed notice (RC item 3)'
     } elseif ($case -eq 'clean') {
       Check ($r.Code -eq 0) "clean: upgrade exits 0 (got $($r.Code))"
       Check $present 'clean: exe present'
       Check ($present -and (Sha $Exe) -eq $shipped) 'clean: the exe is the shipped bytes (marker replaced)'
       Check (-not (Test-Path $Backup)) 'clean: no backup file left after a successful upgrade'
       Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'IPbind: backed up' -Quiet)) 'clean: setup log shows the backup was made'
+      Check ((Test-Path $r.Log) -and -not (Select-String -Path $r.Log -SimpleMatch 'IPbind: update-failed notice' -Quiet)) 'clean: no update-failed notice after a successful upgrade'
     } elseif ($case -eq 'stale-clean') {
       Check ($r.Code -eq 0) "stale-clean: upgrade exits 0 (got $($r.Code))"
       Check $present 'stale-clean: exe present'
@@ -218,6 +234,7 @@ try {
       Check $present 'backup-fail: exe present'
       Check ($present -and (Sha $Exe) -eq $marked) 'backup-fail: the marked exe is still in place (M1, no replace)'
       Check ((Test-Path $r.Log) -and -not (Select-String -Path $r.Log -Pattern 'Installation process succeeded' -Quiet)) 'backup-fail: the install did not succeed'
+      Check (Test-Notice $r.Log) 'backup-fail: setup log has the update-failed notice (RC item 3)'
     } else { throw "unknown case $case" }
   }
 } finally {

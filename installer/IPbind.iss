@@ -729,6 +729,38 @@ begin
   Log('IPbind: could not back up ' + UpdExe + '; aborting so the existing exe is left in place');
 end;
 
+{ 2.3.165 (RC pass list item 3): the user must be told why an update failed.
+  During an in-app update the OLD version's helper runs this installer and relaunches
+  the old app, and no released version reads update-error.txt, so only this installer
+  can tell them. Plain MsgBox, not SuppressibleMsgBox, so it still shows under the
+  helper's /VERYSILENT /SUPPRESSMSGBOXES. Every helper (148, 163b, 164b) waits for
+  Setup with no timeout, so the box can stay up until the user clicks OK.
+  /IPBINDTESTNOTICELOG (test only, explicit switch) logs the text instead of showing it. }
+function UpdateFailedNoticeText: String;
+var
+  LogPath: String;
+begin
+  LogPath := ExpandConstant('{log}');
+  if LogPath = '' then
+    LogPath := 'the Setup log in your Temp folder';
+  Result := 'IPbind couldn''t install the update, so your current version was kept. ' +
+    'Another program (often antivirus) blocked the file. Details: ' + LogPath + '.';
+end;
+
+procedure ShowUpdateFailedNotice;
+var
+  Notice: String;
+begin
+  Notice := UpdateFailedNoticeText;
+  if CmdLineParamExists('/IPBINDTESTNOTICELOG') then
+    Log('IPbind: update-failed notice (test switch, not shown): ' + Notice)
+  else
+  begin
+    Log('IPbind: showing the update-failed notice: ' + Notice);
+    MsgBox(Notice, mbError, MB_OK);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
@@ -744,7 +776,10 @@ begin
     Exit;
   end;
   if not TryBackupExistingExe then
+  begin
     Result := 'IPbind could not back up the existing app and will not replace it.';
+    ShowUpdateFailedNotice;
+  end;
 end;
 
 procedure DeinitializeSetup;
@@ -781,6 +816,7 @@ begin
     Log('IPbind: restored the previous exe from ' + UpdBackup);
     if not DeleteFile(UpdBackup) then
       Log('IPbind: could not delete ' + UpdBackup);
+    ShowUpdateFailedNotice;
   end
   else
     Log('IPbind: could not restore the previous exe; it is kept at ' + UpdBackup);

@@ -6,6 +6,8 @@
 #   restore-without-flag: DeinitializeSetup restores even when this run did not
 #     make a backup, so a leftover .update-backup would overwrite the exe on a
 #     cancel before ssInstall (stale-abort check).
+#   no-notice (2.3.165, RC item 3): the update-failed notice is never shown or
+#     logged, so the restore case's notice check must fail.
 # Throws if a mutation anchor is missing, so a refactor of the .iss cannot turn
 # a mutant into a silent no-op. Run from the repo root.
 param(
@@ -22,6 +24,7 @@ $text = [IO.File]::ReadAllText($iss)
 $mutants = [ordered]@{
   'no-restore'            = @{ Find = 'if CopyFile(UpdBackup, UpdExe, False) then'; Replace = 'if False then'; Cases = 'restore'; Fail = 'FAIL: restore: an exe is present after the failed update (C1)' }
   'no-backup'             = @{ Find = 'if not TryBackupExistingExe then'; Replace = 'if False then'; Cases = 'restore'; Fail = 'FAIL: restore: an exe is present after the failed update (C1)' }
+  'no-notice'             = @{ Find = '  Notice := UpdateFailedNoticeText;'; Replace = '  Exit;'; Cases = 'restore'; Fail = 'FAIL: restore: setup log has the update-failed notice (RC item 3)' }
   'restore-without-flag'  = @{ Find = 'if not UpdBackupMade then'; Replace = 'if False then'; Cases = 'stale-abort'; Fail = 'FAIL: stale-abort: the exe was not replaced by the stale backup' }
 }
 $survivors = @()
