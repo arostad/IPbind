@@ -20,6 +20,20 @@
 #            before a backup is made.
 #   backup-fail (M1): if the existing exe cannot be backed up, Setup must abort
 #            before replacing anything, and the marked exe must still be there.
+# 2.3.165 (RC item 3): restore and backup-fail must also give the user the
+# update-failed notice. Every setup run here passes /IPBINDTESTNOTICELOG, so the
+# installer logs the notice text instead of showing its MsgBox (which would block
+# an unattended run); the checks look for that log line, and clean must not have it.
+#   app-shows (R3): the same forced failure, run the way a 2.3.165+ helper runs
+#            Setup (/IPBINDAPPSHOWSUPDATEERROR, because that app shows
+#            update-error.txt itself). The old exe must still come back, the
+#            installer must not show its notice, and it must log that it skipped it.
+#   restore-fail (R1): the forced failure plus an exclusive lock on the backup
+#            (taken as soon as Setup has finished writing it), so the restore
+#            cannot copy it back. Setup must log that it could not restore and
+#            give the restore-failed notice with the backup path, and the backup
+#            must still hold the marked bytes. The exe is gone afterwards, so the
+#            next case re-installs first.
 # Default install path unless -InstallDir is given (MateBookX local runs use a
 # scratch folder; unsigned local builds never go to the default path there).
 # The install-folder ACL is always put back in a finally block; if that restore
@@ -28,7 +42,7 @@ param(
   [Parameter(Mandatory = $true)][string]$Installer,
   [string]$InstallDir = '',
   [ValidateSet('prod', 'beta')][string]$Channel = 'prod',
-  [string[]]$Cases = @('restore', 'clean', 'stale-clean', 'stale-abort', 'backup-fail'),
+  [string[]]$Cases = @('restore', 'app-shows', 'clean', 'stale-clean', 'stale-abort', 'backup-fail', 'restore-fail'),
   [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -63,13 +77,70 @@ function Check([bool]$ok, [string]$what) {
 function Sha([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
 function Run-Setup([string]$name, [string]$extra = '') {
   $setupLog = Join-Path $Work "$name.log"
-  $argLine = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=`"autoupdatecheck`" /DIR=`"$InstallDir`" /LOG=`"$setupLog`" $extra"
+  $argLine = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /IPBINDTESTNOTICELOG /TASKS=`"autoupdatecheck`" /DIR=`"$InstallDir`" /LOG=`"$setupLog`" $extra"
   L "setup ($name): $argLine"
   $p = Start-Process -FilePath $Installer -ArgumentList $argLine.Trim() -PassThru
   $null = $p.Handle
   if (-not $p.WaitForExit(180000)) { L "setup ($name) still running after 180s"; Stop-Process -Id $p.Id -Force; throw "setup $name hung" }
   $p.WaitForExit()
   return @{ Code = $p.ExitCode; Log = $setupLog }
+}
+$Apos = [char]0x2019
+$NoticeText = "IPbind couldn${Apos}t install the update, so your current version was kept. Another program, often antivirus, may have blocked the file. Details: "
+# Inno writes its log as UTF-8; read it that way so the curly apostrophe matches.
+function Get-LogLine([string]$path, [string]$prefix) {
+  if (-not (Test-Path $path)) { return $null }
+  return (Get-Content -LiteralPath $path -Encoding UTF8 | Where-Object { $_.Contains($prefix) } | Select-Object -First 1)
+}
+# The notice line must carry the exact user text, including the log path.
+function Test-Notice([string]$path) {
+  $line = Get-LogLine $path 'IPbind: update-failed notice (test switch, not shown): '
+  if (-not $line) { return $false }
+  $ok = $line.EndsWith("$NoticeText$path.")
+  if (-not $ok) { L "  notice line: $line" }
+  return $ok
+}
+# R3: with /IPBINDAPPSHOWSUPDATEERROR the installer logs the same text as skipped.
+function Test-NoticeSkipped([string]$path) {
+  $line = Get-LogLine $path 'IPbind: update-failed notice skipped (the app shows update-error.txt): '
+  if (-not $line) { return $false }
+  $ok = $line.EndsWith("$NoticeText$path.")
+  if (-not $ok) { L "  skip line: $line" }
+  return $ok
+}
+# R1: the restore-failed notice names the saved copy.
+function Test-RestoreFailedNotice([string]$path) {
+  $line = Get-LogLine $path 'IPbind: restore-failed notice (test switch, not shown): '
+  if (-not $line) { return $false }
+  $want = "IPbind couldn${Apos}t install the update and couldn${Apos}t put the previous version back. A copy is saved at $Backup. Reinstall IPbind from ipbind.com."
+  $ok = $line.EndsWith($want)
+  if (-not $ok) { L "  restore-failed line: $line" }
+  return $ok
+}
+# R1: start Setup, and as soon as it has finished writing the backup (same size
+# as the exe and no longer open by Setup), hold it exclusively until Setup exits
+# so the restore copy cannot read it.
+function Run-SetupLockingBackup([string]$name, [long]$exeSize) {
+  $setupLog = Join-Path $Work "$name.log"
+  $argLine = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /IPBINDTESTNOTICELOG /TASKS=`"autoupdatecheck`" /DIR=`"$InstallDir`" /LOG=`"$setupLog`""
+  L "setup ($name, locking the backup once written): $argLine"
+  $p = Start-Process -FilePath $Installer -ArgumentList $argLine -PassThru
+  $null = $p.Handle
+  $lock = $null
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  try {
+    while (-not $p.HasExited) {
+      if ($sw.Elapsed.TotalSeconds -gt 180) { L "setup ($name) still running after 180s"; Stop-Process -Id $p.Id -Force; throw "setup $name hung" }
+      if (-not $lock -and (Test-Path -LiteralPath $Backup) -and (Get-Item -LiteralPath $Backup -Force).Length -eq $exeSize) {
+        try { $lock = [IO.File]::Open($Backup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None); L "holding exclusive lock on $Backup after Setup wrote it" } catch { $lock = $null }
+      }
+      Start-Sleep -Milliseconds 50
+    }
+    $p.WaitForExit()
+  } finally {
+    if ($lock) { $lock.Dispose(); L 'released the backup lock' }
+  }
+  return @{ Code = $p.ExitCode; Log = $setupLog; Locked = [bool]$lock }
 }
 function Show-SetupLog([string]$path) {
   if (-not (Test-Path $path)) { L "  (no setup log at $path)"; return }
@@ -169,7 +240,8 @@ try {
     L "=== case $case ==="
     if (-not (Test-Path $Exe)) { L 'exe missing before this case; re-installing'; $null = Run-Setup "reinstall-$case"; $marked = Add-ExeMarker }
     $staleSha = $null
-    if ($case -eq 'restore') { Set-Fault }
+    if ($case -eq 'restore-fail' -and (Test-Path -LiteralPath $Backup)) { Remove-Item -LiteralPath $Backup -Force; L 'removed a leftover backup before restore-fail' }
+    if ($case -eq 'restore' -or $case -eq 'app-shows' -or $case -eq 'restore-fail') { Set-Fault }
     if ($case -eq 'stale-clean' -or $case -eq 'stale-abort') { $staleSha = New-StaleBackup }
     if ($case -eq 'stale-abort' -or $case -eq 'backup-fail') {
       if ((Sha $Exe) -eq $shipped) { $marked = Add-ExeMarker }
@@ -180,6 +252,8 @@ try {
     }
     try {
       if ($case -eq 'stale-abort') { $r = Run-Setup "upgrade-$case" '/IPBINDTESTABORTBEFOREINSTALL' }
+      elseif ($case -eq 'app-shows') { $r = Run-Setup "upgrade-$case" '/IPBINDAPPSHOWSUPDATEERROR' }
+      elseif ($case -eq 'restore-fail') { $r = Run-SetupLockingBackup "upgrade-$case" (Get-Item -LiteralPath $Exe -Force).Length }
       else { $r = Run-Setup "upgrade-$case" }
     } finally {
       if ($backupLock) { $backupLock.Dispose(); $backupLock = $null; L 'released the backup lock' }
@@ -195,12 +269,30 @@ try {
       Check ($present -and (Sha $Exe) -eq $marked) 'restore: the exe has the marked pre-upgrade bytes (M2)'
       Check ($present -and (Sha $Exe) -ne $shipped) 'restore: the exe is not the shipped (unmarked) bytes'
       Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'IPbind: restored the previous' -Quiet)) 'restore: setup log says it restored the previous exe'
+      Check (Test-Notice $r.Log) 'restore: setup log has the update-failed notice (RC item 3)'
+      Check (-not (Get-LogLine $r.Log 'notice skipped')) 'restore: no skip line without /IPBINDAPPSHOWSUPDATEERROR (old helpers still get the notice)'
+    } elseif ($case -eq 'app-shows') {
+      Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'code 5' -Quiet)) 'app-shows: the forced replace failure (code 5) happened'
+      Check ($r.Code -ne 0) "app-shows: setup exits non-zero after the failed replace (got $($r.Code))"
+      Check ($present -and (Sha $Exe) -eq $marked) 'app-shows: the exe has the marked pre-upgrade bytes'
+      Check (-not (Get-LogLine $r.Log 'IPbind: update-failed notice (test switch, not shown): ')) 'app-shows: the installer does not give its notice when the app will show it (R3)'
+      Check (-not (Get-LogLine $r.Log 'IPbind: showing the update-failed notice')) 'app-shows: no notice MsgBox (R3)'
+      Check (Test-NoticeSkipped $r.Log) 'app-shows: setup log says the notice was skipped, with its text (R3)'
+    } elseif ($case -eq 'restore-fail') {
+      Check $r.Locked 'restore-fail: the backup was locked after Setup wrote it'
+      Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'code 5' -Quiet)) 'restore-fail: the forced replace failure (code 5) happened'
+      Check ($r.Code -ne 0) "restore-fail: setup exits non-zero (got $($r.Code))"
+      Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'IPbind: could not restore the previous exe' -Quiet)) 'restore-fail: setup log says it could not restore'
+      Check ((Test-Path -LiteralPath $Backup) -and (Sha $Backup) -eq $marked) 'restore-fail: the backup still holds the marked bytes'
+      Check (Test-RestoreFailedNotice $r.Log) 'restore-fail: setup log has the restore-failed notice with the backup path (R1)'
+      Check (-not (Get-LogLine $r.Log 'IPbind: update-failed notice (test switch')) 'restore-fail: no "current version was kept" notice when it was not kept'
     } elseif ($case -eq 'clean') {
       Check ($r.Code -eq 0) "clean: upgrade exits 0 (got $($r.Code))"
       Check $present 'clean: exe present'
       Check ($present -and (Sha $Exe) -eq $shipped) 'clean: the exe is the shipped bytes (marker replaced)'
       Check (-not (Test-Path $Backup)) 'clean: no backup file left after a successful upgrade'
       Check ((Test-Path $r.Log) -and (Select-String -Path $r.Log -Pattern 'IPbind: backed up' -Quiet)) 'clean: setup log shows the backup was made'
+      Check ((Test-Path $r.Log) -and -not (Select-String -Path $r.Log -SimpleMatch 'IPbind: update-failed notice' -Quiet)) 'clean: no update-failed notice after a successful upgrade'
     } elseif ($case -eq 'stale-clean') {
       Check ($r.Code -eq 0) "stale-clean: upgrade exits 0 (got $($r.Code))"
       Check $present 'stale-clean: exe present'
@@ -218,6 +310,7 @@ try {
       Check $present 'backup-fail: exe present'
       Check ($present -and (Sha $Exe) -eq $marked) 'backup-fail: the marked exe is still in place (M1, no replace)'
       Check ((Test-Path $r.Log) -and -not (Select-String -Path $r.Log -Pattern 'Installation process succeeded' -Quiet)) 'backup-fail: the install did not succeed'
+      Check (Test-Notice $r.Log) 'backup-fail: setup log has the update-failed notice (RC item 3)'
     } else { throw "unknown case $case" }
   }
 } finally {

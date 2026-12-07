@@ -729,6 +729,74 @@ begin
   Log('IPbind: could not back up ' + UpdExe + '; aborting so the existing exe is left in place');
 end;
 
+{ 2.3.165 (RC pass list item 3): the user must be told why an update failed.
+  During an in-app update from 148, 163b or 164b, the OLD version's helper runs this
+  installer and relaunches the old app, which does not read update-error.txt, so only
+  this installer can tell them. Plain MsgBox, not SuppressibleMsgBox, so it still
+  shows under the helper's /VERYSILENT /SUPPRESSMSGBOXES. Every helper (148, 163b,
+  164b) waits for Setup with no timeout, so the box can stay up until the user clicks OK.
+  Only for silent runs (R2): an interactive Setup already shows its own error page.
+  /IPBINDAPPSHOWSUPDATEERROR (R3): passed by the 2.3.165+ helper, whose app shows
+  update-error.txt itself, so the installer skips its box (and logs that it did).
+  /IPBINDTESTNOTICELOG (test only, explicit switch) logs the text instead of showing it.
+  The curly apostrophe is written as the char code $2019 (Unicode Inno), which keeps
+  this file plain ASCII. }
+function UpdateFailedNoticeText: String;
+var
+  LogPath: String;
+begin
+  LogPath := ExpandConstant('{log}');
+  if LogPath = '' then
+    LogPath := 'the Setup log in your Temp folder';
+  Result := 'IPbind couldn' + #$2019 + 't install the update, so your current version was kept. ' +
+    'Another program, often antivirus, may have blocked the file. Details: ' + LogPath + '.';
+end;
+
+procedure ShowUpdateFailedNotice;
+var
+  Notice: String;
+begin
+  if not WizardSilent then
+  begin
+    Log('IPbind: update-failed notice not shown (interactive Setup shows its own error)');
+    Exit;
+  end;
+  Notice := UpdateFailedNoticeText;
+  if CmdLineParamExists('/IPBINDAPPSHOWSUPDATEERROR') then
+    Log('IPbind: update-failed notice skipped (the app shows update-error.txt): ' + Notice)
+  else if CmdLineParamExists('/IPBINDTESTNOTICELOG') then
+    Log('IPbind: update-failed notice (test switch, not shown): ' + Notice)
+  else
+  begin
+    Log('IPbind: showing the update-failed notice: ' + Notice);
+    MsgBox(Notice, mbError, MB_OK);
+  end;
+end;
+
+{ R1: the restore itself failed, so there is no working exe and no app to show
+  update-error.txt. Always shown (silent or not, with or without
+  /IPBINDAPPSHOWSUPDATEERROR); only the test switch turns it into a log line. }
+function RestoreFailedNoticeText: String;
+begin
+  Result := 'IPbind couldn' + #$2019 + 't install the update and couldn' + #$2019 +
+    't put the previous version back. A copy is saved at ' + UpdBackup +
+    '. Reinstall IPbind from ipbind.com.';
+end;
+
+procedure ShowRestoreFailedNotice;
+var
+  Notice: String;
+begin
+  Notice := RestoreFailedNoticeText;
+  if CmdLineParamExists('/IPBINDTESTNOTICELOG') then
+    Log('IPbind: restore-failed notice (test switch, not shown): ' + Notice)
+  else
+  begin
+    Log('IPbind: showing the restore-failed notice: ' + Notice);
+    MsgBox(Notice, mbCriticalError, MB_OK);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
@@ -744,7 +812,10 @@ begin
     Exit;
   end;
   if not TryBackupExistingExe then
+  begin
     Result := 'IPbind could not back up the existing app and will not replace it.';
+    ShowUpdateFailedNotice;
+  end;
 end;
 
 procedure DeinitializeSetup;
@@ -781,9 +852,13 @@ begin
     Log('IPbind: restored the previous exe from ' + UpdBackup);
     if not DeleteFile(UpdBackup) then
       Log('IPbind: could not delete ' + UpdBackup);
+    ShowUpdateFailedNotice;
   end
   else
+  begin
     Log('IPbind: could not restore the previous exe; it is kept at ' + UpdBackup);
+    ShowRestoreFailedNotice;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
