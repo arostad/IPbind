@@ -2245,6 +2245,10 @@ namespace IPbind
             // arguments are unchanged.
             if (BuildInfo.IsBeta)
                 setup.Arguments += " /IPBINDHELPERRELAUNCHES";
+            // 2.3.165 (RC item 3, R3): this app shows update-error.txt itself when
+            // it restarts, so the installer skips its own update-failed notice.
+            // Helpers before 2.3.165 do not pass this and still get the notice.
+            setup.Arguments += " /IPBINDAPPSHOWSUPDATEERROR";
             setup.UseShellExecute = false;
             setup.CreateNoWindow = true;
             using (Process process = Process.Start(setup))
