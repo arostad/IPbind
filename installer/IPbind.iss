@@ -729,18 +729,30 @@ begin
   Log('IPbind: could not back up ' + UpdExe + '; aborting so the existing exe is left in place');
 end;
 
+{ 2.3.166: MessageBoxW can be topmost; Inno's MsgBox cannot.
+  Flags: MB_OK (0) or MB_ICONERROR ($10) or MB_SYSTEMMODAL ($1000) or
+  MB_SETFOREGROUND ($10000) or MB_TOPMOST ($40000) = $51010.
+  hWnd 0: do not parent to the hidden /VERYSILENT wizard. }
+function MessageBoxW(hWnd: HWND; lpText, lpCaption: String; uType: LongWord): Integer;
+  external 'MessageBoxW@user32.dll stdcall';
+
 { 2.3.165 (RC pass list item 3): the user must be told why an update failed.
   During an in-app update from 148, 163b or 164b, the OLD version's helper runs this
   installer and relaunches the old app, which does not read update-error.txt, so only
-  this installer can tell them. Plain MsgBox, not SuppressibleMsgBox, so it still
-  shows under the helper's /VERYSILENT /SUPPRESSMSGBOXES. Every helper (148, 163b,
-  164b) waits for Setup with no timeout, so the box can stay up until the user clicks OK.
+  this installer can tell them. Not SuppressibleMsgBox, so it still shows under the
+  helper's /VERYSILENT /SUPPRESSMSGBOXES. Every helper (148, 163b, 164b) waits for
+  Setup with no timeout, so the box can stay up until the user clicks OK.
   Only for silent runs (R2): an interactive Setup already shows its own error page.
   /IPBINDAPPSHOWSUPDATEERROR (R3): passed by the 2.3.165+ helper, whose app shows
   update-error.txt itself, so the installer skips its box (and logs that it did).
   /IPBINDTESTNOTICELOG (test only, explicit switch) logs the text instead of showing it.
   The curly apostrophe is written as the char code $2019 (Unicode Inno), which keeps
-  this file plain ASCII. }
+  this file plain ASCII.
+  2.3.166: Inno MsgBox cannot be made topmost, so the box is shown with user32
+  MessageBoxW and MB_OK or MB_ICONERROR or MB_SYSTEMMODAL ($1000) or
+  MB_SETFOREGROUND ($10000) or MB_TOPMOST ($40000). Owner is 0: the in-app
+  updater runs /VERYSILENT, and a MessageBox parented to the hidden wizard can
+  itself stay hidden or behind another window. }
 function UpdateFailedNoticeText: String;
 var
   LogPath: String;
@@ -769,7 +781,7 @@ begin
   else
   begin
     Log('IPbind: showing the update-failed notice: ' + Notice);
-    MsgBox(Notice, mbError, MB_OK);
+    MessageBoxW(0, Notice, '{#AppTitle}', $51010);
   end;
 end;
 
@@ -793,7 +805,7 @@ begin
   else
   begin
     Log('IPbind: showing the restore-failed notice: ' + Notice);
-    MsgBox(Notice, mbCriticalError, MB_OK);
+    MessageBoxW(0, Notice, '{#AppTitle}', $51010);
   end;
 end;
 
