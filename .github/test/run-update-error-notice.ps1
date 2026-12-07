@@ -8,13 +8,15 @@
 #   - a second launch shows no notice (once only).
 # The settings folder must already have dhcp-reminder-dismissed.txt (the UI suite
 # prepare step writes it), so the Return-to-DHCP reminder does not come first.
-# Run elevated (the app is elevated; UIPI blocks clicks from a lower level).
+# Must run elevated (the app is elevated; UIPI blocks clicks from a lower level).
+# Not elevated is a FAIL (exit 2), never a skip.
 param(
   [Parameter(Mandatory = $true)][string]$ExePath,
   [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
 $env:IPBIND_SKIP_UPDATE_PING = '1'
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Host 'FAIL: setup: not elevated; this test must run elevated (it never skips)'; Write-Host 'UPDATE-ERROR NOTICE: FAIL (not elevated)'; exit 2 }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices;

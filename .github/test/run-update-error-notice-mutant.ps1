@@ -3,13 +3,14 @@
 # ShowUpdateFailedNoticeIfNeeded call at startup), with the real Build-Exe.ps1
 # in a scratch copy, and requires the notice test to FAIL on it with the
 # "dialog appeared" check. Throws if the mutation anchor is missing or the mutant
-# is byte-identical to the real exe. Run elevated from the repo root.
+# is byte-identical to the real exe. Run elevated; the repo root is found from
+# this script's folder, so the current folder does not matter.
 param(
   [Parameter(Mandatory = $true)][string]$RealExe,
   [ValidateSet('prod', 'beta')][string]$Channel = 'beta'
 )
 $ErrorActionPreference = 'Stop'
-$root = (Get-Location).Path
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $PSScriptRoot 'TestScratch.ps1')
 $work = New-IPbindScratchDir -Name 'notice-mutant'
 foreach ($f in 'Build-Exe.ps1', 'app.manifest', 'app.ico', 'app-beta.ico') { Copy-Item (Join-Path $root $f) $work }

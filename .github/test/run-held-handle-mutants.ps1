@@ -8,6 +8,9 @@
 #     cancel before ssInstall (stale-abort check).
 #   no-notice (2.3.165, RC item 3): the update-failed notice is never shown or
 #     logged, so the restore case's notice check must fail.
+#   no-restore-fail-notice (R1): the restore-failed notice is never given.
+#   app-switch-ignored (R3): /IPBINDAPPSHOWSUPDATEERROR is ignored, so the
+#     installer still gives its notice when the app will show it.
 # Throws if a mutation anchor is missing, so a refactor of the .iss cannot turn
 # a mutant into a silent no-op. Run from the repo root.
 param(
@@ -25,6 +28,8 @@ $mutants = [ordered]@{
   'no-restore'            = @{ Find = 'if CopyFile(UpdBackup, UpdExe, False) then'; Replace = 'if False then'; Cases = 'restore'; Fail = 'FAIL: restore: an exe is present after the failed update (C1)' }
   'no-backup'             = @{ Find = 'if not TryBackupExistingExe then'; Replace = 'if False then'; Cases = 'restore'; Fail = 'FAIL: restore: an exe is present after the failed update (C1)' }
   'no-notice'             = @{ Find = '  Notice := UpdateFailedNoticeText;'; Replace = '  Exit;'; Cases = 'restore'; Fail = 'FAIL: restore: setup log has the update-failed notice (RC item 3)' }
+  'no-restore-fail-notice' = @{ Find = '  Notice := RestoreFailedNoticeText;'; Replace = '  Exit;'; Cases = 'restore-fail'; Fail = 'FAIL: restore-fail: setup log has the restore-failed notice with the backup path (R1)' }
+  'app-switch-ignored'    = @{ Find = "if CmdLineParamExists('/IPBINDAPPSHOWSUPDATEERROR') then"; Replace = 'if False then'; Cases = 'app-shows'; Fail = 'FAIL: app-shows: the installer does not give its notice when the app will show it (R3)' }
   'restore-without-flag'  = @{ Find = 'if not UpdBackupMade then'; Replace = 'if False then'; Cases = 'stale-abort'; Fail = 'FAIL: stale-abort: the exe was not replaced by the stale backup' }
 }
 $survivors = @()
