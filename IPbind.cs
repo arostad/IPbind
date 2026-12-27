@@ -2333,7 +2333,17 @@ namespace IPbind
 
             if (!string.IsNullOrEmpty(target) && File.Exists(target))
             {
-                try { StartApplication(target, helperPath); } catch { }
+                // paul blart High (prod PR #81): this runs after a refused update too, and the
+                // helper is elevated, so only restart a target that is itself validly signed by
+                // Andrew Rostad. The unsigned-test escape applies only to an unsigned test build.
+                // A target rejected by CheckHelperArguments is covered as well: an installed or
+                // portable IPbind is signed, and an unsigned target is never started.
+                try
+                {
+                    if (UnsignedTestSkipAllowed() || SignatureProblem(target) == null)
+                        StartApplication(target, helperPath);
+                }
+                catch { }
             }
             return true;
         }
