@@ -94,6 +94,15 @@ function Texts($win) {
 
 Get-Process -ea SilentlyContinue | Where-Object { $_.ProcessName -like '_iu*' -or $_.ProcessName -like 'unins*' -or $_.ProcessName -eq 'IPbind Beta' } | Stop-Process -Force -ea SilentlyContinue
 L "installer: $Installer"
+# 2.3.156 (gilfoyle L1): with IPBIND_SKIP_UPDATE_PING=1 the installer must save
+# update-check.txt as 'manual' (it used to write 'auto' and undo CI's guard).
+# Old fixtures (-AllowClip/-ExpectClip) predate that and are not checked.
+$checkMode = (-not $AllowClip) -and (-not $ExpectClip) -and ($env:IPBIND_SKIP_UPDATE_PING -eq '1')
+$modeFile = Join-Path $env:APPDATA 'IPbind Beta\update-check.txt'
+if ($checkMode) {
+  New-Item -ItemType Directory -Force (Split-Path -Parent $modeFile) | Out-Null
+  Set-Content $modeFile 'set-by-test-before-install'
+}
 Start-Process $Installer
 $wiz = FindWin 'Setup - IPbind Beta*' 30 -Like
 if (-not $wiz) { L 'FAIL wizard window not found'; exit 1 }
@@ -128,6 +137,11 @@ for ($i = 1; $i -le 14; $i++) {
 }
 if (-not $gotTasks) { L 'FAIL never saw the Tasks page' }
 if (-not $gotFinish) { L 'FAIL never saw the Finish page' }
+if ($checkMode) {
+  $mode = if (Test-Path $modeFile) { (Get-Content -Raw $modeFile).Trim() } else { '(missing)' }
+  if ($mode -eq 'manual') { L 'OK installer saved update-check.txt = manual (IPBIND_SKIP_UPDATE_PING=1)' }
+  else { L "FAIL installer saved update-check.txt = '$mode', want 'manual' with IPBIND_SKIP_UPDATE_PING=1" }
+}
 
 # Close the wizard without clicking Finish (that would launch the app).
 # The files are already installed once we reached the Finish page.

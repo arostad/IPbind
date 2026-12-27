@@ -103,7 +103,7 @@ namespace IPbindTest
                     "DefaultIPs must list 10.255.128.98/24 before 10.255.255.98/24");
             }
 
-            string tmp = Path.Combine(Path.GetTempPath(), "ipbind-sort-" + Guid.NewGuid().ToString("N"));
+            string tmp = TestScratch.Create("sort");
             Directory.CreateDirectory(tmp);
             try
             {

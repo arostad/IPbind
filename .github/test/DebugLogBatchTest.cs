@@ -23,7 +23,7 @@ namespace IPbindTest
                 return 1;
             }
 
-            string dir = Path.Combine(Path.GetTempPath(), "ipbind-debuglog-batch-" + Guid.NewGuid().ToString("N"));
+            string dir = TestScratch.Create("debuglog-batch");
             Directory.CreateDirectory(dir);
             try
             {

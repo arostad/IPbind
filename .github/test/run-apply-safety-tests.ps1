@@ -1,5 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+powershell -NoProfile -File (Join-Path $PSScriptRoot 'check-test-scratch.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'test scratch guard failed' }
+# 2.3.159 (gilfoyle N5): the update-test verdict reads a pass as a pass and every real
+# failure marker as a fail.
+powershell -NoProfile -File (Join-Path $PSScriptRoot 'check-update-verdict.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'update verdict check failed' }
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 if (-not (Test-Path .\Version.cs)) {
   powershell -ExecutionPolicy Bypass -File .\Build-Exe.ps1 -Channel beta
@@ -11,7 +17,7 @@ $cargs = @(
   '/main:IPbindTest.ApplySafetyTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\ApplySafetyTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\ApplySafetyTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @cargs
 if ($LASTEXITCODE -ne 0) { throw 'Apply safety test compile failed' }
@@ -23,7 +29,7 @@ $displayArgs = @(
   '/main:IPbindTest.AdapterDisplayTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\AdapterDisplayTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\AdapterDisplayTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @displayArgs
 if ($LASTEXITCODE -ne 0) { throw 'Adapter display test compile failed' }
@@ -36,7 +42,7 @@ $sortArgs = @(
   '/main:IPbindTest.IpListSortTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\IpListSortTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\IpListSortTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @sortArgs
 if ($LASTEXITCODE -ne 0) { throw 'IP list sort test compile failed' }
@@ -49,13 +55,26 @@ $colorArgs = @(
   '/main:IPbindTest.ConsoleColorTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\ConsoleColorTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\ConsoleColorTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @colorArgs
 if ($LASTEXITCODE -ne 0) { throw 'Console color test compile failed' }
 & .\console-color-tests.exe
 if ($LASTEXITCODE -ne 0) { throw 'Console color tests failed' }
 
+# 2.3.163 (security item 9): the update helper only takes updater-made files and only a
+# file validly signed by Andrew Rostad (tampered pending with a matching hash is refused).
+$hhArgs = @(
+  '/nologo', '/warnaserror+', '/target:exe', '/out:update-helper-hardening-tests.exe',
+  '/main:IPbindTest.UpdateHelperHardeningTest',
+  '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
+  '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
+  'IPbind.cs', 'Version.cs', '.github\test\UpdateHelperHardeningTest.cs', '.github\test\TestScratch.cs'
+)
+& $csc @hhArgs
+if ($LASTEXITCODE -ne 0) { throw 'Update helper hardening test compile failed' }
+& .\update-helper-hardening-tests.exe
+if ($LASTEXITCODE -ne 0) { throw 'Update helper hardening tests failed' }
 # Prod-channel compile of the same sources: DebugLog must create no files or folders.
 $prodVer = @'
 using System.Reflection;
@@ -83,7 +102,7 @@ $logArgs = @(
   '/main:IPbindTest.DebugLogTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version-prod-test.cs', '.github\test\DebugLogTest.cs'
+  'IPbind.cs', 'Version-prod-test.cs', '.github\test\DebugLogTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @logArgs
 if ($LASTEXITCODE -ne 0) { throw 'Prod debug-log test compile failed' }
@@ -119,7 +138,7 @@ $logBetaArgs = @(
   '/main:IPbindTest.DebugLogBatchTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version-beta-test.cs', '.github\test\DebugLogBatchTest.cs'
+  'IPbind.cs', 'Version-beta-test.cs', '.github\test\DebugLogBatchTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @logBetaArgs
 if ($LASTEXITCODE -ne 0) { throw 'Beta debug-log batch test compile failed' }
@@ -132,7 +151,7 @@ $upgradeArgs = @(
   '/main:IPbindTest.UpgradeUninstallerTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\UpgradeUninstallerTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\UpgradeUninstallerTest.cs', '.github\test\TestScratch.cs'
 )
 if (-not (Test-Path .\Version.cs)) {
   powershell -ExecutionPolicy Bypass -File .\Build-Exe.ps1
@@ -145,12 +164,71 @@ if ($LASTEXITCODE -ne 0) { throw 'Upgrade-uninstaller unit tests failed' }
 # 2.3.148: title bars use each window's BackColor (active and inactive); the
 # Before you start dialog has its own title; Apply uses exactly the textbox and
 # Keep DHCP removes leftover default-list addresses that no record covers.
-foreach ($t in 'TitleBarTest', 'ApplyListTest') {
+# 2.3.149: remembered adapter survives a USB port change and is never silently swapped.
+# 2.3.161: Apply / Return to DHCP against a fake adapter: the Keep DHCP record always
+# matches what IPbind added, DNS registration is restored, a stale record gives no
+# netsh errors, and the inside-DHCP-network / in-use paths (simulated lease and ARP).
+foreach ($t in 'TitleBarTest', 'ApplyListTest', 'AdapterMemoryTest', 'ApplyRecordTest') {
   $out = "$($t.ToLower())s.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" "/main:IPbindTest.$t" `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
-    IPbind.cs Version.cs ".github\test\$t.cs"
+    IPbind.cs Version.cs ".github\test\$t.cs" .github\test\TestScratch.cs
   if ($LASTEXITCODE -ne 0) { throw "$t compile failed" }
   & ".\$out"
   if ($LASTEXITCODE -ne 0) { throw "$t failed" }
 }
+
+# 2.3.153: the installer-update helper restarts the installed exe of its own
+# channel ("IPbind Beta.exe" for the Beta, "IPbind.exe" for prod).
+foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-prod-test.cs'))) {
+  $out = "relaunch-$($pair[0])-tests.exe"
+  & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.RelaunchTest `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+    IPbind.cs $pair[1] .github\test\RelaunchTest.cs .github\test\TestScratch.cs
+  if ($LASTEXITCODE -ne 0) { throw "RelaunchTest ($($pair[0])) compile failed" }
+  & ".\$out"
+  if ($LASTEXITCODE -ne 0) { throw "RelaunchTest ($($pair[0])) failed" }
+}
+
+# 2.3.154: a failed first-launch uninstaller-refresh download must not crash
+# startup (SetCompatibleTextRenderingDefault ran after the refresh window).
+foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-prod-test.cs'))) {
+  $out = "refresh-crash-$($pair[0])-tests.exe"
+  & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.RefreshCrashTest `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+    IPbind.cs $pair[1] .github\test\RefreshCrashTest.cs .github\test\TestScratch.cs
+  if ($LASTEXITCODE -ne 0) { throw "RefreshCrashTest ($($pair[0])) compile failed" }
+  & ".\$out"
+  if ($LASTEXITCODE -ne 0) { throw "RefreshCrashTest ($($pair[0])) failed" }
+}
+
+# 2.3.156: the first-launch uninstaller refresh obeys update-check.txt ("manual"
+# means no download). 2.3.157: only an HTTP 404 stops retries for a version;
+# transient failures are retried at a later launch (backoff 1 hour), both channels.
+foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-prod-test.cs'))) {
+  $out = "refresh-gate-$($pair[0])-tests.exe"
+  & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.UninstallerRefreshGateTest `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+    IPbind.cs $pair[1] .github\test\UninstallerRefreshGateTest.cs .github\test\TestScratch.cs
+  if ($LASTEXITCODE -ne 0) { throw "UninstallerRefreshGateTest ($($pair[0])) compile failed" }
+  & ".\$out"
+  if ($LASTEXITCODE -ne 0) { throw "UninstallerRefreshGateTest ($($pair[0])) failed" }
+}
+
+# 2.3.155: IPBIND_SKIP_UPDATE_PING=1 makes the update check skip the ping Worker
+# (CI and test launches must not count as usage); unset, it still pings.
+foreach ($pair in @(@('beta', '.\Version-beta-test.cs'), @('prod', '.\Version-prod-test.cs'))) {
+  $out = "update-ping-skip-$($pair[0])-tests.exe"
+  & $csc /nologo /warnaserror+ /target:exe "/out:$out" /main:IPbindTest.UpdatePingSkipTest `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+    IPbind.cs $pair[1] .github\test\UpdatePingSkipTest.cs .github\test\TestScratch.cs
+  if ($LASTEXITCODE -ne 0) { throw "UpdatePingSkipTest ($($pair[0])) compile failed" }
+  & ".\$out"
+  if ($LASTEXITCODE -ne 0) { throw "UpdatePingSkipTest ($($pair[0])) failed" }
+}
+
+# 2.3.163 (security item 8): netsh and ipconfig only by full System32 path.
+$srcText = Get-Content -Raw .\IPbind.cs
+$bare = [regex]::Matches($srcText, '(RunProc|ProcessStartInfo|Process\.Start)\(\s*"(netsh|ipconfig)(\.exe)?"')
+if ($bare.Count -gt 0) { throw "IPbind.cs starts netsh/ipconfig by bare name: $(($bare | ForEach-Object { $_.Value }) -join ', ')" }
+Write-Host 'PASS netsh/ipconfig are started by full System32 path'

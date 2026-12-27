@@ -43,7 +43,8 @@ $glued = @('clickthe','inthe','tothe','forthe','andthe','fromthe','withthe','ont
 $files = @(
   @{ rel = 'IPbind.cs'; literals = $true },
   @{ rel = 'installer\IPbind.iss'; literals = $true },
-  @{ rel = 'installer\privacy.txt'; literals = $false }
+  @{ rel = 'installer\privacy.txt'; literals = $false },
+  @{ rel = 'installer\privacy-beta.txt'; literals = $false }
 )
 foreach ($f in $files) {
   $path = Join-Path $root $f.rel

@@ -1,0 +1,3 @@
+InfoBeforeFile=privacy.txt
+WizardInfoBefore=IPbind privacy
+InfoBeforeLabel=Please read how IPbind uses the network before continuing.

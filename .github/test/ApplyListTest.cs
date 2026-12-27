@@ -67,7 +67,7 @@ namespace IPbindTest
         [STAThread]
         static int Main()
         {
-            string dir = Path.Combine(Path.GetTempPath(), "ipbind-applylist-" + Guid.NewGuid().ToString("N"));
+            string dir = TestScratch.Create("applylist");
             Directory.CreateDirectory(dir);
             try
             {

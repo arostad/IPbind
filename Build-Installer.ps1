@@ -23,7 +23,10 @@ param(
     [string]$Channel = 'prod',
     # Inno sign tool command (use $f for the file, $q for a quote). When set,
     # the uninstaller and setup are signed during compile. Release job only.
-    [string]$SignToolCommand
+    [string]$SignToolCommand,
+    # Test only (.github/test/build-installer-mutant.ps1): compile this .iss
+    # instead of installer\IPbind.iss. It must sit in the installer folder.
+    [string]$IssFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,6 +84,9 @@ if ([string]::IsNullOrWhiteSpace($IsccPath) -or
 }
 $resolvedIscc = (Resolve-Path -LiteralPath $IsccPath).Path
 $installerScript = Join-Path $root 'installer\IPbind.iss'
+if (-not [string]::IsNullOrWhiteSpace($IssFile)) {
+    $installerScript = (Resolve-Path -LiteralPath $IssFile).Path
+}
 
 Write-Host "Packaging IPbind $displayVersion with $resolvedIscc ..." -ForegroundColor Cyan
 $isccArgs = @(

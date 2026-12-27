@@ -43,7 +43,7 @@ $testArgs = @(
   '/main:IPbindTest.DisplayVersionTest',
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
   '/r:System.Net.Http.dll', '/r:System.Windows.Forms.dll',
-  'IPbind.cs', 'Version.cs', '.github\test\DisplayVersionTest.cs'
+  'IPbind.cs', 'Version.cs', '.github\test\DisplayVersionTest.cs', '.github\test\TestScratch.cs'
 )
 & $csc @testArgs
 if ($LASTEXITCODE -ne 0) {
