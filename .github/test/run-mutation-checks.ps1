@@ -300,9 +300,9 @@ if (-not $SkipGuard) {
     }
   }
   Guard-Case 'control (no mutation)' $src $null $true
-  Guard-Case 'About adds state to prod line' (Mutate $src 'It counts only the country the request came from' 'It counts only the country and state the request came from' 'about-state') $null $false
-  Guard-Case 'prod About uses the Beta line' (Mutate $src 'return PrivacyLine1 + "\r\n" + (isBeta ? PrivacyLine2Beta : PrivacyLine2);' 'return PrivacyLine1 + "\r\n" + PrivacyLine2Beta;' 'about-beta') $null $false
-  Guard-Case 'privacy.txt mentions province' $src { param($d) $p = Join-Path $d 'installer\privacy.txt'; [IO.File]::WriteAllText($p, ([IO.File]::ReadAllText($p) -replace 'keeps only the country\.', 'keeps only the country and province.')) } $false
+  Guard-Case 'About drops region from prod line' (Mutate $src 'It counts only the country and region the request came from' 'It counts only the country the request came from' 'about-drops-region') $null $false
+  Guard-Case 'prod About line names IPbind Beta' (Mutate $src 'const string PrivacyLine2 = "It counts only the country and region' 'const string PrivacyLine2 = "IPbind Beta counts only the country and region' 'about-beta') $null $false
+  Guard-Case 'privacy.txt drops region' $src { param($d) $p = Join-Path $d 'installer\privacy.txt'; [IO.File]::WriteAllText($p, ([IO.File]::ReadAllText($p) -replace 'keeps only the country and region\.', 'keeps only the country.')) } $false
   Guard-Case 'privacy.txt one word changed' $src { param($d) $p = Join-Path $d 'installer\privacy.txt'; [IO.File]::WriteAllText($p, ([IO.File]::ReadAllText($p) -replace 'rough usage', 'usage')) } $false
   Guard-Case 'prod installer shows privacy-beta.txt' $src { param($d) $p = Join-Path $d 'installer\IPbind.iss'; $t = [IO.File]::ReadAllText($p); [IO.File]::WriteAllText($p, ($t -replace '(?m)^InfoBeforeFile=privacy\.txt', 'InfoBeforeFile=privacy-beta.txt')) } $false
 }

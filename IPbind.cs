@@ -1280,7 +1280,7 @@ namespace IPbind
         const string VersionUrl = ReleaseBaseUrl + "version.txt";
         // 2.3.153 Beta: beta/version.txt carries the b ("2.3.153b") and only the
         // b-named installer is published. Prod's version.txt stays numeric.
-        // Beta's privacy ping (country + state/province); prod never calls it.
+        // Beta's privacy ping (country + region); prod never calls it.
         const string BetaWorkerVersionUrl =
             "https://ipbind-beta-update-pings.dataspike.workers.dev/version.txt";
         const string ExeUrl = ReleaseBaseUrl + "IPbind.exe";
@@ -1362,8 +1362,8 @@ namespace IPbind
             return TryReadVersion(VersionUrl, out remoteText, out remote, out error);
         }
 
-        // The privacy ping Worker for this channel (prod: country; Beta since
-        // 2.3.153: country + state/province). GitHub is the fallback.
+        // The privacy ping Worker for this channel (Beta since 2.3.153 and prod
+        // since 2.3.166: country + region). GitHub is the fallback.
         public static string PingVersionUrl
         {
             get { return BuildInfo.IsBeta ? BetaWorkerVersionUrl : WorkerVersionUrl; }
@@ -4365,16 +4365,16 @@ namespace IPbind
         UpdateInfo availableUpdate;
 
         // PROD WORDING IS BASELINE-LOCKED: PrivacyLine1 + "\r\n" + PrivacyLine2 must
-        // stay exactly as in prod 2.3.148 (.github/test/prod-privacy-baseline/
+        // stay exactly as in the locked baseline (.github/test/prod-privacy-baseline/
         // about.txt). build.yml's "Prod privacy guard" fails a prod build that
-        // differs or mentions state/province/region. Beta-only wording lives in
-        // PrivacyLine2Beta and is used only when isBeta is true.
+        // differs. Since prod 2.3.166 the prod Worker counts country and
+        // region, so PrivacyLine2 names both, the same as PrivacyLine2Beta.
         const string PrivacyLine1 = "Each update check sends one anonymous request to the IPbind update server.";
-        const string PrivacyLine2 = "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
-        // 2.3.156 Beta only: one paragraph that names country and state/province
-        // from the start (the Beta Worker keeps both). Replaces 2.3.153's
+        const string PrivacyLine2 = "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
+        // 2.3.156 Beta: one paragraph that names country and region
+        // from the start (the Beta Worker keeps both). Prod uses the same words since 2.3.166. Replaces 2.3.153's
         // separate "The Beta also counts..." sentence.
-        public const string PrivacyLine2Beta = "It counts only the country and state or province the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
+        public const string PrivacyLine2Beta = "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
         public const string ResetPopupsCaption = "Reset dismissed warning popups";
         public const string ResetPopupsDone = "Warning popups will show again.";
 

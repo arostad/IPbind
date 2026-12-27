@@ -159,10 +159,11 @@ jobs:
           $hash = (Get-FileHash -Path ".\dist\$installer" -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -Path ".\dist\$installer.sha256" -Value "$hash  $installer" -NoNewline
 
-      # 2.3.156: prod privacy wording is baseline-locked and country-only. Fails
+      # 2.3.156: prod privacy wording is baseline-locked. Since prod 2.3.166 it
+      # names country and region (the prod Worker counts both). Fails
       # if the prod exe's About note or embedded privacy text, or the prod
       # installer privacy page, differs from .github/test/prod-privacy-baseline
-      # or mentions state/province/region.
+      # or does not match it.
       - name: Test scratch path guard
         shell: pwsh
         run: |

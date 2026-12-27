@@ -128,7 +128,7 @@ if (Test-Path $ico) { $cscArgs = @("/win32icon:$ico", "/resource:$ico,IPbind.app
 else { Write-Warning 'app.ico not found in this folder - the exe (and its window/taskbar icon) will use the default icon.' }
 # Embedded so About's consent dialog shows exactly the installer's privacy page.
 # 2.3.153: the Beta has its own privacy page (its own ping Worker, which also
-# counts the state or province). Prod keeps installer\privacy.txt.
+# counts the region). Prod keeps installer\privacy.txt.
 $privacy = Join-Path $here ($(if ($Channel -eq 'beta') { 'installer\privacy-beta.txt' } else { 'installer\privacy.txt' }))
 if (-not (Test-Path $privacy)) { Write-Error "Missing $privacy"; return }
 $cscArgs = @("/resource:$privacy,IPbind.privacy.txt") + $cscArgs
