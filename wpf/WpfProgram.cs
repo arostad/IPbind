@@ -28,11 +28,12 @@ namespace IPbind.Wpf
                 }
 
                 INetworkService net = useFake ? (INetworkService)new FakeNetworkService(true) : new RealNetworkService();
+                ISettingsAppService settingsSvc = useFake ? (ISettingsAppService)new FakeSettingsAppService(true) : new RealSettingsAppService();
                 MainWindowViewModel vm = new MainWindowViewModel(net);
                 vm.Initialize();
 
                 Application app = new Application();
-                MainWindow win = new MainWindow(vm, theme);
+                MainWindow win = new MainWindow(vm, settingsSvc, theme);
                 app.Run(win);
             }
             catch (Exception ex)

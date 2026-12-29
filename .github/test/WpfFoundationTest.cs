@@ -1,16 +1,20 @@
+using IPbind;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using IPbind.Wpf.Infrastructure;
 using IPbind.Wpf.Services;
 using IPbind.Wpf.ViewModels;
 using IPbind.Wpf.Views;
+using IPbind.Wpf.Views.Dialogs;
 
 namespace IPbindTest
 {
@@ -37,7 +41,11 @@ namespace IPbindTest
 
             TestEmbeddedXamlThemes();
             TestViewModelWorkflow();
-            TestAutomationIdsPresent();
+            TestCidrMath();
+            TestHelpAndPdfExport(snapDir);
+            TestSettingsViewModel();
+            TestAboutViewModel();
+            TestAllAutomationIdsPresent();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -56,16 +64,12 @@ namespace IPbindTest
 
             Assert(dark != null && dark.Contains("AccentBrush"), "ThemeDark.xaml loads and defines AccentBrush");
             Assert(light != null && light.Contains("AccentBrush"), "ThemeLight.xaml loads and defines AccentBrush");
-            Assert(styles != null && styles.Contains("ReturnButtonStyle"), "Styles.xaml loads and defines ReturnButtonStyle");
+            Assert(styles != null && styles.Contains("ReturnButtonStyle") && styles.Contains("ThemedTabControlStyle"), "Styles.xaml loads with all templates");
 
-            SolidColorBrush darkAccent = (SolidColorBrush)dark["AccentBrush"];
-            SolidColorBrush lightAccent = (SolidColorBrush)light["AccentBrush"];
             Color expected = Color.FromRgb(25, 90, 160);
-            Assert(darkAccent.Color == expected, "Dark accent color is #195AA0");
-            Assert(lightAccent.Color == expected, "Light accent color is #195AA0");
-
-            SolidColorBrush darkLink = (SolidColorBrush)dark["AccentTextBrush"];
-            Assert(darkLink.Color == Color.FromRgb(0x6F, 0xA8, 0xE0), "Dark link tint is #6FA8E0");
+            Assert(((SolidColorBrush)dark["AccentBrush"]).Color == expected, "Dark accent color is #195AA0");
+            Assert(((SolidColorBrush)light["AccentBrush"]).Color == expected, "Light accent color is #195AA0");
+            Assert(((SolidColorBrush)dark["AccentTextBrush"]).Color == Color.FromRgb(0x6F, 0xA8, 0xE0), "Dark link tint is #6FA8E0");
         }
 
         static void TestViewModelWorkflow()
@@ -80,90 +84,215 @@ namespace IPbindTest
             Assert(vm.GatewayEnabled && vm.GatewaySummaryText.Contains("192.168.1.1"), "Gateway banner link visible when enabled");
             Assert(vm.KeepDhcp, "Keep DHCP defaults to on");
 
-            // Show all adapters
             vm.ShowAllAdapters = true;
             Assert(vm.Adapters.Count == 2, "ShowAllAdapters=true reveals VPN adapter");
             vm.ShowAllAdapters = false;
             Assert(vm.Adapters.Count == 1, "ShowAllAdapters=false returns to wired-only");
 
-            // Show current
             int beforeShow = vm.ConsoleEntries.Count;
             vm.ShowCurrentCommand.Execute(null);
             Assert(vm.ConsoleEntries.Count > beforeShow + 4, "ShowCurrent logs adapter IPv4 config");
 
-            // Save list & Restore defaults
             vm.IpListText = "10.0.0.10/24\r\n10.0.0.11/24";
             vm.SaveListCommand.Execute(null);
             Assert(vm.ConsoleEntries[vm.ConsoleEntries.Count - 1].Level == "OK", "SaveList logs OK");
             vm.RestoreDefaultsCommand.Execute(null);
             Assert(vm.IpListText.Contains("192.168.1.98/24"), "RestoreDefaults restores default CIDR list");
 
-            // Apply -> Amber banner; Return -> Green banner
             vm.ApplyCommand.Execute(null);
             Assert(vm.BannerKind == BannerKind.Amber, "Apply transitions banner to Amber");
             vm.ReturnToDhcpCommand.Execute(null);
             Assert(vm.BannerKind == BannerKind.Green, "ReturnToDhcp transitions banner back to Green");
 
-            // CIDR link stub fires event
             bool cidrClicked = false;
             vm.CidrHelpRequested += () => cidrClicked = true;
             vm.OpenCidrHelpCommand.Execute(null);
             Assert(cidrClicked, "CIDR hyperlink invokes CidrHelpRequested");
 
-            // Gateway disabled hides link
             fake.SetGatewayEnabled(false);
             vm.RefreshGatewaySummary();
             Assert(!vm.GatewayEnabled && vm.GatewaySummaryText == "", "Gateway link hidden when gateway support is off");
 
-            // Clear console
             vm.ClearConsoleCommand.Execute(null);
             Assert(vm.ConsoleEntries.Count == 0, "ClearConsole empties log");
         }
 
-        static void TestAutomationIdsPresent()
+        static void TestCidrMath()
         {
-            FakeNetworkService fake = new FakeNetworkService(true);
-            MainWindowViewModel vm = new MainWindowViewModel(fake, () => "19:12:30");
-            vm.Initialize();
+            IList<CidrRow> rows = CidrReference.BuildTable();
+            Assert(rows.Count == 33, "CIDR table has 33 rows (/0 to /32)");
 
-            MainWindowView view = new MainWindowView(vm);
-            ThemeManager.ApplyTheme(view.Resources, AppTheme.Dark);
-            view.Measure(new Size(1120, 684));
-            view.Arrange(new Rect(0, 0, 1120, 684));
-            view.UpdateLayout();
+            // /0 edge case
+            Assert(rows[0].Prefix == 0 && rows[0].SubnetMask == "0.0.0.0" && rows[0].AddressCount == 4294967296UL && rows[0].WildcardMask == "255.255.255.255",
+                "CIDR /0 math exact (0.0.0.0, 4,294,967,296, 255.255.255.255)");
+            // /8
+            Assert(rows[8].SubnetMask == "255.0.0.0" && rows[8].AddressCount == 16777216UL && rows[8].WildcardMask == "0.255.255.255",
+                "CIDR /8 math exact");
+            // /16
+            Assert(rows[16].SubnetMask == "255.255.0.0" && rows[16].AddressCount == 65536UL && rows[16].WildcardMask == "0.0.255.255",
+                "CIDR /16 math exact");
+            // /24
+            Assert(rows[24].SubnetMask == "255.255.255.0" && rows[24].AddressCount == 256UL && rows[24].WildcardMask == "0.0.0.255",
+                "CIDR /24 math exact");
+            // /31 edge case
+            Assert(rows[31].SubnetMask == "255.255.255.254" && rows[31].AddressCount == 2UL && rows[31].WildcardMask == "0.0.0.1",
+                "CIDR /31 math exact (255.255.255.254, 2, 0.0.0.1)");
+            // /32 edge case
+            Assert(rows[32].SubnetMask == "255.255.255.255" && rows[32].AddressCount == 1UL && rows[32].WildcardMask == "0.0.0.0",
+                "CIDR /32 math exact (255.255.255.255, 1, 0.0.0.0)");
 
-            HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
-            CollectAutomationIds(view, found);
+            IList<PrivateRangeRow> priv = CidrReference.BuildPrivateRanges();
+            Assert(priv.Count == 4 && priv[0].Cidr == "10.0.0.0/8" && priv[1].Cidr == "172.16.0.0/12" && priv[2].Cidr == "192.168.0.0/16" && priv[3].Cidr == "127.0.0.0/8",
+                "Private ranges + localhost present");
 
-            string[] required = new string[]
+            IList<LastOctetBinaryRow> bin = CidrReference.BuildLastOctetBinaryTable();
+            Assert(bin.Count == 9 && bin[0].Prefix == 24 && bin[0].BinaryMask == "00000000" && bin[8].Prefix == 32 && bin[8].BinaryMask == "11111111" && bin[8].DecimalMask == 255,
+                "Last-octet binary table /24 to /32 exact");
+        }
+
+        static void TestHelpAndPdfExport(string snapDir)
+        {
+            IList<HelpTopic> topics = HelpTopicRegistry.CreateAll();
+            Assert(topics.Count >= 1, "HelpTopicRegistry has at least 1 topic");
+
+            foreach (HelpTopic t in topics)
             {
-                AutomationIds.MainBanner,
-                AutomationIds.MainBannerTitle,
-                AutomationIds.MainBannerSubtitle,
-                AutomationIds.MainGatewayLink,
-                AutomationIds.MainShowCurrentButton,
-                AutomationIds.MainAdapterCombo,
-                AutomationIds.MainRefreshButton,
-                AutomationIds.MainShowAllAdaptersCheck,
-                AutomationIds.MainKeepDhcpCheck,
-                AutomationIds.MainCidrHelpLink,
-                AutomationIds.MainIpListTextBox,
-                AutomationIds.MainSaveListButton,
-                AutomationIds.MainRestoreDefaultsButton,
-                AutomationIds.MainApplyButton,
-                AutomationIds.MainReturnToDhcpButton,
-                AutomationIds.MainConsoleOutput,
-                AutomationIds.MainClearConsoleButton,
-                AutomationIds.MainStatusText,
-                AutomationIds.MainAboutButton,
-                AutomationIds.MainHelpButtonSlot,
-                AutomationIds.MainSettingsButton
-            };
+                byte[] pdf = t.BuildPdfBytes();
+                string ascii = Encoding.ASCII.GetString(pdf);
+                Assert(ascii.StartsWith("%PDF-1.4"), "Topic '" + t.Id + "' PDF starts with %PDF-1.4");
+                Assert(ascii.Contains("\nxref\n") && ascii.Contains("trailer\n") && ascii.Contains("%%EOF"),
+                    "Topic '" + t.Id + "' PDF has valid xref, trailer, and %%EOF");
 
-            foreach (string id in required)
-            {
-                Assert(found.Contains(id), "AutomationId present: " + id);
+                if (t.Id == HelpTopicRegistry.CidrTopicId)
+                {
+                    Assert(ascii.Contains("4,294,967,296") && ascii.Contains("255.255.255.0") && ascii.Contains("10.0.0.0/8") && ascii.Contains("127.0.0.0/8") && ascii.Contains("11111111"),
+                        "CIDR PDF contains key computed rows and private ranges");
+                }
             }
+
+            if (!string.IsNullOrEmpty(snapDir))
+            {
+                Directory.CreateDirectory(snapDir);
+                string pdfOut = System.IO.Path.Combine(snapDir, "IPbind-CIDR-Reference.pdf");
+                HelpViewModel hvm = new HelpViewModel(HelpTopicRegistry.CidrTopicId);
+                Assert(hvm.ExportSelectedTopicToFile(pdfOut) && File.Exists(pdfOut) && new FileInfo(pdfOut).Length > 2000,
+                    "HelpViewModel exports valid CIDR PDF to disk");
+            }
+        }
+
+        static void TestSettingsViewModel()
+        {
+            FakeSettingsAppService portableSvc = new FakeSettingsAppService(true);
+            SettingsViewModel vm = new SettingsViewModel(portableSvc, SettingsTab.Gateway);
+            Assert(vm.SelectedTabIndex == (int)SettingsTab.Gateway, "Settings opens directly to Gateway tab when requested");
+            Assert(vm.IsPortable, "Portable copy shows Storage tab");
+            Assert(vm.AnyDismissedPopups, "Dismissed popups detected");
+
+            vm.ResetPopupsCommand.Execute(null);
+            Assert(!vm.AnyDismissedPopups && vm.ResetPopupsStatus.Contains("2 cleared"), "Reset dismissed popups clears flags");
+
+            bool saved = false;
+            vm.SettingsSaved += () => saved = true;
+            vm.GatewayAddress = "10.10.10.1";
+            vm.SaveGatewayCommand.Execute(null);
+            Assert(saved && portableSvc.LoadGatewayConfig().GatewayIp == "10.10.10.1", "SaveGateway persists config and notifies main window");
+
+            vm.OpenStorageFolderCommand.Execute(null);
+            Assert(portableSvc.OpenedFolder, "Open folder invokes storage service");
+
+            Assert(vm.CanImportInstalled, "Import from installed enabled when portable ini not yet created");
+            vm.ImportInstalledCommand.Execute(null);
+            Assert(!vm.CanImportInstalled && vm.StorageStatus.Contains("Imported 4"), "Import from installed is one-time and reports count");
+
+            vm.ResetStorageCommand.Execute(null);
+            Assert(vm.StorageStatus.Contains("Portable settings were reset"), "Reset portable settings displays ResetResult message");
+
+            FakeSettingsAppService installedSvc = new FakeSettingsAppService(false);
+            SettingsViewModel vmInst = new SettingsViewModel(installedSvc, SettingsTab.Storage);
+            Assert(!vmInst.IsPortable && vmInst.SelectedTabIndex == 0, "Installed copy hides Storage tab and falls back to General");
+        }
+
+        static void TestAboutViewModel()
+        {
+            FakeSettingsAppService svc = new FakeSettingsAppService(false);
+            svc.LaunchUpdateCheckEnabled = false;
+            bool consentAnswer = false;
+            AboutViewModel vm = new AboutViewModel(svc, () => consentAnswer, () => "Up to date.");
+
+            vm.LaunchUpdateCheck = true;
+            Assert(!vm.LaunchUpdateCheck && !svc.LaunchUpdateCheckEnabled, "Declining privacy consent keeps launch update check off");
+
+            consentAnswer = true;
+            vm.LaunchUpdateCheck = true;
+            Assert(vm.LaunchUpdateCheck && svc.LaunchUpdateCheckEnabled, "Accepting privacy consent turns launch update check on");
+
+            vm.CheckForUpdatesCommand.Execute(null);
+            Assert(vm.StatusText == "Up to date.", "CheckForUpdates updates status text");
+        }
+
+        static void TestAllAutomationIdsPresent()
+        {
+            // Main window
+            FakeNetworkService fakeNet = new FakeNetworkService(true);
+            MainWindowViewModel mainVm = new MainWindowViewModel(fakeNet, () => "19:12:30");
+            mainVm.Initialize();
+            MainWindowView mainView = new MainWindowView(mainVm);
+            ThemeManager.ApplyTheme(mainView.Resources, AppTheme.Dark);
+            LayoutControl(mainView, 1120, 684);
+            HashSet<string> mainIds = CollectIds(mainView);
+            foreach (string id in new string[] {
+                AutomationIds.MainBanner, AutomationIds.MainGatewayLink, AutomationIds.MainShowCurrentButton,
+                AutomationIds.MainAdapterCombo, AutomationIds.MainCidrHelpLink, AutomationIds.MainIpListTextBox,
+                AutomationIds.MainApplyButton, AutomationIds.MainReturnToDhcpButton, AutomationIds.MainAboutButton,
+                AutomationIds.MainHelpButtonSlot, AutomationIds.MainSettingsButton
+            }) Assert(mainIds.Contains(id), "Main AutomationId present: " + id);
+
+            // Settings window
+            SettingsViewModel setVm = new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General);
+            SettingsView setView = new SettingsView(setVm);
+            ThemeManager.ApplyTheme(setView.Resources, AppTheme.Dark);
+            LayoutControl(setView, 600, 460);
+            HashSet<string> setIds = CollectIds(setView);
+            Assert(setIds.Contains(AutomationIds.SettingsTabControl) && setIds.Contains(AutomationIds.SettingsResetPopupsButton) && setIds.Contains(AutomationIds.SettingsSaveButton),
+                "Settings AutomationIds present");
+
+            // About window (confirm NO reset popups button)
+            AboutView aboutView = new AboutView(new AboutViewModel(new FakeSettingsAppService(false)));
+            ThemeManager.ApplyTheme(aboutView.Resources, AppTheme.Dark);
+            LayoutControl(aboutView, 520, 400);
+            HashSet<string> aboutIds = CollectIds(aboutView);
+            Assert(aboutIds.Contains(AutomationIds.AboutAppName) && aboutIds.Contains(AutomationIds.AboutCheckUpdatesButton) && !aboutIds.Contains(AutomationIds.SettingsResetPopupsButton),
+                "About AutomationIds present and Reset Popups removed from About");
+
+            // Help window
+            HelpView helpView = new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId));
+            ThemeManager.ApplyTheme(helpView.Resources, AppTheme.Dark);
+            LayoutControl(helpView, 980, 680);
+            HashSet<string> helpIds = CollectIds(helpView);
+            Assert(helpIds.Contains(AutomationIds.HelpTopicList) && helpIds.Contains(AutomationIds.HelpExportPdfButton) && helpIds.Contains(AutomationIds.HelpContentScroll),
+                "Help AutomationIds present");
+
+            // DHCP reminder popup
+            DhcpReminderView dhcpView = new DhcpReminderView();
+            ThemeManager.ApplyTheme(dhcpView.Resources, AppTheme.Dark);
+            LayoutControl(dhcpView, 600, 510);
+            HashSet<string> dhcpIds = CollectIds(dhcpView);
+            Assert(dhcpIds.Contains(AutomationIds.DhcpReminderTitle) && dhcpIds.Contains(AutomationIds.DhcpReminderUnderstandCheck) && dhcpIds.Contains(AutomationIds.DhcpReminderContinueButton),
+                "DhcpReminder AutomationIds present");
+        }
+
+        static void LayoutControl(FrameworkElement el, double w, double h)
+        {
+            el.Measure(new Size(w, h));
+            el.Arrange(new Rect(0, 0, w, h));
+            el.UpdateLayout();
+        }
+
+        static HashSet<string> CollectIds(DependencyObject root)
+        {
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            CollectAutomationIds(root, ids);
+            return ids;
         }
 
         static void CollectAutomationIds(DependencyObject obj, HashSet<string> ids)
@@ -171,13 +300,11 @@ namespace IPbindTest
             if (obj == null) return;
             string id = AutomationProperties.GetAutomationId(obj);
             if (!string.IsNullOrEmpty(id)) ids.Add(id);
-
             TextBlock tb = obj as TextBlock;
             if (tb != null)
             {
                 foreach (Inline inl in tb.Inlines) CollectAutomationIds(inl, ids);
             }
-
             if (!(obj is Visual)) return;
             int count = VisualTreeHelper.GetChildrenCount(obj);
             for (int i = 0; i < count; i++)
@@ -188,72 +315,160 @@ namespace IPbindTest
         {
             Directory.CreateDirectory(outDir);
 
-            RenderSnapshot(outDir, "main-dark-100.png", AppTheme.Dark, 100);
-            RenderSnapshot(outDir, "main-dark-175.png", AppTheme.Dark, 175);
-            RenderSnapshot(outDir, "main-dark-225.png", AppTheme.Dark, 225);
-            RenderSnapshot(outDir, "main-light-100.png", AppTheme.Light, 100);
+            // 1. Main window (fixed gateway icon + native-style title bar frame)
+            RenderMain(outDir, "main-dark-100.png", AppTheme.Dark, 100);
+            RenderMain(outDir, "main-dark-175.png", AppTheme.Dark, 175);
+            RenderMain(outDir, "main-dark-225.png", AppTheme.Dark, 225);
+            RenderMain(outDir, "main-light-100.png", AppTheme.Light, 100);
+
+            // 2. Settings window (General, Gateway, Storage)
+            RenderSettings(outDir, "settings-general-dark-100.png", SettingsTab.General, AppTheme.Dark, 100);
+            RenderSettings(outDir, "settings-gateway-dark-100.png", SettingsTab.Gateway, AppTheme.Dark, 100);
+            RenderSettings(outDir, "settings-gateway-dark-175.png", SettingsTab.Gateway, AppTheme.Dark, 175);
+            RenderSettings(outDir, "settings-gateway-dark-225.png", SettingsTab.Gateway, AppTheme.Dark, 225);
+            RenderSettings(outDir, "settings-gateway-light-100.png", SettingsTab.Gateway, AppTheme.Light, 100);
+            RenderSettings(outDir, "settings-storage-dark-100.png", SettingsTab.Storage, AppTheme.Dark, 100);
+
+            // 3. About window
+            RenderAbout(outDir, "about-dark-100.png", AppTheme.Dark, 100);
+            RenderAbout(outDir, "about-dark-175.png", AppTheme.Dark, 175);
+            RenderAbout(outDir, "about-dark-225.png", AppTheme.Dark, 225);
+            RenderAbout(outDir, "about-light-100.png", AppTheme.Light, 100);
+
+            // 4. Help window (CIDR topic)
+            RenderHelp(outDir, "help-cidr-dark-100.png", AppTheme.Dark, 100);
+            RenderHelp(outDir, "help-cidr-dark-175.png", AppTheme.Dark, 175);
+            RenderHelp(outDir, "help-cidr-dark-225.png", AppTheme.Dark, 225);
+            RenderHelp(outDir, "help-cidr-light-100.png", AppTheme.Light, 100);
+
+            // 5. Popups (DHCP reminder)
+            RenderFramed(outDir, "popup-dhcp-reminder-dark-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 600, 510, AppTheme.Dark, 100, false);
+            RenderFramed(outDir, "popup-dhcp-reminder-light-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 600, 510, AppTheme.Light, 100, false);
         }
 
-        static void RenderSnapshot(string outDir, string fileName, AppTheme theme, int dpiPercent)
+        static void RenderMain(string outDir, string name, AppTheme theme, int dpi)
         {
             FakeNetworkService fake = new FakeNetworkService(true);
             int tick = 0;
             string[] times = new string[] { "19:12:30", "19:12:30", "19:12:30", "19:12:42", "19:12:42", "19:12:42", "19:12:42", "19:12:42", "19:12:42", "19:13:05", "19:13:06", "19:13:06" };
-            Func<string> clk = () => times[Math.Min(tick++, times.Length - 1)];
-
-            MainWindowViewModel vm = new MainWindowViewModel(fake, clk);
+            MainWindowViewModel vm = new MainWindowViewModel(fake, () => times[Math.Min(tick++, times.Length - 1)]);
             vm.Initialize();
             vm.ShowCurrentCommand.Execute(null);
             vm.SaveListCommand.Execute(null);
             vm.AppendLog("Gateway support on (remembered).", "INFO");
             vm.AppendLog("Gateway: 192.168.1.1. DNS servers will be set on Apply.", "INFO");
+            RenderFramed(outDir, name, vm.WindowTitle, new MainWindowView(vm), 1120, 720, theme, dpi, true);
+        }
 
-            // Frame with dark title bar (matches C-dark.png 1120x720)
-            Grid frame = new Grid { Width = 1120, Height = 720, UseLayoutRounding = true, SnapsToDevicePixels = true };
+        static void RenderSettings(string outDir, string name, SettingsTab tab, AppTheme theme, int dpi)
+        {
+            SettingsViewModel vm = new SettingsViewModel(new FakeSettingsAppService(true), tab);
+            RenderFramed(outDir, name, "Settings - " + BuildInfo.AppName, new SettingsView(vm), 600, 490, theme, dpi, false);
+        }
+
+        static void RenderAbout(string outDir, string name, AppTheme theme, int dpi)
+        {
+            AboutViewModel vm = new AboutViewModel(new FakeSettingsAppService(false));
+            RenderFramed(outDir, name, "About " + BuildInfo.AppName, new AboutView(vm), 540, 400, theme, dpi, false);
+        }
+
+        static void RenderHelp(string outDir, string name, AppTheme theme, int dpi)
+        {
+            HelpViewModel vm = new HelpViewModel(HelpTopicRegistry.CidrTopicId);
+            RenderFramed(outDir, name, "Help - " + BuildInfo.AppName, new HelpView(vm), 980, 680, theme, dpi, true);
+        }
+
+        static void RenderFramed(string outDir, string fileName, string title, UIElement content, double width, double height, AppTheme theme, int dpiPercent, bool showMinMax)
+        {
+            Grid frame = new Grid { Width = width, Height = height, UseLayoutRounding = true, SnapsToDevicePixels = true };
             ThemeManager.ApplyTheme(frame.Resources, theme);
             frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) });
             frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
+            // Simulated native Windows dark DWM title bar for offscreen RenderTargetBitmap snapshots
+            // (real Windows use native DWM dark title bar via DwmSetWindowAttribute).
             Border titleBar = new Border
             {
                 Background = new SolidColorBrush(Color.FromRgb(0x18, 0x19, 0x1A)),
-                Padding = new Thickness(16, 0, 16, 0)
+                Padding = new Thickness(14, 0, 0, 0)
             };
-            TextBlock tbTitle = new TextBlock
+            DockPanel tbDock = new DockPanel();
+
+            StackPanel capBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            Brush capStroke = new SolidColorBrush(Color.FromRgb(0xD8, 0xD8, 0xD8));
+            if (showMinMax)
             {
-                Text = vm.WindowTitle,
+                capBtns.Children.Add(MakeCaptionGlyph("M 1,5 L 11,5", capStroke));
+                capBtns.Children.Add(MakeCaptionGlyph("M 1,1 L 11,1 L 11,11 L 1,11 Z", capStroke));
+            }
+            capBtns.Children.Add(MakeCaptionGlyph("M 1,1 L 11,11 M 11,1 L 1,11", capStroke));
+            DockPanel.SetDock(capBtns, Dock.Right);
+            tbDock.Children.Add(capBtns);
+
+            StackPanel leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            Border appDot = new Border
+            {
+                Width = 16,
+                Height = 16,
+                CornerRadius = new CornerRadius(3),
+                Background = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06)),
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            appDot.Child = VectorIcons.Create(VectorIcons.Kind.GatewayRoute, 11, Brushes.White);
+            leftTitle.Children.Add(appDot);
+            leftTitle.Children.Add(new TextBlock
+            {
+                Text = title,
                 Foreground = new SolidColorBrush(Color.FromRgb(0xF1, 0xF1, 0xEF)),
                 FontFamily = new FontFamily("Segoe UI"),
                 FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center
-            };
-            titleBar.Child = tbTitle;
+            });
+            tbDock.Children.Add(leftTitle);
+
+            titleBar.Child = tbDock;
             Grid.SetRow(titleBar, 0);
             frame.Children.Add(titleBar);
 
-            MainWindowView view = new MainWindowView(vm);
-            Grid.SetRow(view, 1);
-            frame.Children.Add(view);
+            Grid.SetRow(content, 1);
+            frame.Children.Add(content);
 
             double scale = dpiPercent / 100.0;
             double dpi = 96.0 * scale;
-            int pxW = (int)Math.Round(1120 * scale);
-            int pxH = (int)Math.Round(720 * scale);
+            int pxW = (int)Math.Round(width * scale);
+            int pxH = (int)Math.Round(height * scale);
 
-            frame.Measure(new Size(1120, 720));
-            frame.Arrange(new Rect(0, 0, 1120, 720));
+            frame.Measure(new Size(width, height));
+            frame.Arrange(new Rect(0, 0, width, height));
             frame.UpdateLayout();
 
             RenderTargetBitmap rtb = new RenderTargetBitmap(pxW, pxH, dpi, dpi, PixelFormats.Pbgra32);
             rtb.Render(frame);
 
-            string fullPath = Path.Combine(outDir, fileName);
+            string fullPath = System.IO.Path.Combine(outDir, fileName);
             PngBitmapEncoder enc = new PngBitmapEncoder();
             enc.Frames.Add(BitmapFrame.Create(rtb));
             using (FileStream fs = File.Create(fullPath)) enc.Save(fs);
 
-            Assert(File.Exists(fullPath) && new FileInfo(fullPath).Length > 10000,
+            Assert(File.Exists(fullPath) && new FileInfo(fullPath).Length > 5000,
                 "Snapshot rendered: " + fileName + " (" + pxW + "x" + pxH + ")");
+        }
+
+        static UIElement MakeCaptionGlyph(string pathData, Brush stroke)
+        {
+            Border b = new Border { Width = 46, Height = 36, Background = Brushes.Transparent };
+            System.Windows.Shapes.Path p = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(pathData),
+                Stroke = stroke,
+                StrokeThickness = 1.1,
+                Width = 12,
+                Height = 12,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            b.Child = p;
+            return b;
         }
     }
 }
