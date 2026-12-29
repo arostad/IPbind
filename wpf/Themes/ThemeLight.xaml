@@ -1,0 +1,105 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Color x:Key="BgColor">#F3F3F1</Color>
+  <Color x:Key="ChromeColor">#EAEAE7</Color>
+  <Color x:Key="SurfaceColor">#FFFFFF</Color>
+  <Color x:Key="RaisedColor">#FFFFFF</Color>
+  <Color x:Key="RaisedHoverColor">#F7F7F5</Color>
+  <Color x:Key="RaisedPressedColor">#ECECE9</Color>
+  <Color x:Key="InputColor">#FFFFFF</Color>
+  <Color x:Key="ConsoleColor">#FFFFFF</Color>
+  <Color x:Key="BorderColor">#D3D4D2</Color>
+  <Color x:Key="BorderSubtleColor">#E3E3E0</Color>
+  <Color x:Key="InputBottomColor">#AAAEAD</Color>
+  <Color x:Key="ButtonBottomColor">#C4C5C3</Color>
+  <Color x:Key="CheckBorderColor">#85878C</Color>
+
+  <Color x:Key="TextColor">#1C1D1F</Color>
+  <Color x:Key="MutedTextColor">#55585D</Color>
+  <Color x:Key="FaintTextColor">#686B70</Color>
+
+  <Color x:Key="AccentColor">#195AA0</Color>
+  <Color x:Key="AccentHoverColor">#1F68B8</Color>
+  <Color x:Key="AccentPressedColor">#144B86</Color>
+  <Color x:Key="AccentTextColor">#195AA0</Color>
+  <Color x:Key="CheckInkColor">#FFFFFF</Color>
+
+  <Color x:Key="GreenBgColor">#EAF5EC</Color>
+  <Color x:Key="GreenBorderColor">#B7D9BF</Color>
+  <Color x:Key="GreenTextColor">#23743B</Color>
+
+  <Color x:Key="AmberBgColor">#FFF3DC</Color>
+  <Color x:Key="AmberBorderColor">#E8CE9F</Color>
+  <Color x:Key="AmberTextColor">#8A5700</Color>
+
+  <Color x:Key="BannerButtonBgColor">#A6FFFFFF</Color>
+  <Color x:Key="BannerButtonHoverBgColor">#E6FFFFFF</Color>
+
+  <Color x:Key="ApplyBgColor">#2E7D40</Color>
+  <Color x:Key="ApplyHoverBgColor">#358D49</Color>
+  <Color x:Key="ApplyPressedBgColor">#256934</Color>
+  <Color x:Key="ApplyBorderColor">#2A7139</Color>
+
+  <Color x:Key="ReturnBgColor">#195AA0</Color>
+  <Color x:Key="ReturnHoverBgColor">#1F68B8</Color>
+  <Color x:Key="ReturnPressedBgColor">#144B86</Color>
+  <Color x:Key="ReturnBorderColor">#195AA0</Color>
+
+  <Color x:Key="LogInfoColor">#292B2E</Color>
+  <Color x:Key="LogOkColor">#217538</Color>
+  <Color x:Key="LogWarnColor">#895800</Color>
+  <Color x:Key="LogErrColor">#B3261E</Color>
+  <Color x:Key="ScrollThumbColor">#C2C4C7</Color>
+  <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#9FA2A7" />
+
+  <SolidColorBrush x:Key="BgBrush" Color="{StaticResource BgColor}" />
+  <SolidColorBrush x:Key="ChromeBrush" Color="{StaticResource ChromeColor}" />
+  <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}" />
+  <SolidColorBrush x:Key="RaisedBrush" Color="{StaticResource RaisedColor}" />
+  <SolidColorBrush x:Key="RaisedHoverBrush" Color="{StaticResource RaisedHoverColor}" />
+  <SolidColorBrush x:Key="RaisedPressedBrush" Color="{StaticResource RaisedPressedColor}" />
+  <SolidColorBrush x:Key="InputBrush" Color="{StaticResource InputColor}" />
+  <SolidColorBrush x:Key="ConsoleBrush" Color="{StaticResource ConsoleColor}" />
+  <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource BorderColor}" />
+  <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtleColor}" />
+  <SolidColorBrush x:Key="InputBottomBrush" Color="{StaticResource InputBottomColor}" />
+  <SolidColorBrush x:Key="ButtonBottomBrush" Color="{StaticResource ButtonBottomColor}" />
+  <SolidColorBrush x:Key="CheckBorderBrush" Color="{StaticResource CheckBorderColor}" />
+
+  <SolidColorBrush x:Key="TextBrush" Color="{StaticResource TextColor}" />
+  <SolidColorBrush x:Key="MutedTextBrush" Color="{StaticResource MutedTextColor}" />
+  <SolidColorBrush x:Key="FaintTextBrush" Color="{StaticResource FaintTextColor}" />
+
+  <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource AccentColor}" />
+  <SolidColorBrush x:Key="AccentHoverBrush" Color="{StaticResource AccentHoverColor}" />
+  <SolidColorBrush x:Key="AccentPressedBrush" Color="{StaticResource AccentPressedColor}" />
+  <SolidColorBrush x:Key="AccentTextBrush" Color="{StaticResource AccentTextColor}" />
+  <SolidColorBrush x:Key="CheckInkBrush" Color="{StaticResource CheckInkColor}" />
+
+  <SolidColorBrush x:Key="GreenBgBrush" Color="{StaticResource GreenBgColor}" />
+  <SolidColorBrush x:Key="GreenBorderBrush" Color="{StaticResource GreenBorderColor}" />
+  <SolidColorBrush x:Key="GreenTextBrush" Color="{StaticResource GreenTextColor}" />
+
+  <SolidColorBrush x:Key="AmberBgBrush" Color="{StaticResource AmberBgColor}" />
+  <SolidColorBrush x:Key="AmberBorderBrush" Color="{StaticResource AmberBorderColor}" />
+  <SolidColorBrush x:Key="AmberTextBrush" Color="{StaticResource AmberTextColor}" />
+
+  <SolidColorBrush x:Key="BannerButtonBgBrush" Color="{StaticResource BannerButtonBgColor}" />
+  <SolidColorBrush x:Key="BannerButtonHoverBgBrush" Color="{StaticResource BannerButtonHoverBgColor}" />
+
+  <SolidColorBrush x:Key="ApplyBgBrush" Color="{StaticResource ApplyBgColor}" />
+  <SolidColorBrush x:Key="ApplyHoverBgBrush" Color="{StaticResource ApplyHoverBgColor}" />
+  <SolidColorBrush x:Key="ApplyPressedBgBrush" Color="{StaticResource ApplyPressedBgColor}" />
+  <SolidColorBrush x:Key="ApplyBorderBrush" Color="{StaticResource ApplyBorderColor}" />
+
+  <SolidColorBrush x:Key="ReturnBgBrush" Color="{StaticResource ReturnBgColor}" />
+  <SolidColorBrush x:Key="ReturnHoverBgBrush" Color="{StaticResource ReturnHoverBgColor}" />
+  <SolidColorBrush x:Key="ReturnPressedBgBrush" Color="{StaticResource ReturnPressedBgColor}" />
+  <SolidColorBrush x:Key="ReturnBorderBrush" Color="{StaticResource ReturnBorderColor}" />
+
+  <SolidColorBrush x:Key="LogInfoBrush" Color="{StaticResource LogInfoColor}" />
+  <SolidColorBrush x:Key="LogOkBrush" Color="{StaticResource LogOkColor}" />
+  <SolidColorBrush x:Key="LogWarnBrush" Color="{StaticResource LogWarnColor}" />
+  <SolidColorBrush x:Key="LogErrBrush" Color="{StaticResource LogErrColor}" />
+  <SolidColorBrush x:Key="ScrollThumbBrush" Color="{StaticResource ScrollThumbColor}" />
+</ResourceDictionary>

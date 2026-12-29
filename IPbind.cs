@@ -7537,7 +7537,7 @@ namespace IPbind
         }
     }
 
-    class MainForm : Form
+    partial class MainForm : Form
     {
         static readonly string[] DefaultIPs = new string[] {
             "10.10.10.98/24",   "10.255.128.98/24", "10.255.255.98/24",
@@ -7665,6 +7665,9 @@ namespace IPbind
         {
             string fileLevel = level == "ERR" ? "ERROR" : (string.IsNullOrEmpty(level) ? "INFO" : level);
             DebugLog.Write(fileLevel, msg);
+#if IPBIND_WPF
+            if (WpfLogSink != null) { WpfLogSink(msg, level); return; }
+#endif
             if (console.InvokeRequired)
             {
                 console.BeginInvoke((Action<string, string>)LogConsole, msg, level);
