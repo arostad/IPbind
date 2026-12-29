@@ -32,7 +32,7 @@ Prefer a single file? Download the portable version: [IPbind-Portable.exe](https
 winget install --id arostad.IPbind -e
 ```
 
-Update later with `winget upgrade --id arostad.IPbind -e`. winget installs the same signed per-user installer as the download above. Package manifest: [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/arostad/IPbind).
+IPbind updates itself in-app. winget installs the same signed per-user installer as the download above. Package manifest: [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/arostad/IPbind).
 
 ## Screenshot
 
