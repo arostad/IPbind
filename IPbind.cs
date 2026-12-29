@@ -10982,9 +10982,22 @@ namespace IPbind
             return n;
         }
 
-        // Reset settings: removes the ini (portable), or every settings file in
-        // %APPDATA%\<AppName> when the portable copy fell back there.
-        public static void ResetPortableSettings()
+        // Result the Settings window shows after Reset.
+        public sealed class ResetResult
+        {
+            public readonly bool Success;
+            public readonly string Message;
+            internal ResetResult(bool success, string message)
+            {
+                Success = success;
+                Message = message;
+            }
+        }
+
+        // Reset settings: removes only the portable ini. In fallback mode AppData
+        // is shared with the installed copy, and either copy may have written the
+        // same files, so refuse rather than risk deleting installed settings.
+        public static ResetResult ResetPortableSettings()
         {
             Decide();
             lock (gate)
@@ -10992,13 +11005,16 @@ namespace IPbind
                 if (iniActive)
                 {
                     if (File.Exists(iniPath)) File.Delete(iniPath);
-                    return;
+                    return new ResetResult(true, "Portable settings were reset.");
                 }
-                if (fellBack && Directory.Exists(AppDataDir))
+                if (fellBack)
                 {
-                    foreach (string f in Directory.GetFiles(AppDataDir, "*.txt"))
-                        File.Delete(f);
+                    return new ResetResult(false,
+                        "Settings were not reset. The portable app cannot save settings next to itself, so it uses " +
+                        AppDataDir + ", which the installed app also uses. Nothing was deleted.");
                 }
+                return new ResetResult(false,
+                    "Settings were not reset. This reset is only for the portable copy of IPbind.");
             }
         }
 

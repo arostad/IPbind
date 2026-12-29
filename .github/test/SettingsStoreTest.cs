@@ -48,6 +48,43 @@ namespace IPbindTest
             "dns-register-1234abcd.txt", "keep-dhcp-1234abcd.txt",
             "uninstaller-refresh-failed.txt", "uninstaller-refresh-retry.txt" };
 
+        static System.Collections.Generic.Dictionary<string, string> Snapshot(string dir)
+        {
+            System.Collections.Generic.Dictionary<string, string> snap = new System.Collections.Generic.Dictionary<string, string>();
+            if (!Directory.Exists(dir)) return snap;
+            foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                snap[f.Substring(dir.Length)] = Convert.ToBase64String(File.ReadAllBytes(f));
+            return snap;
+        }
+
+        static bool SameSnapshot(System.Collections.Generic.Dictionary<string, string> a, System.Collections.Generic.Dictionary<string, string> b)
+        {
+            if (a.Count != b.Count) return false;
+            foreach (System.Collections.Generic.KeyValuePair<string, string> kv in a)
+            {
+                string v;
+                if (!b.TryGetValue(kv.Key, out v) || v != kv.Value) return false;
+            }
+            return true;
+        }
+
+        // Reflection keeps this regression test compilable against the old void Reset.
+        static object ResetAndGet(out bool success, out string message)
+        {
+            System.Reflection.MethodInfo m = typeof(IPbind.SettingsStore).GetMethod("ResetPortableSettings");
+            object r = m.Invoke(null, null);
+            success = false;
+            message = "";
+            if (r != null)
+            {
+                System.Reflection.FieldInfo fs = r.GetType().GetField("Success");
+                System.Reflection.FieldInfo fm = r.GetType().GetField("Message");
+                if (fs != null) success = (bool)fs.GetValue(r);
+                if (fm != null) message = (fm.GetValue(r) as string) ?? "";
+            }
+            return r;
+        }
+
         [STAThread]
         static int Main()
         {
@@ -186,6 +223,11 @@ namespace IPbindTest
                     Expect(!File.Exists(Path.Combine(ro, "IPbind-Portable.settings.ini")), "fallback: no ini in the read-only folder");
                     Expect(IPbind.SettingsStore.TakeFallbackNotice(), "fallback: notice shown the first time");
                     Expect(!IPbind.SettingsStore.TakeFallbackNotice(), "fallback: notice not shown again");
+                    System.Collections.Generic.Dictionary<string, string> readOnlyBefore = Snapshot(appData3);
+                    bool roOk; string roMessage;
+                    ResetAndGet(out roOk, out roMessage);
+                    Expect(!roOk && roMessage.Contains("not reset") && SameSnapshot(readOnlyBefore, Snapshot(appData3)),
+                        "reset fallback: read-only exe folder refuses reset and preserves AppData files");
                 }
                 finally
                 {
@@ -193,6 +235,67 @@ namespace IPbindTest
                     Directory.SetAccessControl(ro, ds);
                 }
 
+                // 8. Regression: a fallback portable copy shares AppData with the installed copy.
+                // Use a missing exe folder to force fallback without changing ACLs.
+                string shared = Path.Combine(root, "shared-appdata"); Directory.CreateDirectory(shared);
+                Use(exeI, shared, true);
+                foreach (string n in Names)
+                    IPbind.SettingsStore.WriteAllText(Path.Combine(shared, n), "installed " + n + "\r\n");
+                File.WriteAllText(Path.Combine(shared, "other.txt"), "unrelated installed data");
+                Directory.CreateDirectory(Path.Combine(shared, "sub"));
+                File.WriteAllText(Path.Combine(shared, "sub", "nested.txt"), "nested installed data");
+                System.Collections.Generic.Dictionary<string, string> installedBefore = Snapshot(shared);
+
+                string importDir = Path.Combine(root, "import-copy"); Directory.CreateDirectory(importDir);
+                string importExe = Path.Combine(importDir, "IPbind-Portable.exe"); File.WriteAllText(importExe, "x");
+                string importIni = Path.Combine(importDir, "IPbind-Portable.settings.ini");
+                Use(importExe, shared, false);
+                int copied = IPbind.SettingsStore.ImportInstalled();
+                Expect(copied == Names.Length + 1, "import copy: copies every installed settings file (got " + copied + ")");
+                bool allCopied = true;
+                foreach (string n in Names)
+                    if (IPbind.SettingsStore.ReadAllText(Path.Combine(shared, n)) != "installed " + n + "\r\n") allCopied = false;
+                Expect(allCopied, "import copy: portable ini contains the copied values");
+                Expect(SameSnapshot(installedBefore, Snapshot(shared)), "import copy: installed originals are byte-identical and none are deleted or added");
+                IPbind.SettingsStore.WriteAllText(Path.Combine(shared, "ip-list.txt"), "10.9.9.9/24");
+                IPbind.SettingsStore.Delete(Path.Combine(shared, "adapter.txt"));
+                Expect(SameSnapshot(installedBefore, Snapshot(shared)), "import copy: editing portable settings leaves installed originals unchanged");
+                IPbind.SettingsStore.ImportInstalled();
+                Expect(SameSnapshot(installedBefore, Snapshot(shared)), "import copy: repeated import leaves installed originals unchanged");
+
+                bool resetOk; string resetMessage;
+                ResetAndGet(out resetOk, out resetMessage);
+                Expect(resetOk && !File.Exists(importIni), "reset: normal portable reset succeeds and deletes its ini");
+                Expect(SameSnapshot(installedBefore, Snapshot(shared)), "reset: normal portable reset leaves installed originals unchanged");
+
+                string missingPortable = Path.Combine(root, "missing-portable-folder", "IPbind-Portable.exe");
+                Use(missingPortable, shared, false);
+                Expect(IPbind.SettingsStore.FellBackToAppData, "reset fallback: fallback mode is active");
+                ResetAndGet(out resetOk, out resetMessage);
+                Expect(SameSnapshot(installedBefore, Snapshot(shared)), "reset fallback: reset never deletes or changes the installed copy's settings");
+                Expect(!resetOk && resetMessage.Contains("not reset") && resetMessage.Contains(shared),
+                    "reset fallback: refuses with a clear message for the UI (got '" + resetMessage + "')");
+
+                int fallbackImported = IPbind.SettingsStore.ImportInstalled();
+                Expect(fallbackImported == 0 && SameSnapshot(installedBefore, Snapshot(shared)),
+                    "import copy: fallback import does not change installed originals");
+
+                IPbind.SettingsStore.WriteAllText(Path.Combine(shared, "gateway.txt"), "changed by portable fallback");
+                System.Collections.Generic.Dictionary<string, string> afterFallbackWrite = Snapshot(shared);
+                IPbind.SettingsStore.ResetDecision();
+                ResetAndGet(out resetOk, out resetMessage);
+                Expect(!resetOk && SameSnapshot(afterFallbackWrite, Snapshot(shared)),
+                    "reset fallback: after a portable write and restart, reset still refuses and changes nothing");
+
+                string emptyShared = Path.Combine(root, "empty-appdata");
+                Use(missingPortable, emptyShared, false);
+                ResetAndGet(out resetOk, out resetMessage);
+                Expect(!resetOk && !Directory.Exists(emptyShared), "reset fallback: refuses without creating an AppData folder");
+
+                Use(exeI, shared, true);
+                ResetAndGet(out resetOk, out resetMessage);
+                Expect(!resetOk && SameSnapshot(afterFallbackWrite, Snapshot(shared)),
+                    "reset: installed copy refuses portable reset and keeps its settings");
             }
             catch (Exception ex)
             {

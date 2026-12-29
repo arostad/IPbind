@@ -275,6 +275,16 @@ foreach ($c in 'beta', 'prod') { Expect-Killed 'ping skip removed' 'UpdatePingSk
 $mCrash = Mutate $src "        public static UpdateInfo Check()`n        {`n" "        public static UpdateInfo Check()`n        {`n            if (Environment.TickCount != 0 || true) throw new Exception(`"boom`");`n" 'crash-not-kill'
 Expect-NotAssertionKill 'crash-not-kill' 'UpdatePingSkipTest' 'beta' $mCrash
 
+# 4c. 2.3.167: a fallback portable reset must never delete the installed copy's settings.
+$mReset = Mutate $src '                if (fellBack)
+                {
+                    return new ResetResult(false,' '                if (fellBack && Directory.Exists(AppDataDir))
+                {
+                    foreach (string f in Directory.GetFiles(AppDataDir, "*.txt"))
+                        File.Delete(f);
+                    return new ResetResult(false,' 'fallback-reset-deletes-installed'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'fallback reset deletes installed settings' 'SettingsStoreTest' $c $mReset }
+
 # 5. Prod privacy guard: a real prod build from a temp copy. The unmutated copy
 # must pass; each wording mutant must fail.
 if (-not $SkipGuard) {
