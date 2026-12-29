@@ -17,6 +17,10 @@ namespace IPbind.Wpf
             DebugLog.Start();
             try
             {
+                if (UpdateChecker.TryRunApplyUpdate(args)) return;
+                UpdateChecker.BeginHelperCleanup(args);
+                InstalledVersionSync.Run();
+                if (UpdateChecker.TryStartUninstallerRefresh()) return;
                 bool useFake = false;
                 bool skipReminder = false;
                 AppTheme theme = ThemeManager.DetectWindowsTheme();

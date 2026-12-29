@@ -22,6 +22,7 @@ namespace IPbind.Wpf.ViewModels
         bool keepDhcpSupported = true;
         string ipListText = "";
         string statusText = "Ready.";
+        string statusLevel = "INFO";
         bool isBusy;
         bool initializing;
 
@@ -150,6 +151,18 @@ namespace IPbind.Wpf.ViewModels
             private set { SetProperty(ref statusText, value); }
         }
 
+        public string StatusLevel
+        {
+            get { return statusLevel; }
+            private set { SetProperty(ref statusLevel, value); }
+        }
+
+        void SetStatus(string text, string level)
+        {
+            StatusLevel = level ?? "INFO";
+            StatusText = text ?? "Ready.";
+        }
+
         public bool IsBusy
         {
             get { return isBusy; }
@@ -257,6 +270,7 @@ namespace IPbind.Wpf.ViewModels
             if (ConsoleEntries.Count > 0) AppendSeparator();
             net.ShowCurrentConfig(SelectedAdapter.Name, AppendLog);
             RefreshBannerAndCoexist();
+            SetStatus("Showing current IPv4 configuration", "INFO");
         }
 
         void ExecuteRefreshAdapters()
@@ -286,25 +300,29 @@ namespace IPbind.Wpf.ViewModels
             if (ConsoleEntries.Count > 0) AppendSeparator();
             AppendLog("Saved " + count + " address(es) to disk." +
                 (invalid > 0 ? " (" + invalid + " invalid line(s) kept as-is.)" : ""), "OK");
+            SetStatus(invalid == 0
+                ? ("OK - Saved " + count + " address(es)")
+                : ("Saved with " + invalid + " invalid line(s)"), invalid == 0 ? "OK" : "WARN");
         }
 
         void ExecuteRestoreDefaults()
         {
             IpListText = net.RestoreDefaultIpList();
             AppendLog("Restored default address list.", "INFO");
+            SetStatus("OK - Default addresses restored", "OK");
         }
 
         void ExecuteApply()
         {
             if (SelectedAdapter == null) return;
             IsBusy = true;
-            StatusText = "Applying static addresses...";
+            SetStatus("Applying static IPs...", "INFO");
             try
             {
                 if (ConsoleEntries.Count > 0) AppendSeparator();
                 bool ok = net.ApplyStaticIps(SelectedAdapter.Name, IpListText, KeepDhcp && KeepDhcpSupported, AppendLog);
                 RefreshBannerAndCoexist();
-                StatusText = ok ? "Ready." : "Apply finished with warnings.";
+                SetStatus(ok ? "OK - Static IPs applied" : "Failed to apply static IPs", ok ? "OK" : "ERR");
             }
             finally { IsBusy = false; }
         }
@@ -313,13 +331,13 @@ namespace IPbind.Wpf.ViewModels
         {
             if (SelectedAdapter == null) return;
             IsBusy = true;
-            StatusText = "Returning to DHCP...";
+            SetStatus("Returning to DHCP...", "INFO");
             try
             {
                 if (ConsoleEntries.Count > 0) AppendSeparator();
                 bool ok = net.ReturnToDhcp(SelectedAdapter.Name, AppendLog);
                 RefreshBannerAndCoexist();
-                StatusText = ok ? "Ready." : "Return to DHCP finished with warnings.";
+                SetStatus(ok ? "OK - Returned to DHCP" : "Failed to return to DHCP", ok ? "OK" : "ERR");
             }
             finally { IsBusy = false; }
         }
@@ -327,7 +345,7 @@ namespace IPbind.Wpf.ViewModels
         void ExecuteClearConsole()
         {
             ConsoleEntries.Clear();
-            StatusText = "Ready.";
+            SetStatus("Ready.", "INFO");
         }
 
         void ExecuteOpenCidrHelp()

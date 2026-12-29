@@ -105,8 +105,10 @@ namespace IPbindTest
 
             vm.ApplyCommand.Execute(null);
             Assert(vm.BannerKind == BannerKind.Amber, "Apply transitions banner to Amber");
+            Assert(vm.StatusText == "OK - Static IPs applied" && vm.StatusLevel == "OK", "StatusText reflects Apply OK");
             vm.ReturnToDhcpCommand.Execute(null);
             Assert(vm.BannerKind == BannerKind.Green, "ReturnToDhcp transitions banner back to Green");
+            Assert(vm.StatusText == "OK - Returned to DHCP" && vm.StatusLevel == "OK", "StatusText reflects ReturnToDhcp OK");
 
             bool cidrClicked = false;
             vm.CidrHelpRequested += () => cidrClicked = true;
@@ -119,6 +121,7 @@ namespace IPbindTest
 
             vm.ClearConsoleCommand.Execute(null);
             Assert(vm.ConsoleEntries.Count == 0, "ClearConsole empties log");
+            Assert(vm.StatusText == "Ready." && vm.StatusLevel == "INFO", "ClearConsole resets status to Ready.");
         }
 
         static void TestCidrMath()

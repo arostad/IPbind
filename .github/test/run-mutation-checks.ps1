@@ -316,6 +316,55 @@ if (-not $SkipGuard) {
   Guard-Case 'prod installer shows privacy-beta.txt' $src { param($d) $p = Join-Path $d 'installer\IPbind.iss'; $t = [IO.File]::ReadAllText($p); [IO.File]::WriteAllText($p, ($t -replace '(?m)^InfoBeforeFile=privacy\.txt', 'InfoBeforeFile=privacy-beta.txt')) } $false
 }
 
+
+# 6. 2.3.167b WPF Beta mutants: WpfFoundationTest must kill each regression.
+function Test-WpfMutant([string]$name, [string]$relFile, [string]$find, [string]$replace) {
+  $d = Join-Path $work ('wpf-mut-' + ($name -replace '[^A-Za-z0-9]+', '-'))
+  New-Item -ItemType Directory -Force $d | Out-Null
+  Copy-Item -Recurse -Force (Join-Path $root 'wpf') (Join-Path $d 'wpf')
+  Copy-Item -Force (Join-Path $root 'IPbind.cs') (Join-Path $d 'IPbind.cs')
+  $target = Join-Path $d $relFile
+  $orig = [IO.File]::ReadAllText($target)
+  $mutText = Mutate $orig $find $replace $name
+  if ($mutText -eq $null) { return }
+  [IO.File]::WriteAllText($target, $mutText)
+  $bi = Join-Path $d 'TestBuildInfo.cs'
+  @"
+namespace IPbind {
+  internal static class BuildInfo {
+    public const string Version = "2.3.167";
+    public const string Channel = "beta";
+    public static readonly bool IsBeta = true;
+    public static readonly string DisplayVersion = "2.3.167b";
+    public const string AppName = "IPbind Beta";
+    public const string ReleaseTag = "beta";
+  }
+}
+"@ | Set-Content -Path $bi -Encoding UTF8
+  $wpfDir = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF'
+  $wpfFiles = Get-ChildItem (Join-Path $d 'wpf') -Filter '*.cs' -Recurse | Where-Object { $_.Name -ne 'WpfProgram.cs' } | Select-Object -ExpandProperty FullName
+  $srcArgs = @((Join-Path $d 'IPbind.cs'), $bi, (Join-Path $root '.github\test\WpfFoundationTest.cs')) + $wpfFiles
+  $exe = Join-Path $d 'WpfFoundationTest.exe'
+  $r1 = '/resource:' + (Join-Path $d 'wpf\Themes\ThemeDark.xaml') + ',IPbind.wpf.Themes.ThemeDark.xaml'
+  $r2 = '/resource:' + (Join-Path $d 'wpf\Themes\ThemeLight.xaml') + ',IPbind.wpf.Themes.ThemeLight.xaml'
+  $r3 = '/resource:' + (Join-Path $d 'wpf\Themes\Styles.xaml') + ',IPbind.wpf.Themes.Styles.xaml'
+  $comp = & $csc /nologo /target:exe /platform:x64 /optimize- /main:IPbindTest.WpfFoundationTest /define:BETA /define:IPBIND_WPF /out:$exe $r1 $r2 $r3 /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll /r:System.Net.Http.dll /r:System.Xaml.dll /r:"$wpfDir\PresentationCore.dll" /r:"$wpfDir\PresentationFramework.dll" /r:"$wpfDir\WindowsBase.dll" $srcArgs 2>&1
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) { Write-Host "ERROR WPF mutant '$name' did not compile"; $script:bad++; return }
+  $out = & $exe 2>&1
+  $code = $LASTEXITCODE
+  $fails = @($out | Where-Object { "$_" -like 'FAIL *' })
+  if ($code -eq 1 -and $fails.Count -gt 0) {
+    Write-Host "PASS killed WPF mutant: $name ($($fails[0]))"
+  } else {
+    Write-Host "FAIL WPF mutant survived: $name (exit $code)"
+    $script:bad++
+  }
+}
+Test-WpfMutant 'WPF accent color changed' 'wpf\Themes\ThemeDark.xaml' '#195AA0' '#FF00FF'
+Test-WpfMutant 'WPF SettingsWindow height clips Gateway card' 'wpf\Views\SettingsView.cs' 'Height = 530;' 'Height = 490;'
+Test-WpfMutant 'WPF About deferred privacy prompt reverted' 'wpf\Views\AboutView.cs' 'chkLaunch.SetCurrentValue(CheckBox.IsCheckedProperty, vm.LaunchUpdateCheck);' 'vm.LaunchUpdateCheck = target;'
+Test-WpfMutant 'WPF status bar Apply text reverted to Ready' 'wpf\ViewModels\MainWindowViewModel.cs' 'OK - Static IPs applied' 'Ready.'
+
 for ($i = 0; $i -lt 10; $i++) { try { Remove-Item -Recurse -Force $work -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }
 if ($script:bad -gt 0) { Write-Host "MUTATION CHECKS: FAIL ($script:bad)"; exit 1 }
 Write-Host 'MUTATION CHECKS: PASS'

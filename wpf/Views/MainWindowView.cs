@@ -628,6 +628,14 @@ namespace IPbind.Wpf.Views
         void SyncStatus()
         {
             statusTextBlock.Text = vm.StatusText ?? "Ready.";
+            string lvl = vm.StatusLevel ?? "INFO";
+            string dotBrush = "GreenTextBrush";
+            string textBrush = "MutedTextBrush";
+            if (lvl == "OK") { dotBrush = "GreenTextBrush"; textBrush = "GreenTextBrush"; }
+            else if (lvl == "WARN") { dotBrush = "AmberTextBrush"; textBrush = "AmberTextBrush"; }
+            else if (lvl == "ERR") { dotBrush = "ConsoleErrBrush"; textBrush = "ConsoleErrBrush"; }
+            statusDot.SetResourceReference(Shape.FillProperty, dotBrush);
+            statusTextBlock.SetResourceReference(TextBlock.ForegroundProperty, textBrush);
         }
 
         void RebuildConsole()
