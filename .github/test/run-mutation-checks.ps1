@@ -103,7 +103,7 @@ $mR3 = Mutate $src "installDirectory, out uninstallString))`n                ret
 foreach ($c in 'beta', 'prod') { Expect-Killed 'R3: other user (no HKCU key) triggers a repair' 'UpgradeUninstallerTest' $c $mR3 }
 
 # 3. UninstallerRefreshGateTest: the failure marker never read (L3).
-$m3 = Mutate $src 'if (File.Exists(failedFile)' 'if (false && File.Exists(failedFile)' 'marker-ignored'
+$m3 = Mutate $src 'if (SettingsStore.Exists(failedFile)' 'if (false && SettingsStore.Exists(failedFile)' 'marker-ignored'
 Expect-Killed 'refresh failure marker ignored' 'UninstallerRefreshGateTest' 'beta' $m3
 
 # 3b. 2.3.157 (gilfoyle M1): the 2.3.156 behavior, a stop-retrying marker on ANY
@@ -180,7 +180,7 @@ $m6d = Mutate $src 'undo.DnsChanged = SavedDnsRegister(info.Guid) != null;' '' '
 Expect-Killed 'X4: Return without a record leaves DNS changed' 'ApplyRecordTest' 'beta' $m6d
 $m6e = Mutate $src 'return (sawMode && sawDns) ? r : null;' 'return r;' 'x5-trust-cutoff'
 Expect-Killed 'X5: a cut-off record is trusted' 'ApplyRecordTest' 'beta' $m6e
-$m6f = Mutate $src 'if (path == null || File.Exists(path)) return;' 'if (path == null) return;' 't1-no-first-original-guard'
+$m6f = Mutate $src 'if (path == null || SettingsStore.Exists(path)) return;' 'if (path == null) return;' 't1-no-first-original-guard'
 Expect-Killed 'T1: the first saved DNS registration is overwritten by a second Apply' 'ApplyRecordTest' 'beta' $m6f
 
 # 3l. 2.3.163 (P1-P4, gilfoyle's design): each fix put back must fail ApplyRecordTest.

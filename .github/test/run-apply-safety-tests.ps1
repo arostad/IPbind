@@ -168,7 +168,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Upgrade-uninstaller unit tests failed' }
 # 2.3.161: Apply / Return to DHCP against a fake adapter: the Keep DHCP record always
 # matches what IPbind added, DNS registration is restored, a stale record gives no
 # netsh errors, and the inside-DHCP-network / in-use paths (simulated lease and ARP).
-foreach ($t in 'TitleBarTest', 'ApplyListTest', 'AdapterMemoryTest', 'ApplyRecordTest') {
+# 2.3.167: Settings window + portable settings ini.
+foreach ($t in 'TitleBarTest', 'ApplyListTest', 'AdapterMemoryTest', 'ApplyRecordTest', 'SettingsStoreTest') {
   $out = "$($t.ToLower())s.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" "/main:IPbindTest.$t" `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
