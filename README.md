@@ -26,6 +26,14 @@ The installer is recommended. It installs per-user under LocalAppData. IPbind as
 
 Prefer a single file? Download the portable version: [IPbind-Portable.exe](https://github.com/arostad/IPbind/releases/download/latest/IPbind-Portable.exe)
 
+### Install with winget
+
+```
+winget install --id arostad.IPbind -e
+```
+
+IPbind updates itself in-app. winget installs the same signed per-user installer as the download above. Package manifest: [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/arostad/IPbind).
+
 ## Screenshot
 
 <p align="center">
