@@ -47,6 +47,7 @@ namespace IPbindTest
             TestSettingsViewModel();
             TestAboutViewModel();
             TestAllAutomationIdsPresent();
+            TestAboutDeferredPrivacyPrompt();
             TestHeadlessEngineBridge();
             TestVisualTreeLayoutAudit();
 
@@ -284,6 +285,34 @@ namespace IPbindTest
                 "DhcpReminder AutomationIds present");
         }
 
+
+        static DependencyObject FindLogicalByAutomationId(DependencyObject root, string id)
+        {
+            if (root == null) return null;
+            if (string.Equals(System.Windows.Automation.AutomationProperties.GetAutomationId(root), id, StringComparison.Ordinal))
+                return root;
+            foreach (object child in LogicalTreeHelper.GetChildren(root))
+            {
+                DependencyObject d = child as DependencyObject;
+                if (d == null) continue;
+                DependencyObject found = FindLogicalByAutomationId(d, id);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static void TestAboutDeferredPrivacyPrompt()
+        {
+            bool promptCalledSync = false;
+            FakeSettingsAppService svc = new FakeSettingsAppService(true);
+            svc.LaunchUpdateCheckEnabled = false;
+            AboutViewModel vm = new AboutViewModel(svc, delegate { promptCalledSync = true; return false; });
+            AboutView view = new AboutView(vm);
+            CheckBox chk = FindLogicalByAutomationId(view, AutomationIds.AboutLaunchUpdateCheck) as CheckBox;
+            Assert(chk != null, "AboutView exposes About.LaunchUpdateCheck CheckBox");
+            chk.IsChecked = true;
+            Assert(!promptCalledSync, "Toggling About.LaunchUpdateCheck defers privacy consent off synchronous UIA TogglePattern");
+        }
 
         static void TestHeadlessEngineBridge()
         {

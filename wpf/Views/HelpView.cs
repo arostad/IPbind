@@ -158,9 +158,12 @@ namespace IPbind.Wpf.Views
             DockPanel barRow = new DockPanel();
             Button exportBtn = new Button
             {
-                Command = vm.ExportPdfCommand,
                 VerticalAlignment = VerticalAlignment.Center,
                 Content = MakeExportLabel()
+            };
+            exportBtn.Click += delegate
+            {
+                Dispatcher.BeginInvoke(new Action(delegate { vm.ExportPdfCommand.Execute(null); }), System.Windows.Threading.DispatcherPriority.Background);
             };
             exportBtn.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
             AutomationProperties.SetAutomationId(exportBtn, AutomationIds.HelpExportPdfButton);

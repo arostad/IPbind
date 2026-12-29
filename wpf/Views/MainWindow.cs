@@ -38,10 +38,10 @@ namespace IPbind.Wpf.Views
 
             TryLoadEmbeddedIcon();
 
-            vm.SettingsRequested += delegate { OpenSettings(SettingsTab.General); };
-            vm.GatewaySettingsRequested += delegate { OpenSettings(SettingsTab.Gateway); };
-            vm.AboutRequested += OpenAbout;
-            vm.CidrHelpRequested += delegate { OpenHelp(HelpTopicRegistry.CidrTopicId); };
+            vm.SettingsRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenSettings(SettingsTab.General); }), System.Windows.Threading.DispatcherPriority.Background); };
+            vm.GatewaySettingsRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenSettings(SettingsTab.Gateway); }), System.Windows.Threading.DispatcherPriority.Background); };
+            vm.AboutRequested += delegate { Dispatcher.BeginInvoke(new Action(OpenAbout), System.Windows.Threading.DispatcherPriority.Background); };
+            vm.CidrHelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.CidrTopicId); }), System.Windows.Threading.DispatcherPriority.Background); };
 
             Content = new MainWindowView(viewModel);
             SourceInitialized += delegate { ThemeManager.ApplyDarkTitleBar(this); };
@@ -58,19 +58,21 @@ namespace IPbind.Wpf.Views
 
         void OpenAbout()
         {
+            AboutWindow win = null;
             AboutViewModel avm = new AboutViewModel(
                 settingsSvc,
                 delegate
                 {
-                    PrivacyConsentWindow pw = new PrivacyConsentWindow(settingsSvc.GetFullPrivacyDocument(), theme) { Owner = this };
+                    PrivacyConsentWindow pw = new PrivacyConsentWindow(settingsSvc.GetFullPrivacyDocument(), theme) { Owner = win ?? (Window)this };
                     return pw.ShowDialog() == true;
                 });
-            AboutWindow win = new AboutWindow(avm, theme) { Owner = this };
+            win = new AboutWindow(avm, theme) { Owner = this };
             win.ShowDialog();
         }
 
         void OpenHelp(string topicId)
         {
+            HelpWindow win = null;
             HelpViewModel hvm = new HelpViewModel(
                 topicId,
                 delegate(string suggestedName)
@@ -82,9 +84,9 @@ namespace IPbind.Wpf.Views
                         DefaultExt = ".pdf",
                         FileName = suggestedName
                     };
-                    return dlg.ShowDialog(this) == true ? dlg.FileName : null;
+                    return dlg.ShowDialog(win ?? (Window)this) == true ? dlg.FileName : null;
                 });
-            HelpWindow win = new HelpWindow(hvm, theme) { Owner = this };
+            win = new HelpWindow(hvm, theme) { Owner = this };
             win.ShowDialog();
         }
 

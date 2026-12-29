@@ -305,8 +305,11 @@ namespace IPbind.Wpf.Views
 
             Hyperlink cidrLink = new Hyperlink(new Run("CIDR"))
             {
-                Command = vm.OpenCidrHelpCommand,
                 Cursor = Cursors.Hand
+            };
+            cidrLink.Click += delegate
+            {
+                Dispatcher.BeginInvoke(new Action(delegate { vm.OpenCidrHelpCommand.Execute(null); }), System.Windows.Threading.DispatcherPriority.Background);
             };
             cidrLink.SetResourceReference(TextElement.ForegroundProperty, "AccentTextBrush");
             AutomationProperties.SetAutomationId(cidrLink, AutomationIds.MainCidrHelpLink);

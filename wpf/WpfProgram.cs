@@ -1,9 +1,11 @@
 using System;
+using System.IO;
 using System.Windows;
 using IPbind.Wpf.Infrastructure;
 using IPbind.Wpf.Services;
 using IPbind.Wpf.ViewModels;
 using IPbind.Wpf.Views;
+using IPbind.Wpf.Views.Dialogs;
 
 namespace IPbind.Wpf
 {
@@ -16,14 +18,35 @@ namespace IPbind.Wpf
             try
             {
                 bool useFake = false;
+                bool skipReminder = false;
                 AppTheme theme = ThemeManager.DetectWindowsTheme();
                 if (args != null)
                 {
                     foreach (string a in args)
                     {
                         if (string.Equals(a, "--fake-net", StringComparison.OrdinalIgnoreCase)) useFake = true;
+                        else if (string.Equals(a, "--skip-reminder", StringComparison.OrdinalIgnoreCase)) skipReminder = true;
                         else if (string.Equals(a, "--dark", StringComparison.OrdinalIgnoreCase)) theme = AppTheme.Dark;
                         else if (string.Equals(a, "--light", StringComparison.OrdinalIgnoreCase)) theme = AppTheme.Light;
+                    }
+                }
+
+                Application app = new Application();
+                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+                if (!useFake && !skipReminder)
+                {
+                    string appDir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                        BuildInfo.AppName);
+                    string remFile = Path.Combine(appDir, "dhcp-reminder-dismissed.txt");
+                    if (!SettingsStore.Exists(remFile))
+                    {
+                        DhcpReminderWindow rem = new DhcpReminderWindow(theme);
+                        if (rem.ShowDialog() != true)
+                            return;
+                        if (rem.DontShowAgain)
+                            SettingsStore.WriteAllText(remFile, "1");
                     }
                 }
 
@@ -32,8 +55,9 @@ namespace IPbind.Wpf
                 MainWindowViewModel vm = new MainWindowViewModel(net);
                 vm.Initialize();
 
-                Application app = new Application();
                 MainWindow win = new MainWindow(vm, settingsSvc, theme);
+                app.MainWindow = win;
+                app.ShutdownMode = ShutdownMode.OnMainWindowClose;
                 app.Run(win);
             }
             catch (Exception ex)

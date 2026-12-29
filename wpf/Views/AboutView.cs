@@ -147,7 +147,25 @@ namespace IPbind.Wpf.Views
                 Margin = new Thickness(0, 0, 0, 12)
             };
             chkLaunch.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
-            chkLaunch.SetBinding(CheckBox.IsCheckedProperty, new Binding("LaunchUpdateCheck") { Mode = BindingMode.TwoWay });
+            chkLaunch.SetBinding(CheckBox.IsCheckedProperty, new Binding("LaunchUpdateCheck") { Mode = BindingMode.OneWay });
+            bool syncingLaunchCheck = false;
+            RoutedEventHandler onLaunchToggle = delegate
+            {
+                if (syncingLaunchCheck) return;
+                bool target = chkLaunch.IsChecked == true;
+                if (target == vm.LaunchUpdateCheck) return;
+                syncingLaunchCheck = true;
+                try { chkLaunch.SetCurrentValue(CheckBox.IsCheckedProperty, vm.LaunchUpdateCheck); }
+                finally { syncingLaunchCheck = false; }
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    syncingLaunchCheck = true;
+                    try { vm.LaunchUpdateCheck = target; }
+                    finally { syncingLaunchCheck = false; }
+                }), System.Windows.Threading.DispatcherPriority.Background);
+            };
+            chkLaunch.Checked += onLaunchToggle;
+            chkLaunch.Unchecked += onLaunchToggle;
             AutomationProperties.SetAutomationId(chkLaunch, AutomationIds.AboutLaunchUpdateCheck);
             body.Children.Add(chkLaunch);
 
@@ -202,7 +220,7 @@ namespace IPbind.Wpf.Views
         {
             Title = "About " + BuildInfo.AppName;
             Width = 540;
-            Height = 400;
+            Height = 445;
             MinWidth = 480;
             MinHeight = 360;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
