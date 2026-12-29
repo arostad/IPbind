@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using IPbind.Wpf.Infrastructure;
 using IPbind.Wpf.Services;
@@ -13,6 +14,17 @@ namespace IPbind.Wpf
     {
         [STAThread]
         public static void Main(string[] args)
+        {
+            // Single-exe csc builds have no App.config, so .NET Framework 4.6.2+ defaults
+            // WPF's per-monitor DPI switches to legacy opt-out (true). Enable them here
+            // BEFORE any WPF type is loaded or JIT-compiled in RunWpf.
+            AppContext.SetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges", false);
+            AppContext.SetSwitch("Switch.System.Windows.DoNotUsePresentationDpiCapabilityTier2OrGreater", false);
+            RunWpf(args);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void RunWpf(string[] args)
         {
             DebugLog.Start();
             try
