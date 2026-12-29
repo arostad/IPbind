@@ -276,14 +276,13 @@ $mCrash = Mutate $src "        public static UpdateInfo Check()`n        {`n" " 
 Expect-NotAssertionKill 'crash-not-kill' 'UpdatePingSkipTest' 'beta' $mCrash
 
 # 4c. 2.3.167: a fallback portable reset must never delete the installed copy's settings.
-$mReset = Mutate $src '                if (fellBack)
-                {
-                    return new ResetResult(false,' '                if (fellBack && Directory.Exists(AppDataDir))
-                {
-                    foreach (string f in Directory.GetFiles(AppDataDir, "*.txt"))
-                        File.Delete(f);
-                    return new ResetResult(false,' 'fallback-reset-deletes-installed'
+$mReset = Mutate $src '                        if (Directory.Exists(dir)) Directory.Delete(dir, true);' '                        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                        if (Directory.Exists(AppDataDir)) { foreach (string f in Directory.GetFiles(AppDataDir, "*.txt")) File.Delete(f); }' 'fallback-reset-deletes-installed'
 foreach ($c in 'beta', 'prod') { Expect-Killed 'fallback reset deletes installed settings' 'SettingsStoreTest' $c $mReset }
+
+# 4d. 2.3.167b: the portable fallback must not write the installed copy's AppData files.
+$mMap = Mutate $src '                return Path.Combine(FallbackDir, Path.GetFileName(full));' '                return path;' 'fallback-writes-installed-files'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'fallback writes installed settings files' 'SettingsStoreTest' $c $mMap }
 
 # 5. Prod privacy guard: a real prod build from a temp copy. The unmutated copy
 # must pass; each wording mutant must fail.

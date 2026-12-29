@@ -85,6 +85,25 @@ namespace IPbindTest
             return r;
         }
 
+        // Files and folders of the installed copy: everything in dir except the
+        // portable fallback folder (portable-fallback) itself.
+        static System.Collections.Generic.Dictionary<string, string> InstalledOnly(string dir)
+        {
+            System.Collections.Generic.Dictionary<string, string> all = Snapshot(dir);
+            System.Collections.Generic.Dictionary<string, string> kept = new System.Collections.Generic.Dictionary<string, string>();
+            foreach (System.Collections.Generic.KeyValuePair<string, string> kv in all)
+                if (!kv.Key.StartsWith("\\portable-fallback\\", StringComparison.OrdinalIgnoreCase)) kept[kv.Key] = kv.Value;
+            return kept;
+        }
+
+        // StorageLocation if the store has it, else "(none)".
+        static string Location()
+        {
+            System.Reflection.PropertyInfo p = typeof(IPbind.SettingsStore).GetProperty("StorageLocation");
+            if (p == null) return "(none)";
+            return (p.GetValue(null, null) as string) ?? "(null)";
+        }
+
         [STAThread]
         static int Main()
         {
@@ -219,15 +238,18 @@ namespace IPbindTest
                     string p3 = Path.Combine(appData3, "ip-list.txt");
                     IPbind.SettingsStore.EnsureDirectory(appData3);
                     IPbind.SettingsStore.WriteAllText(p3, "1.1.1.1/24");
-                    Expect(File.Exists(p3), "fallback: settings written to AppData as files");
+                    string fb3 = Path.Combine(appData3, "portable-fallback");
+                    Expect(!File.Exists(p3) && File.Exists(Path.Combine(fb3, "ip-list.txt")), "fallback: settings written to the isolated portable-fallback folder, not AppData itself");
                     Expect(!File.Exists(Path.Combine(ro, "IPbind-Portable.settings.ini")), "fallback: no ini in the read-only folder");
                     Expect(IPbind.SettingsStore.TakeFallbackNotice(), "fallback: notice shown the first time");
                     Expect(!IPbind.SettingsStore.TakeFallbackNotice(), "fallback: notice not shown again");
-                    System.Collections.Generic.Dictionary<string, string> readOnlyBefore = Snapshot(appData3);
+                    Expect(File.Exists(Path.Combine(fb3, "portable-fallback-notice.txt")) && !File.Exists(Path.Combine(appData3, "portable-fallback-notice.txt")),
+                        "fallback: notice flag lives in the isolated portable-fallback folder");
+                    System.Collections.Generic.Dictionary<string, string> readOnlyBefore = InstalledOnly(appData3);
                     bool roOk; string roMessage;
                     ResetAndGet(out roOk, out roMessage);
-                    Expect(!roOk && roMessage.Contains("not reset") && SameSnapshot(readOnlyBefore, Snapshot(appData3)),
-                        "reset fallback: read-only exe folder refuses reset and preserves AppData files");
+                    Expect(roOk && (!Directory.Exists(fb3) || Directory.GetFiles(fb3).Length == 0) && SameSnapshot(readOnlyBefore, InstalledOnly(appData3)),
+                        "reset fallback: read-only exe folder clears only the isolated folder and preserves AppData files");
                 }
                 finally
                 {
@@ -272,30 +294,136 @@ namespace IPbindTest
                 Use(missingPortable, shared, false);
                 Expect(IPbind.SettingsStore.FellBackToAppData, "reset fallback: fallback mode is active");
                 ResetAndGet(out resetOk, out resetMessage);
-                Expect(SameSnapshot(installedBefore, Snapshot(shared)), "reset fallback: reset never deletes or changes the installed copy's settings");
-                Expect(!resetOk && resetMessage.Contains("not reset") && resetMessage.Contains(shared),
-                    "reset fallback: refuses with a clear message for the UI (got '" + resetMessage + "')");
+                Expect(SameSnapshot(installedBefore, InstalledOnly(shared)), "reset fallback: reset never deletes or changes the installed copy's settings");
+                Expect(resetOk && resetMessage.Contains("were reset") && resetMessage.Contains(Path.Combine(shared, "portable-fallback")),
+                    "reset fallback: clears only the isolated folder and says so (got '" + resetMessage + "')");
 
                 int fallbackImported = IPbind.SettingsStore.ImportInstalled();
-                Expect(fallbackImported == 0 && SameSnapshot(installedBefore, Snapshot(shared)),
+                Expect(fallbackImported == 0 && SameSnapshot(installedBefore, InstalledOnly(shared)),
                     "import copy: fallback import does not change installed originals");
 
+                Use(missingPortable, shared, false);
                 IPbind.SettingsStore.WriteAllText(Path.Combine(shared, "gateway.txt"), "changed by portable fallback");
-                System.Collections.Generic.Dictionary<string, string> afterFallbackWrite = Snapshot(shared);
+                string fbGw = Path.Combine(shared, "portable-fallback", "gateway.txt");
+                Expect(File.Exists(fbGw) && File.ReadAllText(fbGw) == "changed by portable fallback",
+                    "fallback writes: portable fallback write goes to the isolated folder");
+                System.Collections.Generic.Dictionary<string, string> afterFallbackWrite = InstalledOnly(shared);
                 IPbind.SettingsStore.ResetDecision();
                 ResetAndGet(out resetOk, out resetMessage);
-                Expect(!resetOk && SameSnapshot(afterFallbackWrite, Snapshot(shared)),
-                    "reset fallback: after a portable write and restart, reset still refuses and changes nothing");
+                Expect(resetOk && SameSnapshot(afterFallbackWrite, InstalledOnly(shared)) && SameSnapshot(installedBefore, InstalledOnly(shared)),
+                    "reset fallback: after a portable write and restart, reset clears only the isolated folder");
 
                 string emptyShared = Path.Combine(root, "empty-appdata");
                 Use(missingPortable, emptyShared, false);
                 ResetAndGet(out resetOk, out resetMessage);
-                Expect(!resetOk && !Directory.Exists(emptyShared), "reset fallback: refuses without creating an AppData folder");
+                Expect(resetOk && !Directory.Exists(emptyShared), "reset fallback: succeeds without creating an AppData folder");
 
                 Use(exeI, shared, true);
                 ResetAndGet(out resetOk, out resetMessage);
-                Expect(!resetOk && SameSnapshot(afterFallbackWrite, Snapshot(shared)),
+                Expect(!resetOk && SameSnapshot(afterFallbackWrite, InstalledOnly(shared)),
                     "reset: installed copy refuses portable reset and keeps its settings");
+
+                // 9. 2.3.167b stage 1b: the portable fallback must be isolated from the
+                // installed copy's files. Its folder is %APPDATA%\<AppName>\portable-fallback\.
+                string iso = Path.Combine(root, "iso-appdata"); Directory.CreateDirectory(iso);
+                Use(exeI, iso, true);
+                foreach (string n in Names)
+                    IPbind.SettingsStore.WriteAllText(Path.Combine(iso, n), "installed " + n + "\r\n");
+                File.WriteAllText(Path.Combine(iso, "portable-fallback-notice.txt"), "installed-side notice\r\n");
+                Directory.CreateDirectory(Path.Combine(iso, "sub"));
+                File.WriteAllText(Path.Combine(iso, "sub", "nested.txt"), "nested installed data");
+                System.Collections.Generic.Dictionary<string, string> isoInstalled = InstalledOnly(iso);
+                string fb = Path.Combine(iso, "portable-fallback");
+                string missingPortable2 = Path.Combine(root, "missing-portable-folder-2", "IPbind-Portable.exe");
+
+                // (d) installed copy paths unchanged.
+                Expect(SameSnapshot(isoInstalled, Snapshot(iso)) && !Directory.Exists(fb),
+                    "installed paths: installed writes land directly in AppData, no portable-fallback folder");
+                Expect(Location() == iso, "installed paths: StorageLocation is the AppData folder (got '" + Location() + "')");
+                IPbind.SettingsStore.WriteAllText(Path.Combine(iso, "gateway.txt"), "installed gateway changed\r\n");
+                Expect(File.ReadAllText(Path.Combine(iso, "gateway.txt")) == "installed gateway changed\r\n" && !Directory.Exists(fb),
+                    "installed paths: an installed write changes the AppData file itself");
+                IPbind.SettingsStore.WriteAllText(Path.Combine(iso, "gateway.txt"), "installed gateway.txt\r\n");
+                isoInstalled = InstalledOnly(iso);
+
+                Use(missingPortable2, iso, false);
+                Expect(IPbind.SettingsStore.FellBackToAppData, "isolation: fallback mode is active");
+                Expect(Location() == fb, "isolation: StorageLocation is the portable-fallback folder (got '" + Location() + "')");
+
+                // (b) fallback reads come only from the isolated folder.
+                bool seesInstalled = false;
+                foreach (string n in Names)
+                    if (IPbind.SettingsStore.Exists(Path.Combine(iso, n))) seesInstalled = true;
+                Expect(!seesInstalled, "fallback reads: installed settings are not visible to the fallback portable copy");
+                bool threw = false;
+                try { IPbind.SettingsStore.ReadAllText(Path.Combine(iso, "ip-list.txt")); } catch (IOException) { threw = true; }   // FileNotFound or DirectoryNotFound: missing
+                Expect(threw, "fallback reads: reading a setting only the installed copy has fails as missing");
+                Directory.CreateDirectory(fb);
+                File.WriteAllText(Path.Combine(fb, "ip-list.txt"), "fallback own list\r\n");
+                Expect(IPbind.SettingsStore.Exists(Path.Combine(iso, "ip-list.txt"))
+                    && IPbind.SettingsStore.ReadAllText(Path.Combine(iso, "ip-list.txt")) == "fallback own list\r\n",
+                    "fallback reads: a setting in the isolated folder is read from there");
+                Expect(!IPbind.SettingsStore.Exists(Path.Combine(iso, "adapter.txt")),
+                    "fallback reads: a setting missing from the isolated folder is missing even if installed has it");
+
+                // (a) every portable write in fallback leaves the installed copy's files byte-for-byte identical.
+                bool installedSame = true; string firstDiff = "";
+                System.Action<string> step = delegate(string what)
+                {
+                    if (installedSame && !SameSnapshot(isoInstalled, InstalledOnly(iso))) { installedSame = false; firstDiff = what; }
+                };
+                IPbind.SettingsStore.EnsureDirectory(iso); step("EnsureDirectory");
+                foreach (string n in Names) IPbind.SettingsStore.WriteAllText(Path.Combine(iso, n), "portable fallback " + n + "\r\n");
+                step("WriteAllText");
+                IPbind.SettingsStore.WriteAllLines(Path.Combine(iso, "gateway.txt"), new string[] { "enabled=1", "gateway=10.0.0.254" });
+                step("WriteAllLines");
+                string isoRec = Path.Combine(iso, "keep-dhcp-ffff0000.txt");
+                IPbind.SettingsStore.WriteAllLines(isoRec + ".tmp", new string[] { "mode=keepdhcp" }); step("temp write");
+                IPbind.SettingsStore.Move(isoRec + ".tmp", isoRec); step("Move");
+                IPbind.SettingsStore.WriteAllLines(isoRec + ".tmp", new string[] { "mode=keepdhcp", "dns=1" });
+                IPbind.SettingsStore.Replace(isoRec + ".tmp", isoRec, null); step("Replace");
+                IPbind.SettingsStore.Delete(Path.Combine(iso, "adapter.txt")); step("Delete");
+                IPbind.DismissedPopups.Reset(IPbind.DismissedPopups.FilesIn(iso)); step("reset dismissed popups");
+                IPbind.SettingsStore.TakeFallbackNotice(); step("fallback notice");
+                IPbind.SettingsStore.ImportInstalled(); step("import");
+                Expect(installedSame, "fallback writes: installed copy's files byte-for-byte identical after every portable write"
+                    + (installedSame ? "" : " (changed by " + firstDiff + ")"));
+                Expect(File.Exists(Path.Combine(fb, "ip-list.txt")) && File.ReadAllText(Path.Combine(fb, "ip-list.txt")) == "portable fallback ip-list.txt\r\n",
+                    "fallback writes: the portable write landed in the isolated folder");
+                Expect(File.Exists(Path.Combine(fb, "keep-dhcp-ffff0000.txt")) && File.ReadAllText(Path.Combine(fb, "keep-dhcp-ffff0000.txt")).Contains("dns=1")
+                    && !File.Exists(Path.Combine(fb, "keep-dhcp-ffff0000.txt.tmp")),
+                    "fallback writes: temp then Replace lands in the isolated folder");
+                Expect(!File.Exists(Path.Combine(fb, "adapter.txt")), "fallback writes: Delete removes the isolated copy only");
+                Expect(IPbind.SettingsStore.ReadAllText(Path.Combine(iso, "gateway.txt")).Contains("gateway=10.0.0.254"),
+                    "fallback reads: reads return what the fallback copy wrote");
+                Expect(SameSnapshot(isoInstalled, InstalledOnly(iso)), "import copy: fallback import only reads the installed files");
+
+                // Restart: still isolated.
+                IPbind.SettingsStore.ResetDecision();
+                Expect(IPbind.SettingsStore.FellBackToAppData && IPbind.SettingsStore.ReadAllText(Path.Combine(iso, "ip-list.txt")) == "portable fallback ip-list.txt\r\n",
+                    "fallback reads: after a restart the fallback copy still reads its isolated folder");
+
+                // (c) Reset in fallback touches only the isolated folder.
+                File.WriteAllText(Path.Combine(fb, "sub-note.txt"), "x");
+                bool isoOk; string isoMessage;
+                ResetAndGet(out isoOk, out isoMessage);
+                string[] fbLeft = Directory.Exists(fb) ? Directory.GetFiles(fb) : new string[0];
+                Expect(isoOk && fbLeft.Length == 0, "reset fallback: clears the isolated fallback folder (left " + fbLeft.Length + ")");
+                Expect(SameSnapshot(isoInstalled, InstalledOnly(iso)), "reset fallback: installed copy's files byte-for-byte identical after reset");
+                Expect(isoMessage.Contains("reset") && isoMessage.Contains(fb) && !isoMessage.Contains("not reset"),
+                    "reset fallback: message says what was reset (got '" + isoMessage + "')");
+                Expect(!IPbind.SettingsStore.Exists(Path.Combine(iso, "ip-list.txt")), "reset fallback: fallback settings are back to defaults");
+
+                // (d) again: the installed copy still uses its own files after all of this.
+                Use(exeI, iso, true);
+                Expect(!IPbind.SettingsStore.IsPortable && Location() == iso
+                    && IPbind.SettingsStore.ReadAllText(Path.Combine(iso, "ip-list.txt")) == "installed ip-list.txt\r\n",
+                    "installed paths: installed copy still reads its own AppData files");
+                IPbind.SettingsStore.WriteAllText(Path.Combine(iso, "adapter.txt"), "installed adapter again\r\n");
+                Expect(File.ReadAllText(Path.Combine(iso, "adapter.txt")) == "installed adapter again\r\n",
+                    "installed paths: installed copy still writes its own AppData files");
+                string[] fbAfterInstalled = Directory.Exists(fb) ? Directory.GetFiles(fb) : new string[0];
+                Expect(fbAfterInstalled.Length == 0, "installed paths: installed writes never go to the portable-fallback folder");
             }
             catch (Exception ex)
             {

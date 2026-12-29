@@ -10682,7 +10682,8 @@ namespace IPbind
         public static bool IsPortable { get { Decide(); return portable; } }
         // Portable and the ini next to the exe is in use.
         public static bool IniActive { get { Decide(); return iniActive; } }
-        // Portable but the exe folder is not writable: settings stay in AppData.
+        // Portable but the exe folder is not writable: settings go to the
+        // isolated fallback folder inside AppData, never the installed copy's files.
         public static bool FellBackToAppData { get { Decide(); return fellBack; } }
         public static string IniPath { get { Decide(); return iniPath; } }
 
@@ -10844,19 +10845,64 @@ namespace IPbind
             return result.ToArray();
         }
 
+        // ---- portable fallback isolation (2.3.167b) ----
+
+        // Folder name under %APPDATA%\<AppName> that holds the portable copy's
+        // settings when it cannot write next to its exe.
+        public const string FallbackFolderName = "portable-fallback";
+
+        public static string FallbackDir
+        {
+            get { return Path.Combine(AppDataDir, FallbackFolderName); }
+        }
+
+        // Where this copy keeps its settings, for the Settings window to show:
+        // the ini next to the exe, the isolated fallback folder, or AppData.
+        public static string StorageLocation
+        {
+            get
+            {
+                Decide();
+                if (iniActive) return iniPath;
+                if (fellBack) return FallbackDir;
+                return AppDataDir;
+            }
+        }
+
+        // In fallback mode a settings path directly inside %APPDATA%\<AppName>
+        // is redirected to the same file name in the isolated fallback folder.
+        // Every other path, and every path of the installed copy or the ini
+        // mode, is returned unchanged.
+        static string MapPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return path;
+            Decide();
+            if (!fellBack) return path;
+            try
+            {
+                string full = Path.GetFullPath(path);
+                string dir = Path.GetDirectoryName(full);
+                if (dir == null) return path;
+                if (!string.Equals(NormDir(dir), NormDir(AppDataDir), StringComparison.OrdinalIgnoreCase))
+                    return path;
+                return Path.Combine(FallbackDir, Path.GetFileName(full));
+            }
+            catch { return path; }
+        }
+
         // ---- the File-shaped helpers the app calls ----
 
         public static bool Exists(string path)
         {
             string key = KeyFor(path);
-            if (key == null) return File.Exists(path);
+            if (key == null) return File.Exists(MapPath(path));
             lock (gate) { return ReadIni(iniPath).ContainsKey(key); }
         }
 
         public static string ReadAllText(string path)
         {
             string key = KeyFor(path);
-            if (key == null) return File.ReadAllText(path);
+            if (key == null) return File.ReadAllText(MapPath(path));
             lock (gate)
             {
                 Dictionary<string, string> map = ReadIni(iniPath);
@@ -10874,22 +10920,37 @@ namespace IPbind
         public static void WriteAllText(string path, string contents)
         {
             string key = KeyFor(path);
-            if (key == null) { File.WriteAllText(path, contents); return; }
+            if (key == null) { WriteFile(MapPath(path), contents, null); return; }
             Put(key, contents);
         }
 
         public static void WriteAllLines(string path, string[] lines)
         {
             string key = KeyFor(path);
-            if (key == null) { File.WriteAllLines(path, lines); return; }
+            if (key == null) { WriteFile(MapPath(path), null, lines); return; }
             Put(key, Lines(lines));
         }
 
         public static void Delete(string path)
         {
             string key = KeyFor(path);
-            if (key == null) { File.Delete(path); return; }
+            if (key == null) { File.Delete(MapPath(path)); return; }
             Remove(key);
+        }
+
+        // Writes a real settings file. In fallback mode the isolated folder is
+        // created on demand; other modes write exactly as before.
+        static void WriteFile(string real, string text, string[] lines)
+        {
+            Decide();
+            if (fellBack)
+            {
+                string dir = Path.GetDirectoryName(real);
+                if (dir != null && string.Equals(NormDir(dir), NormDir(FallbackDir), StringComparison.OrdinalIgnoreCase))
+                    Directory.CreateDirectory(dir);
+            }
+            if (lines != null) File.WriteAllLines(real, lines);
+            else File.WriteAllText(real, text);
         }
 
         static void Rename(string src, string dst, bool replace)
@@ -10898,8 +10959,12 @@ namespace IPbind
             string kd = KeyFor(dst);
             if (ks == null && kd == null)
             {
-                if (replace) File.Replace(src, dst, null);
-                else File.Move(src, dst);
+                string rs = MapPath(src);
+                string rd = MapPath(dst);
+                Decide();
+                if (fellBack) Directory.CreateDirectory(FallbackDir);
+                if (replace) File.Replace(rs, rd, null);
+                else File.Move(rs, rd);
                 return;
             }
             if (ks == null || kd == null)
@@ -10930,6 +10995,18 @@ namespace IPbind
                 {
                     if (string.Equals(NormDir(dir), NormDir(AppDataDir), StringComparison.OrdinalIgnoreCase))
                         return;
+                }
+                catch { }
+            }
+            if (fellBack)
+            {
+                try
+                {
+                    if (string.Equals(NormDir(dir), NormDir(AppDataDir), StringComparison.OrdinalIgnoreCase))
+                    {
+                        Directory.CreateDirectory(FallbackDir);
+                        return;
+                    }
                 }
                 catch { }
             }
@@ -10994,9 +11071,9 @@ namespace IPbind
             }
         }
 
-        // Reset settings: removes only the portable ini. In fallback mode AppData
-        // is shared with the installed copy, and either copy may have written the
-        // same files, so refuse rather than risk deleting installed settings.
+        // Reset settings: removes only the portable ini. In fallback mode it
+        // clears only the isolated fallback folder, never the installed copy's
+        // files in %APPDATA%\<AppName>.
         public static ResetResult ResetPortableSettings()
         {
             Decide();
@@ -11009,17 +11086,29 @@ namespace IPbind
                 }
                 if (fellBack)
                 {
-                    return new ResetResult(false,
-                        "Settings were not reset. The portable app cannot save settings next to itself, so it uses " +
-                        AppDataDir + ", which the installed app also uses. Nothing was deleted.");
+                    string dir = FallbackDir;
+                    try
+                    {
+                        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                    }
+                    catch (Exception ex)
+                    {
+                        return new ResetResult(false,
+                            "Settings were not reset. The portable fallback folder " + dir +
+                            " could not be cleared: " + ex.Message);
+                    }
+                    return new ResetResult(true,
+                        "Portable settings were reset. Only the portable fallback folder " + dir +
+                        " was cleared. The installed app's settings were not changed.");
                 }
                 return new ResetResult(false,
                     "Settings were not reset. This reset is only for the portable copy of IPbind.");
             }
         }
 
-        // One-time notice when the portable copy had to fall back to AppData.
-        // The flag lives in AppData because the exe folder is not writable.
+        // One-time notice when the portable copy had to fall back. The flag
+        // lives in the isolated fallback folder, because the exe folder is not
+        // writable and the AppData folder itself belongs to the installed copy.
         public const string FallbackNoticeFile = "portable-fallback-notice.txt";
 
         public static bool TakeFallbackNotice()
@@ -11028,9 +11117,9 @@ namespace IPbind
             if (!fellBack) return false;
             try
             {
-                string flag = Path.Combine(AppDataDir, FallbackNoticeFile);
+                string flag = Path.Combine(FallbackDir, FallbackNoticeFile);
                 if (File.Exists(flag)) return false;
-                Directory.CreateDirectory(AppDataDir);
+                Directory.CreateDirectory(FallbackDir);
                 File.WriteAllText(flag, "Shown in v" + BuildInfo.DisplayVersion + "\r\n");
                 return true;
             }
