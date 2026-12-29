@@ -26,15 +26,26 @@ namespace IPbind
             AdapterPopupOffFile = Path.Combine(AppDir, "adapter-popup-off.txt");
             KeepDhcpFile = Path.Combine(AppDir, "keep-dhcp.txt");
 
+            WpfLogSink = delegate { };
             combo = new ComboBox();
             chkAll = new CheckBox();
             txtIPs = new TextBox();
             chkKeepDhcp = new CheckBox();
             chkGateway = new CheckBox();
+            lblGwOn = new Label();
+            lblGateway = new Label();
+            lblDns1 = new Label();
+            lblDns2 = new Label();
             cboGwIp = new ComboBox();
             txtGateway = new TextBox();
             txtDns1 = new TextBox();
             txtDns2 = new TextBox();
+            lblStatus = new Label();
+            btnBind = new Button();
+            btnDhcp = new Button();
+            btnClear = new Button();
+            btnAbout = new Button();
+            console = new ConsoleBox();
 
             LoadKeepDhcpPref();
             LoadList();
@@ -54,7 +65,7 @@ namespace IPbind
                     Description = a.Description,
                     Status = a.Status,
                     Mac = a.Mac,
-                    DisplayText = a.ToString()
+                    DisplayText = a.Name + (string.IsNullOrEmpty(a.Description) ? "" : " — " + a.Description) + (string.IsNullOrEmpty(a.Status) ? "" : " (" + a.Status + ")")
                 });
             }
             summaryLog = "Listed " + list.Count + " interface(s) (" + (showAll ? "all" : "wired only") + ").";
@@ -192,7 +203,7 @@ namespace IPbind
         {
             WpfLogSink = log;
             try { ShowCurrentConfig(alias); }
-            finally { WpfLogSink = null; }
+            finally { WpfLogSink = delegate { }; }
         }
 
         internal bool WpfApplyStaticIps(string alias, string ipListText, bool keepDhcp, Action<string, string> log)
@@ -205,7 +216,7 @@ namespace IPbind
                 chkKeepDhcp.Checked = keepDhcp;
                 return InvokeBind();
             }
-            finally { WpfLogSink = null; }
+            finally { WpfLogSink = delegate { }; }
         }
 
         internal bool WpfReturnToDhcp(string alias, Action<string, string> log)
@@ -216,7 +227,7 @@ namespace IPbind
                 SelectAdapterInHeadlessCombo(alias);
                 return InvokeDhcp();
             }
-            finally { WpfLogSink = null; }
+            finally { WpfLogSink = delegate { }; }
         }
     }
 }

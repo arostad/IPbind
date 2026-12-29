@@ -7,6 +7,7 @@ namespace IPbind.Wpf.Services
     public sealed class HelpTopic
     {
         public string Id { get; set; }
+        public string NavTitle { get; set; }
         public string Title { get; set; }
         public string Subtitle { get; set; }
         public string SuggestedPdfName { get; set; }
@@ -28,6 +29,7 @@ namespace IPbind.Wpf.Services
                 new HelpTopic
                 {
                     Id = CidrTopicId,
+                    NavTitle = "CIDR Notation & Subnets",
                     Title = "CIDR Notation & Subnet Reference",
                     Subtitle = "Plain-English guide to /prefix notation, IPv4 subnet masks, private ranges, and last-octet binary.",
                     SuggestedPdfName = "IPbind-CIDR-Reference.pdf",

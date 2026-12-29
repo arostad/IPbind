@@ -1,3 +1,4 @@
+using System.Windows.Controls.Primitives;
 using IPbind;
 using System;
 using System.Collections.Generic;
@@ -46,6 +47,8 @@ namespace IPbindTest
             TestSettingsViewModel();
             TestAboutViewModel();
             TestAllAutomationIdsPresent();
+            TestHeadlessEngineBridge();
+            TestVisualTreeLayoutAudit();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -281,6 +284,152 @@ namespace IPbindTest
                 "DhcpReminder AutomationIds present");
         }
 
+
+        static void TestHeadlessEngineBridge()
+        {
+            MainForm engine = new MainForm(true);
+            Assert(engine != null, "Headless MainForm(true) constructs without NRE");
+            GatewaySummary gw = engine.WpfLoadGatewaySummary();
+            Assert(gw != null, "Headless WpfLoadGatewaySummary succeeds");
+            bool upgraded;
+            string ips = engine.WpfLoadIpList(out upgraded);
+            Assert(ips != null, "Headless WpfLoadIpList returns text");
+            BannerState banner = engine.WpfGetBannerState("");
+            Assert(banner != null && banner.Kind == BannerKind.Green, "Headless WpfGetBannerState('') returns Green");
+        }
+
+        static void TestVisualTreeLayoutAudit()
+        {
+            int[] scales = new int[] { 100, 150, 175, 225 };
+            AppTheme[] themes = new AppTheme[] { AppTheme.Dark, AppTheme.Light };
+            HashSet<string> allowedScrolls = new HashSet<string>(StringComparer.Ordinal)
+            {
+                AutomationIds.MainConsoleOutput,
+                AutomationIds.MainIpListTextBox,
+                AutomationIds.HelpContentScroll,
+                AutomationIds.PrivacyTextBox
+            };
+
+            foreach (AppTheme theme in themes)
+            {
+                foreach (int scale in scales)
+                {
+                    string tag = theme + "@" + scale + "%";
+
+                    // Main window
+                    FakeNetworkService fNet = new FakeNetworkService(true);
+                    MainWindowViewModel mVm = new MainWindowViewModel(fNet, () => "19:12:30");
+                    mVm.Initialize();
+                    AuditScreen("Main(" + tag + ")", new MainWindowView(mVm), 1120, 684, theme, allowedScrolls);
+
+                    // Settings tabs (General, Gateway, Storage)
+                    AuditScreen("Settings-General(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General)), 600, 494, theme, allowedScrolls);
+                    AuditScreen("Settings-Gateway(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Gateway)), 600, 494, theme, allowedScrolls);
+                    AuditScreen("Settings-Storage(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Storage)), 600, 494, theme, allowedScrolls);
+
+                    // About
+                    AuditScreen("About(" + tag + ")", new AboutView(new AboutViewModel(new FakeSettingsAppService(false))), 540, 364, theme, allowedScrolls);
+
+                    // Help (CIDR)
+                    AuditScreen("Help-CIDR(" + tag + ")", new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId)), 980, 644, theme, allowedScrolls);
+
+                    // Popups
+                    AuditScreen("Popup-DhcpReminder(" + tag + ")", new DhcpReminderView(), 600, 474, theme, allowedScrolls);
+                    AuditScreen("Popup-Notice(" + tag + ")", new NoticeDialogView("Adapter not connected", "The remembered adapter 'Onboard Ethernet' is not connected.", true), 480, 214, theme, allowedScrolls);
+                    AuditScreen("Popup-Privacy(" + tag + ")", new PrivacyConsentView(new FakeSettingsAppService(false).GetFullPrivacyDocument()), 540, 384, theme, allowedScrolls);
+                }
+            }
+        }
+
+        static void AuditScreen(string name, FrameworkElement view, double width, double height, AppTheme theme, HashSet<string> allowedScrolls)
+        {
+            ThemeManager.ApplyTheme(view.Resources, theme);
+            view.Width = width;
+            view.Height = height;
+            LayoutControl(view, width, height);
+
+            List<string> issues = new List<string>();
+            WalkAudit(view, view, allowedScrolls, false, issues);
+
+            if (issues.Count == 0)
+            {
+                passed++;
+            }
+            else
+            {
+                failed++;
+                Console.WriteLine("FAIL LayoutAudit " + name + ": " + string.Join(" | ", issues.ToArray()));
+            }
+        }
+
+        static void WalkAudit(FrameworkElement root, DependencyObject obj, HashSet<string> allowedScrolls, bool insideAllowedScroll, List<string> issues)
+        {
+            if (obj == null || !(obj is Visual)) return;
+            FrameworkElement fe = obj as FrameworkElement;
+            if (fe != null && fe.Visibility != Visibility.Visible) return;
+
+            bool nowInsideAllowed = insideAllowedScroll;
+            ScrollViewer sv = obj as ScrollViewer;
+            if (sv != null)
+            {
+                string id = AutomationProperties.GetAutomationId(sv) ?? "";
+                bool isTextBoxHost = sv.Name == "PART_ContentHost";
+                if (allowedScrolls.Contains(id) || isTextBoxHost)
+                {
+                    nowInsideAllowed = true;
+                }
+                else
+                {
+                    if (sv.ExtentHeight > sv.ViewportHeight + 0.5)
+                        issues.Add("Unintended vertical clip in ScrollViewer (ExtentH=" + sv.ExtentHeight.ToString("F1") + " > ViewportH=" + sv.ViewportHeight.ToString("F1") + ")");
+                    if (sv.ExtentWidth > sv.ViewportWidth + 0.5)
+                        issues.Add("Unintended horizontal clip in ScrollViewer (ExtentW=" + sv.ExtentWidth.ToString("F1") + " > ViewportW=" + sv.ViewportWidth.ToString("F1") + ")");
+                }
+            }
+
+            if (fe != null && fe != root && !nowInsideAllowed && fe.ActualWidth > 0 && fe.ActualHeight > 0)
+            {
+                if (fe is Border || fe is Button || fe is CheckBox || fe is ComboBox || fe is TextBlock)
+                {
+                    Rect r = fe.TransformToAncestor(root).TransformBounds(new Rect(0, 0, fe.ActualWidth, fe.ActualHeight));
+                    if (r.Right > root.ActualWidth + 1.0 || r.Bottom > root.ActualHeight + 1.0 || r.Left < -1.0 || r.Top < -1.0)
+                    {
+                        string id = AutomationProperties.GetAutomationId(fe);
+                        issues.Add((fe.GetType().Name + (string.IsNullOrEmpty(id) ? "" : "[" + id + "]")) +
+                            " clipped outside root (" + r.Right.ToString("F1") + "x" + r.Bottom.ToString("F1") + " vs " + root.ActualWidth + "x" + root.ActualHeight + ")");
+                    }
+                }
+            }
+
+            // Sibling overlap check on StackPanel / Grid (skip ComboBox internal overlay Grid)
+            Panel panel = obj as Panel;
+            if (panel != null && !(panel is Canvas) && !(panel.TemplatedParent is ComboBox) && !(panel.TemplatedParent is ToggleButton))
+            {
+                List<Rect> childRects = new List<Rect>();
+                List<string> childNames = new List<string>();
+                foreach (UIElement child in panel.Children)
+                {
+                    FrameworkElement cfe = child as FrameworkElement;
+                    if (cfe == null || cfe.Visibility != Visibility.Visible || cfe.ActualWidth <= 0 || cfe.ActualHeight <= 0) continue;
+                    Rect cr = cfe.TransformToAncestor(root).TransformBounds(new Rect(0, 0, cfe.ActualWidth, cfe.ActualHeight));
+                    for (int k = 0; k < childRects.Count; k++)
+                    {
+                        Rect inter = Rect.Intersect(cr, childRects[k]);
+                        if (!inter.IsEmpty && inter.Width > 1.5 && inter.Height > 1.5)
+                        {
+                            issues.Add("Sibling overlap in " + panel.GetType().Name + ": " + childNames[k] + " vs " + cfe.GetType().Name);
+                        }
+                    }
+                    childRects.Add(cr);
+                    childNames.Add(cfe.GetType().Name);
+                }
+            }
+
+            int count = VisualTreeHelper.GetChildrenCount(obj);
+            for (int i = 0; i < count; i++)
+                WalkAudit(root, VisualTreeHelper.GetChild(obj, i), allowedScrolls, nowInsideAllowed, issues);
+        }
+
         static void LayoutControl(FrameworkElement el, double w, double h)
         {
             el.Measure(new Size(w, h));
@@ -363,7 +512,7 @@ namespace IPbindTest
         static void RenderSettings(string outDir, string name, SettingsTab tab, AppTheme theme, int dpi)
         {
             SettingsViewModel vm = new SettingsViewModel(new FakeSettingsAppService(true), tab);
-            RenderFramed(outDir, name, "Settings - " + BuildInfo.AppName, new SettingsView(vm), 600, 490, theme, dpi, false);
+            RenderFramed(outDir, name, "Settings - " + BuildInfo.AppName, new SettingsView(vm), 600, 530, theme, dpi, false);
         }
 
         static void RenderAbout(string outDir, string name, AppTheme theme, int dpi)

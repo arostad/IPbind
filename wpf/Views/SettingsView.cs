@@ -365,9 +365,9 @@ namespace IPbind.Wpf.Views
         {
             Title = "Settings - " + BuildInfo.AppName;
             Width = 600;
-            Height = 490;
+            Height = 530;
             MinWidth = 520;
-            MinHeight = 400;
+            MinHeight = 520;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.NoResize;
             UseLayoutRounding = true;

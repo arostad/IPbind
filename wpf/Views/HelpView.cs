@@ -79,7 +79,7 @@ namespace IPbind.Wpf.Views
 
             // Split workspace: Left topic list (220 DIP) + Right topic content (*)
             Grid split = new Grid();
-            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
             split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             // Topic sidebar
@@ -128,7 +128,7 @@ namespace IPbind.Wpf.Views
                 item.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
                 TextBlock lbl = new TextBlock
                 {
-                    Text = t.Title,
+                    Text = string.IsNullOrEmpty(t.NavTitle) ? t.Title : t.NavTitle,
                     FontSize = 13,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = Brushes.White,

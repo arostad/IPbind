@@ -468,7 +468,7 @@
                     Background="{DynamicResource ChromeBrush}" Padding="12,0" SnapsToDevicePixels="True">
               <TabPanel IsItemsHost="True" />
             </Border>
-            <ContentPresenter ContentSource="SelectedContent" />
+            <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" />
           </DockPanel>
         </ControlTemplate>
       </Setter.Value>
