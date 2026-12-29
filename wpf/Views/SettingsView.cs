@@ -361,11 +361,13 @@ namespace IPbind.Wpf.Views
 
     public sealed class SettingsWindow : Window
     {
+        public const double DefaultWidth = 600;
+        public const double DefaultHeight = 530;
         public SettingsWindow(SettingsViewModel viewModel, AppTheme theme)
         {
             Title = "Settings - " + BuildInfo.AppName;
-            Width = 600;
-            Height = 530;
+            Width = DefaultWidth;
+            Height = DefaultHeight;
             MinWidth = 520;
             MinHeight = 520;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;

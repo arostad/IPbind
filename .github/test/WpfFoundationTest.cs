@@ -355,9 +355,9 @@ namespace IPbindTest
                     AuditScreen("Main(" + tag + ")", new MainWindowView(mVm), 1120, 684, theme, allowedScrolls);
 
                     // Settings tabs (General, Gateway, Storage)
-                    AuditScreen("Settings-General(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General)), 600, 494, theme, allowedScrolls);
-                    AuditScreen("Settings-Gateway(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Gateway)), 600, 494, theme, allowedScrolls);
-                    AuditScreen("Settings-Storage(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Storage)), 600, 494, theme, allowedScrolls);
+                    AuditScreen("Settings-General(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General)), SettingsWindow.DefaultWidth, SettingsWindow.DefaultHeight - 36, theme, allowedScrolls);
+                    AuditScreen("Settings-Gateway(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Gateway)), SettingsWindow.DefaultWidth, SettingsWindow.DefaultHeight - 36, theme, allowedScrolls);
+                    AuditScreen("Settings-Storage(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Storage)), SettingsWindow.DefaultWidth, SettingsWindow.DefaultHeight - 36, theme, allowedScrolls);
 
                     // About
                     AuditScreen("About(" + tag + ")", new AboutView(new AboutViewModel(new FakeSettingsAppService(false))), 540, 364, theme, allowedScrolls);
@@ -544,7 +544,7 @@ namespace IPbindTest
         static void RenderSettings(string outDir, string name, SettingsTab tab, AppTheme theme, int dpi)
         {
             SettingsViewModel vm = new SettingsViewModel(new FakeSettingsAppService(true), tab);
-            RenderFramed(outDir, name, "Settings - " + BuildInfo.AppName, new SettingsView(vm), 600, 530, theme, dpi, false);
+            RenderFramed(outDir, name, "Settings - " + BuildInfo.AppName, new SettingsView(vm), SettingsWindow.DefaultWidth, SettingsWindow.DefaultHeight, theme, dpi, false);
         }
 
         static void RenderAbout(string outDir, string name, AppTheme theme, int dpi)

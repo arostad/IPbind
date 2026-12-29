@@ -361,7 +361,7 @@ namespace IPbind {
   }
 }
 Test-WpfMutant 'WPF accent color changed' 'wpf\Themes\ThemeDark.xaml' '#195AA0' '#FF00FF'
-Test-WpfMutant 'WPF SettingsWindow height clips Gateway card' 'wpf\Views\SettingsView.cs' 'Height = 530;' 'Height = 490;'
+Test-WpfMutant 'WPF SettingsWindow height clips Gateway card' 'wpf\Views\SettingsView.cs' 'DefaultHeight = 530;' 'DefaultHeight = 490;'
 Test-WpfMutant 'WPF About deferred privacy prompt reverted' 'wpf\Views\AboutView.cs' 'chkLaunch.SetCurrentValue(CheckBox.IsCheckedProperty, vm.LaunchUpdateCheck);' 'vm.LaunchUpdateCheck = target;'
 Test-WpfMutant 'WPF status bar Apply text reverted to Ready' 'wpf\ViewModels\MainWindowViewModel.cs' 'OK - Static IPs applied' 'Ready.'
 
