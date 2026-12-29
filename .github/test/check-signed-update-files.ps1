@@ -17,7 +17,7 @@ if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 foreach ($f in @($Exe, $Installer)) { if (-not (Test-Path $f)) { throw "Signed file missing: $f" } }
 # Version.cs for this channel (Build-Exe.ps1 also writes .\IPbind.exe at the repo root; that unsigned
 # build is never uploaded, the signed files live under .\release).
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Build-Exe.ps1 -Channel $Channel
+powershell -NoProfile -File .\Build-Exe.ps1 -Channel $Channel
 if ($LASTEXITCODE -ne 0) { throw 'Build-Exe.ps1 failed (needed for Version.cs)' }
 $work = Join-Path $root 'scratch\signed-update-files'
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
