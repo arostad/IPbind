@@ -6,10 +6,6 @@ param(
     [string]$TestAdapter = 'Test-LAN',
     [switch]$SkipTestLan,
     [switch]$CrossDpiOnly,
-    # Test-harness mutant: send the PDF path to the ComboBox wrapper instead of the filename Edit.
-    [switch]$PdfFilenameWrapper,
-    # Test-harness mutant: send the PDF path to the dialog window, not the filename Edit.
-    [switch]$PdfFilenameWrongTarget,
     [string]$DragShotPrefix = 'realdrag-after-'
 )
 

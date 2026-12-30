@@ -475,6 +475,11 @@ jobs:
           - New in 2.3.168b: Settings > General now says "If you turned off any of these popups, you can turn them back on here." The old text quoted a "Don't show this again" checkbox that the popups don't use.
           - New in 2.3.168b: Settings > Gateway now says that by default IPbind adds no default route, so the laptop's internet traffic never goes toward the equipment network. The old text had this backwards. The gateway still uses a high route metric of 9999.
           - New in 2.3.168b: Settings > Gateway, the README and Help now explain that DNS is adapter-wide: DNS servers you enter apply to the whole selected adapter, including in Keep DHCP mode, and replace the DNS servers DHCP provided until Return to DHCP. "Attach to address" applies only to the gateway.
+          - New in 2.3.168b: the startup warning ("Before you start") is restored to prod's design, with prod's wording, type sizes, colours and risk icons, and both checkboxes start unticked.
+          - New in 2.3.168b: buttons have square corners again, like prod. Apply Static IPs and Return to DHCP use prod's colours (green #2E7D32 and blue #195AA0) and have no icon in front of the text. The Return to DHCP picture in the startup warning matches the main window's button. Dialog buttons such as Continue, Exit IPbind, OK and Close use the same style as the main window's Save List and Restore Defaults buttons.
+          - New in 2.3.168b: gold and amber highlights, including the warning triangle, "BEFORE YOU START", the risk icons and the Beta icon, now use #EFB100.
+          - New in 2.3.168b: the main window footer has a Help button between About and Settings.
+          - New in 2.3.168b: the About window keeps its size and shows its full status line after it is moved to a monitor with different display scaling.
           - New in 2.3.168b: turning "Check for updates at launch" back on in About no longer opens the privacy consent window from inside the checkbox change, so screen readers and automation are not blocked. The consent window opens right after, and the box stays off unless you agree.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
