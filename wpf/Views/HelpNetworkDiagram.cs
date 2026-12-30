@@ -17,7 +17,7 @@ namespace IPbind.Wpf.Views
     public sealed class HelpNetworkDiagram : Viewbox
     {
         const double DesignW = 660;
-        const double DesignH = 316;
+        const double DesignH = 328;
 
         public HelpNetworkDiagram()
         {
@@ -34,8 +34,7 @@ namespace IPbind.Wpf.Views
 
             DrawApp(canvas);
             DrawBranches(canvas);
-            DrawLegend(canvas);
-            Child = canvas;
+                        Child = canvas;
         }
 
         void DrawApp(Canvas c)
@@ -143,7 +142,7 @@ namespace IPbind.Wpf.Views
                 {
                     Line(c, cx[i], chipBottom, cx[i], 246);
                     Icon(c, cx[i], 246, kinds[i][0]);
-                    Label(c, cx[i], 282, equip[i][0]);
+                    Label(c, cx[i], 294, equip[i][0]);
                 }
                 else
                 {
@@ -155,8 +154,8 @@ namespace IPbind.Wpf.Views
                     Line(c, right, 232, right, 246);
                     Icon(c, left, 246, kinds[i][0]);
                     Icon(c, right, 246, kinds[i][1]);
-                    Label(c, left, 282, equip[i][0]);
-                    Label(c, right, 282, equip[i][1]);
+                    Label(c, left, 294, equip[i][0]);
+                    Label(c, right, 294, equip[i][1]);
                 }
             }
         }
@@ -250,7 +249,7 @@ namespace IPbind.Wpf.Views
 
         void Icon(Canvas c, double cx, double top, string kind)
         {
-            Canvas g = new Canvas { Width = 32, Height = 30 };
+            Canvas g = new Canvas { Width = 32, Height = 30, LayoutTransform = new ScaleTransform(1.4, 1.4) };
             Brush stroke = null;
             Path p = new Path
             {
@@ -264,26 +263,26 @@ namespace IPbind.Wpf.Views
             stroke = p.Stroke;
             if (kind == "radio")
             {
-                p.Data = Geometry.Parse("M 6,14 L 26,14 L 26,28 L 6,28 Z M 16,14 L 16,6 M 11,4 L 16,6 L 21,4 M 10,21 L 14,21 M 18,21 L 22,21");
+                p.Data = Geometry.Parse("M 5,13 L 27,13 L 27,28 L 5,28 Z M 16,13 L 16,3 M 16,3 L 12,7 M 16,3 L 20,7 M 9,18 L 15,18 L 15,24 L 9,24 Z M 19,18 L 23,18 M 19,22 L 23,22 M 19,26 L 23,26");
             }
             else if (kind == "switch")
             {
-                p.Data = Geometry.Parse("M 3,10 L 29,10 L 29,24 L 3,24 Z M 7,15 L 11,15 L 11,19 L 7,19 Z M 14,15 L 18,15 L 18,19 L 14,19 Z M 21,15 L 25,15 L 25,19 L 21,19 Z");
+                p.Data = Geometry.Parse("M 2,9 L 30,9 L 30,25 L 2,25 Z M 5,13 L 9,13 L 9,17 L 5,17 Z M 11,13 L 15,13 L 15,17 L 11,17 Z M 17,13 L 21,13 L 21,17 L 17,17 Z M 23,13 L 27,13 L 27,17 L 23,17 Z M 6,21 L 8,21 M 12,21 L 14,21 M 18,21 L 20,21 M 24,21 L 26,21");
             }
             else if (kind == "plc")
             {
-                p.Data = Geometry.Parse("M 7,4 L 25,4 L 25,28 L 7,28 Z M 11,9 L 21,9 M 11,14 L 21,14 M 11,19 L 17,19 M 10,24 L 13,24 M 16,24 L 19,24");
+                p.Data = Geometry.Parse("M 8,6 L 24,6 L 24,26 L 8,26 Z M 8,6 L 8,3 L 11,3 L 11,6 M 14,6 L 14,3 L 17,3 L 17,6 M 20,6 L 20,3 L 23,3 L 23,6 M 11,11 L 21,11 L 21,18 L 11,18 Z M 9,26 L 9,29 L 12,29 L 12,26 M 15,26 L 15,29 L 18,29 L 18,26 M 21,26 L 21,29");
             }
             else if (kind == "rack")
             {
-                p.Data = Geometry.Parse("M 5,3 L 27,3 L 27,28 L 5,28 Z M 5,11 L 27,11 M 5,19 L 27,19 M 9,7 L 12,7 M 9,15 L 12,15 M 9,23 L 12,23");
+                p.Data = Geometry.Parse("M 4,2 L 28,2 L 28,29 L 4,29 Z M 4,11 L 28,11 M 4,20 L 28,20 M 8,6 L 18,6 M 8,15 L 18,15 M 8,24 L 18,24 M 22,6 L 24,6 M 22,15 L 24,15 M 22,24 L 24,24");
             }
             else
             {
-                p.Data = Geometry.Parse("M 4,6 L 28,6 L 28,26 L 4,26 Z M 9,12 A 2,2 0 1 1 8.9,12 M 16,12 A 2,2 0 1 1 15.9,12 M 23,12 A 2,2 0 1 1 22.9,12 M 9,20 L 23,20");
+                p.Data = Geometry.Parse("M 3,5 L 29,5 L 29,27 L 3,27 Z M 7,9 L 25,9 L 25,16 L 7,16 Z M 8,21 A 2.2,2.2 0 1 1 7.9,21 M 15,21 A 2.2,2.2 0 1 1 14.9,21 M 22,21 A 2.2,2.2 0 1 1 21.9,21");
             }
             g.Children.Add(p);
-            Canvas.SetLeft(g, cx - 16);
+            Canvas.SetLeft(g, cx - 22.4);
             Canvas.SetTop(g, top);
             c.Children.Add(g);
         }

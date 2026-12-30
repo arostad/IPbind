@@ -270,6 +270,46 @@ namespace IPbind.Wpf.Views
             }
         }
 
+
+        static UIElement BuildDiagramLegend()
+        {
+            StackPanel row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            AutomationProperties.SetAutomationId(row, "Help.WhatLegend");
+            row.Children.Add(LegendSwatch(true));
+            TextBlock a = new TextBlock { Text = "Your laptop's address", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 22, 0) };
+            a.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            row.Children.Add(a);
+            row.Children.Add(LegendSwatch(false));
+            TextBlock b = new TextBlock { Text = "Equipment address", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            b.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            row.Children.Add(b);
+            return row;
+        }
+
+        static Border LegendSwatch(bool laptop)
+        {
+            Border b = new Border
+            {
+                Width = 22,
+                Height = 14,
+                CornerRadius = new CornerRadius(2),
+                BorderThickness = new Thickness(laptop ? 0 : 1.25),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            if (laptop) b.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            else
+            {
+                b.Background = Brushes.Transparent;
+                b.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            }
+            return b;
+        }
+
         UIElement BuildWhatContent()
         {
             StackPanel body = new StackPanel { Margin = new Thickness(20, 16, 20, 20) };
@@ -316,6 +356,7 @@ namespace IPbind.Wpf.Views
             };
             caption.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
             figStack.Children.Add(caption);
+            figStack.Children.Add(BuildDiagramLegend());
             fig.Child = figStack;
             body.Children.Add(fig);
 

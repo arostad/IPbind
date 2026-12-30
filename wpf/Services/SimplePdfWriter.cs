@@ -91,17 +91,17 @@ namespace IPbind.Wpf.Services
         }
 
         /// <summary>Draws a table across the full content width. Numeric columns can be right aligned.</summary>
-        public void AddTable(string[] headers, IList<string[]> rows, double[] colWidths, bool[] rightAlign)
+        public void AddTable(string[] headers, IList<string[]> rows, double[] colWidths, int[] align)
         {
             double total = Sum(colWidths);
             if (Math.Abs(total - ContentWidth) > 0.5)
                 throw new ArgumentException("Table columns must span the content width.");
-            DrawTable(MarginLeft, headers, rows, colWidths, rightAlign);
+            DrawTable(MarginLeft, headers, rows, colWidths, align);
             y -= 6;
         }
 
         /// <summary>Draws two tables side by side, starting at the same height.</summary>
-        public void AddTablePair(string[] headers, IList<string[]> leftRows, IList<string[]> rightRows, double[] colWidths, bool[] rightAlign, double gap)
+        public void AddTablePair(string[] headers, IList<string[]> leftRows, IList<string[]> rightRows, double[] colWidths, int[] align, double gap)
         {
             double half = Sum(colWidths);
             if (Math.Abs(half * 2 + gap - ContentWidth) > 0.5)
@@ -110,16 +110,16 @@ namespace IPbind.Wpf.Services
             double pairHeight = 15.5 + rows * (TableLine + 1.6);
             EnsureSpace(pairHeight);
             double startY = y;
-            DrawTable(MarginLeft, headers, leftRows, colWidths, rightAlign);
+            DrawTable(MarginLeft, headers, leftRows, colWidths, align);
             double leftEnd = y;
             y = startY;
-            DrawTable(MarginLeft + half + gap, headers, rightRows, colWidths, rightAlign);
+            DrawTable(MarginLeft + half + gap, headers, rightRows, colWidths, align);
             y = Math.Min(leftEnd, y) - 6;
         }
 
-        void DrawTable(double left, string[] headers, IList<string[]> rows, double[] colWidths, bool[] rightAlign)
+        void DrawTable(double left, string[] headers, IList<string[]> rows, double[] colWidths, int[] align)
         {
-            DrawTableHeader(left, headers, colWidths, rightAlign);
+            DrawTableHeader(left, headers, colWidths, align);
             foreach (string[] row in rows)
             {
                 List<string>[] cellLines = new List<string>[colWidths.Length];
@@ -134,7 +134,7 @@ namespace IPbind.Wpf.Services
                 if (y - rowHeight < MarginBottom)
                 {
                     NewPage();
-                    DrawTableHeader(left, headers, colWidths, rightAlign);
+                    DrawTableHeader(left, headers, colWidths, align);
                 }
                 double x = left;
                 for (int c = 0; c < colWidths.Length; c++)
@@ -143,8 +143,10 @@ namespace IPbind.Wpf.Services
                     {
                         string line = cellLines[c][li];
                         double tx = x + CellPad;
-                        if (rightAlign != null && c < rightAlign.Length && rightAlign[c])
+                        if (align != null && c < align.Length && align[c] == 1)
                             tx = x + colWidths[c] - CellPad - TextWidth(line, "F1", TableSize);
+                        else if (align != null && c < align.Length && align[c] == 2)
+                            tx = x + (colWidths[c] - TextWidth(line, "F1", TableSize)) / 2.0;
                         DrawText("F1", TableSize, tx, y - li * TableLine, line, BodyRg);
                     }
                     x += colWidths[c];
@@ -155,7 +157,7 @@ namespace IPbind.Wpf.Services
             }
         }
 
-        void DrawTableHeader(double left, string[] headers, double[] colWidths, bool[] rightAlign)
+        void DrawTableHeader(double left, string[] headers, double[] colWidths, int[] align)
         {
             EnsureSpace(34);
             double totalW = Sum(colWidths);
@@ -166,8 +168,10 @@ namespace IPbind.Wpf.Services
             {
                 string h = headers[c] ?? "";
                 double tx = x + CellPad;
-                if (rightAlign != null && c < rightAlign.Length && rightAlign[c])
+                if (align != null && c < align.Length && align[c] == 1)
                     tx = x + colWidths[c] - CellPad - TextWidth(h, "F2", TableSize);
+                else if (align != null && c < align.Length && align[c] == 2)
+                    tx = x + (colWidths[c] - TextWidth(h, "F2", TableSize)) / 2.0;
                 DrawText("F2", TableSize, tx, y, h, "1 1 1");
                 x += colWidths[c];
             }
