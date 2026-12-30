@@ -102,4 +102,9 @@
   <SolidColorBrush x:Key="LogWarnBrush" Color="{StaticResource LogWarnColor}" />
   <SolidColorBrush x:Key="LogErrBrush" Color="{StaticResource LogErrColor}" />
   <SolidColorBrush x:Key="ScrollThumbBrush" Color="{StaticResource ScrollThumbColor}" />
+  <SolidColorBrush x:Key="DialogBodyBrush" Color="#F5F5F5" />
+  <SolidColorBrush x:Key="DialogFooterBrush" Color="#EBEBEB" />
+  <SolidColorBrush x:Key="PrimaryDisabledBgBrush" Color="#E0E0E0" />
+  <SolidColorBrush x:Key="PrimaryDisabledBorderBrush" Color="#C0C0C0" />
+  <SolidColorBrush x:Key="PrimaryDisabledFgBrush" Color="#8A8A8A" />
 </ResourceDictionary>

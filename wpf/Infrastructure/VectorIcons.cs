@@ -121,6 +121,36 @@ namespace IPbind.Wpf.Infrastructure
             };
         }
 
+        public static UIElement CreateFilledWarning(double size)
+        {
+            Canvas c = new Canvas { Width = 36, Height = 36 };
+            System.Windows.Shapes.Path tri = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M18,4.5 L33,31 L3,31 Z"),
+                StrokeThickness = 3,
+                StrokeLineJoin = PenLineJoin.Round
+            };
+            tri.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AmberTextBrush");
+            tri.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AmberTextBrush");
+            c.Children.Add(tri);
+            System.Windows.Shapes.Path stem = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M18,14 L18,22"),
+                StrokeThickness = 3,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            };
+            stem.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "BgBrush");
+            c.Children.Add(stem);
+            Ellipse dot = new Ellipse { Width = 3.6, Height = 3.6 };
+            dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "BgBrush");
+            Canvas.SetLeft(dot, 16.2);
+            Canvas.SetTop(dot, 24.7);
+            c.Children.Add(dot);
+            Viewbox vb = new Viewbox { Width = size, Height = size, Child = c, Stretch = Stretch.Uniform };
+            return vb;
+        }
+
         public static UIElement CreateDynamic(Kind kind, double size, string brushResourceKey)
         {
             Viewbox vb = (Viewbox)Create(kind, size, Brushes.White);

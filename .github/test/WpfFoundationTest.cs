@@ -62,6 +62,7 @@ namespace IPbindTest
             TestStartupWarningMatchesProd();
             TestMainFooterHelpButton();
             TestNoticeDialogMatchesProd();
+            TestStage7ProdGaps();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -690,6 +691,80 @@ namespace IPbindTest
 
 
 
+
+
+        static void TestStage7ProdGaps()
+        {
+            DhcpReminderView view = new DhcpReminderView();
+            ThemeManager.ApplyTheme(view.Resources, AppTheme.Dark);
+            view.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            LayoutControl(view, 640, 700);
+
+            FrameworkElement icon = FindByAutomationId<FrameworkElement>(view, AutomationIds.DhcpReminderWarningIcon);
+            bool filled = false;
+            if (icon != null) filled = HasFilledTriangle(icon);
+            Assert(filled, "Startup warning header triangle is a filled amber vector");
+
+            Button cont = FindByAutomationId<Button>(view, AutomationIds.DhcpReminderContinueButton);
+            Assert(cont != null && !cont.IsEnabled, "Continue is disabled for disabled-look check");
+            Border bd = cont == null ? null : FindTemplateBorder(cont);
+            Color bg = BrushColor(bd == null ? null : bd.Background);
+            Assert(bd != null && bd.Opacity > 0.99 && cont.Opacity > 0.99, "Disabled primary button is not faded by opacity");
+            Assert(IsGray(bg), "Disabled primary button uses prod gray fill, got " + bg);
+
+            CheckBox ack = FindByAutomationId<CheckBox>(view, AutomationIds.DhcpReminderUnderstandCheck);
+            Border box = ack == null ? null : FindNamedBorder(ack, "Box");
+            Assert(box != null && box.CornerRadius.TopLeft < 0.1 && box.CornerRadius.TopRight < 0.1, "Checkbox corners are square, radius=" + (box == null ? "null" : box.CornerRadius.TopLeft.ToString()));
+
+            Border footer = FindByAutomationId<Border>(view, AutomationIds.DhcpReminderFooter);
+            Color footerC = BrushColor(footer == null ? null : footer.Background);
+            Color bodyC = BrushColor(view.Background);
+            Assert(footer != null && footerC.R == 0x20 && footerC.G == 0x20 && footerC.B == 0x20, "Warning footer band is prod dark #202020, got " + footerC);
+            Assert(footerC.R < bodyC.R || footerC.G < bodyC.G, "Warning footer band is darker than the body footer=" + footerC + " body=" + bodyC);
+
+            NoticeDialogView notice = new NoticeDialogView("Saved adapter not found", "The adapter is not connected.", true);
+            ThemeManager.ApplyTheme(notice.Resources, AppTheme.Dark);
+            LayoutControl(notice, 520, 280);
+            Border nf = FindByAutomationId<Border>(notice, AutomationIds.NoticeFooter);
+            Color nc = BrushColor(nf == null ? null : nf.Background);
+            Assert(nf != null && nc.R == 0x20 && nc.G == 0x20 && nc.B == 0x20, "Notice footer band is prod dark #202020, got " + nc);
+
+        }
+
+        static bool HasFilledTriangle(DependencyObject root)
+        {
+            System.Windows.Shapes.Path p = root as System.Windows.Shapes.Path;
+            if (p != null && p.Fill != null && !(p.Fill is SolidColorBrush && ((SolidColorBrush)p.Fill).Color.A == 0))
+                return true;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) if (HasFilledTriangle(VisualTreeHelper.GetChild(root, i))) return true;
+            return false;
+        }
+
+        static Border FindTemplateBorder(Control c)
+        {
+            c.ApplyTemplate();
+            if (c.Template == null) return null;
+            return c.Template.FindName("Bd", c) as Border;
+        }
+
+        static Border FindNamedBorder(Control c, string name)
+        {
+            c.ApplyTemplate();
+            if (c.Template == null) return null;
+            return c.Template.FindName(name, c) as Border;
+        }
+
+        static Color BrushColor(Brush b)
+        {
+            SolidColorBrush s = b as SolidColorBrush;
+            return s == null ? Colors.Transparent : s.Color;
+        }
+
+        static bool IsGray(Color c)
+        {
+            return c.A == 255 && Math.Abs(c.R - c.G) < 8 && Math.Abs(c.G - c.B) < 8 && c.R < 0x60;
+        }
 
         static void TestStartupWarningMatchesProd()
         {

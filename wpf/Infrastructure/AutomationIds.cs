@@ -78,6 +78,9 @@ namespace IPbind.Wpf.Infrastructure
         public const string HelpCloseButton = "Help.CloseButton";
 
         // Popups
+        public const string DhcpReminderFooter = "Popup.DhcpReminder.Footer";
+        public const string DhcpReminderWarningIcon = "Popup.DhcpReminder.WarningIcon";
+        public const string NoticeFooter = "Popup.Notice.Footer";
         public const string DhcpReminderTitle = "Popup.DhcpReminder.Title";
         public const string DhcpReminderUnderstandCheck = "Popup.DhcpReminder.UnderstandCheck";
         public const string DhcpReminderDontShowCheck = "Popup.DhcpReminder.DontShowCheck";

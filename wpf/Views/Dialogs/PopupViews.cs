@@ -30,7 +30,7 @@ namespace IPbind.Wpf.Views.Dialogs
             TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
             FontFamily = new FontFamily("Segoe UI");
             FontSize = 13;
-            SetResourceReference(BackgroundProperty, "BgBrush");
+            SetResourceReference(BackgroundProperty, "DialogBodyBrush");
             SetResourceReference(ForegroundProperty, "TextBrush");
 
             Content = BuildRoot();
@@ -47,8 +47,9 @@ namespace IPbind.Wpf.Views.Dialogs
                 Padding = new Thickness(32, 18, 32, 22),
                 SnapsToDevicePixels = true
             };
-            footer.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
+            footer.SetResourceReference(Border.BackgroundProperty, "DialogFooterBrush");
             footer.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+            AutomationProperties.SetAutomationId(footer, AutomationIds.DhcpReminderFooter);
 
             StackPanel fStack = new StackPanel();
             chkUnderstand = new CheckBox
@@ -119,7 +120,8 @@ namespace IPbind.Wpf.Views.Dialogs
             Grid header = new Grid { Margin = new Thickness(0, 0, 0, 20) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            UIElement warnIcon = VectorIcons.CreateDynamic(VectorIcons.Kind.AlertTriangle, 36, "AmberTextBrush");
+            UIElement warnIcon = VectorIcons.CreateFilledWarning(36);
+            AutomationProperties.SetAutomationId((DependencyObject)warnIcon, AutomationIds.DhcpReminderWarningIcon);
             ((FrameworkElement)warnIcon).Margin = new Thickness(0, 0, 14, 0);
             ((FrameworkElement)warnIcon).VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(warnIcon, 0);
@@ -282,7 +284,7 @@ namespace IPbind.Wpf.Views.Dialogs
 
             ThemeManager.ApplyTheme(Resources, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
-            SetResourceReference(BackgroundProperty, "BgBrush");
+            SetResourceReference(BackgroundProperty, "DialogBodyBrush");
 
             view = new DhcpReminderView();
             view.Completed += delegate(bool ok) { DialogResult = ok; Close(); };
@@ -334,7 +336,7 @@ namespace IPbind.Wpf.Views.Dialogs
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
             FontFamily = new FontFamily("Segoe UI");
             FontSize = 13;
-            SetResourceReference(BackgroundProperty, "BgBrush");
+            SetResourceReference(BackgroundProperty, "DialogBodyBrush");
             SetResourceReference(ForegroundProperty, "TextBrush");
 
             DockPanel root = new DockPanel { LastChildFill = true };
@@ -346,8 +348,9 @@ namespace IPbind.Wpf.Views.Dialogs
                 Padding = new Thickness(16, 0, 16, 0),
                 SnapsToDevicePixels = true
             };
-            footer.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
+            footer.SetResourceReference(Border.BackgroundProperty, "DialogFooterBrush");
             footer.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+            AutomationProperties.SetAutomationId(footer, AutomationIds.NoticeFooter);
 
             DockPanel fRow = new DockPanel();
             Button okBtn = new Button { Content = "OK", VerticalAlignment = VerticalAlignment.Center };
@@ -417,7 +420,7 @@ namespace IPbind.Wpf.Views.Dialogs
 
             ThemeManager.ApplyTheme(Resources, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
-            SetResourceReference(BackgroundProperty, "BgBrush");
+            SetResourceReference(BackgroundProperty, "DialogBodyBrush");
 
             view = new NoticeDialogView(heading, message, showDontRemind);
             view.OkClicked += delegate { DialogResult = true; Close(); };
@@ -465,7 +468,7 @@ namespace IPbind.Wpf.Views.Dialogs
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
             FontFamily = new FontFamily("Segoe UI");
             FontSize = 13;
-            SetResourceReference(BackgroundProperty, "BgBrush");
+            SetResourceReference(BackgroundProperty, "DialogBodyBrush");
             SetResourceReference(ForegroundProperty, "TextBrush");
 
             DockPanel root = new DockPanel { LastChildFill = true };
@@ -477,7 +480,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 Padding = new Thickness(16, 0, 16, 0),
                 SnapsToDevicePixels = true
             };
-            footer.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
+            footer.SetResourceReference(Border.BackgroundProperty, "DialogFooterBrush");
             footer.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
 
             StackPanel btns = new StackPanel
@@ -549,7 +552,7 @@ namespace IPbind.Wpf.Views.Dialogs
 
             ThemeManager.ApplyTheme(Resources, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
-            SetResourceReference(BackgroundProperty, "BgBrush");
+            SetResourceReference(BackgroundProperty, "DialogBodyBrush");
 
             PrivacyConsentView view = new PrivacyConsentView(privacyDocument);
             view.Completed += delegate(bool ok) { DialogResult = ok; Close(); };

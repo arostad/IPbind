@@ -30,7 +30,7 @@ namespace IPbind.Wpf.Views
             TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
             FontFamily = new FontFamily("Segoe UI");
             SetResourceReference(FontSizeProperty, "AboutBodyFontSize");
-            SetResourceReference(BackgroundProperty, "BgBrush");
+            SetResourceReference(BackgroundProperty, "DialogBodyBrush");
             SetResourceReference(ForegroundProperty, "TextBrush");
 
             Content = BuildRoot();
@@ -48,7 +48,7 @@ namespace IPbind.Wpf.Views
                 SnapsToDevicePixels = true
             };
             footer.SetResourceReference(FrameworkElement.HeightProperty, "AboutFooterHeight");
-            footer.SetResourceReference(Border.BackgroundProperty, "BgBrush");
+            footer.SetResourceReference(Border.BackgroundProperty, "DialogFooterBrush");
             footer.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
 
             DockPanel footerRow = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -284,7 +284,7 @@ namespace IPbind.Wpf.Views
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
-            SetResourceReference(BackgroundProperty, "BgBrush");
+            SetResourceReference(BackgroundProperty, "DialogBodyBrush");
             ThemeManager.ApplyEmbeddedIcon(this);
 
             AboutView view = new AboutView(viewModel);

@@ -188,7 +188,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="CheckBox">
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Border x:Name="Box" Width="18" Height="18" CornerRadius="4"
+            <Border x:Name="Box" Width="20" Height="20" CornerRadius="0"
                     Background="{DynamicResource InputBrush}"
                     BorderBrush="{DynamicResource CheckBorderBrush}"
                     BorderThickness="1" VerticalAlignment="Center" SnapsToDevicePixels="True">
@@ -416,7 +416,9 @@
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentPressedBrush}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter Property="Opacity" Value="0.45" />
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PrimaryDisabledBgBrush}" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource PrimaryDisabledBorderBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource PrimaryDisabledFgBrush}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
