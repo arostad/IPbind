@@ -59,6 +59,9 @@ namespace IPbindTest
             TestStage2Checks();
             TestAboutSymmetry();
             TestAboutPrivacyExactText();
+            TestStartupWarningMatchesProd();
+            TestMainFooterHelpButton();
+            TestNoticeDialogMatchesProd();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -271,7 +274,7 @@ namespace IPbindTest
                 AutomationIds.MainBanner, AutomationIds.MainGatewayLink, AutomationIds.MainShowCurrentButton,
                 AutomationIds.MainAdapterCombo, AutomationIds.MainCidrHelpLink, AutomationIds.MainIpListTextBox,
                 AutomationIds.MainApplyButton, AutomationIds.MainReturnToDhcpButton, AutomationIds.MainAboutButton,
-                AutomationIds.MainHelpButtonSlot, AutomationIds.MainSettingsButton
+                AutomationIds.MainHelpButton, AutomationIds.MainSettingsButton
             }) Assert(mainIds.Contains(id), "Main AutomationId present: " + id);
 
             // Settings window
@@ -687,6 +690,106 @@ namespace IPbindTest
 
 
 
+
+        static void TestStartupWarningMatchesProd()
+        {
+            DhcpReminderView view = new DhcpReminderView();
+            view.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            LayoutControl(view, 640, 620);
+            string all = CollectText(view);
+            string[] required = new string[] {
+                "Return to DHCP before joining a live network",
+                "The addresses you bind using this app stay on your selected interface until you click the ",
+                "Look for this button in the main window",
+                "If you skip it and plug into a live network (office, home, or public):",
+                "Your laptop may not have internet",
+                "No web, email, or network drives until the addresses are removed.",
+                "You could knock an existing device offline",
+                "One of your addresses may already belong to something on that network.",
+                "You could set off security alerts",
+                "I\u2019ll click Return to DHCP before I plug into a live network",
+                "Don\u2019t show this again"
+            };
+            foreach (string s in required)
+                Assert(all.Contains(s), "Startup warning contains prod copy: " + s);
+            Assert(!all.Contains("No internet or corporate access"), "Startup warning does not use rewritten bullet copy");
+            Assert(!all.Contains("I understand I must click"), "Startup warning acknowledgement matches prod wording");
+            Assert(!all.Contains("Don't show this reminder again"), "Startup warning dont-show label matches prod wording");
+
+            CheckBox ack = FindByAutomationId<CheckBox>(view, AutomationIds.DhcpReminderUnderstandCheck);
+            CheckBox again = FindByAutomationId<CheckBox>(view, AutomationIds.DhcpReminderDontShowCheck);
+            Button cont = FindByAutomationId<Button>(view, AutomationIds.DhcpReminderContinueButton);
+            Assert(ack != null && ack.IsChecked != true, "Startup warning acknowledgement starts unchecked");
+            Assert(again != null && again.IsChecked != true, "Startup warning dont-show starts unchecked");
+            Assert(cont != null && !cont.IsEnabled, "Startup warning Continue starts disabled until acknowledgement is ticked");
+
+            TextBlock title = FindByAutomationId<TextBlock>(view, AutomationIds.DhcpReminderTitle);
+            Assert(title != null && Math.Abs(title.FontSize - 22) < 0.1, "Startup warning title is prod 22px: " + (title == null ? "null" : title.FontSize.ToString()));
+            Assert(Math.Abs(DhcpReminderWindow.DefaultWidth - 640) < 0.1, "Startup warning window width is prod 640: " + DhcpReminderWindow.DefaultWidth);
+        }
+
+        static string CollectText(DependencyObject root)
+        {
+            StringBuilder sb = new StringBuilder();
+            CollectTextInto(root, sb);
+            return sb.ToString();
+        }
+
+        static void CollectTextInto(DependencyObject root, StringBuilder sb)
+        {
+            if (root == null) return;
+            TextBlock tb = root as TextBlock;
+            if (tb != null)
+            {
+                if (!string.IsNullOrEmpty(tb.Text)) sb.Append(tb.Text).Append('\n');
+                foreach (Inline inl in tb.Inlines)
+                {
+                    Run run = inl as Run;
+                    if (run != null) sb.Append(run.Text);
+                }
+                sb.Append('\n');
+            }
+            CheckBox cb = root as CheckBox;
+            if (cb != null && cb.Content is string) sb.Append((string)cb.Content).Append('\n');
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) CollectTextInto(VisualTreeHelper.GetChild(root, i), sb);
+        }
+
+
+        static void TestNoticeDialogMatchesProd()
+        {
+            NoticeDialogView view = new NoticeDialogView("Saved adapter not found", "The adapter IPbind used last time is not connected.", true);
+            view.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            LayoutControl(view, 520, 280);
+            TextBlock title = FindByAutomationId<TextBlock>(view, AutomationIds.NoticeTitle);
+            TextBlock msg = FindByAutomationId<TextBlock>(view, AutomationIds.NoticeMessage);
+            CheckBox again = FindByAutomationId<CheckBox>(view, AutomationIds.NoticeDontRemindCheck);
+            Assert(title != null && Math.Abs(title.FontSize - 22) < 0.1, "Notice title is prod 22px: " + (title == null ? "null" : title.FontSize.ToString()));
+            Assert(msg != null && Math.Abs(msg.FontSize - 15) < 0.1, "Notice message is prod 15px: " + (msg == null ? "null" : msg.FontSize.ToString()));
+            Assert(again != null && (again.Content as string) == "Don\u2019t remind me again", "Notice dont-remind label matches prod curly apostrophe");
+            Assert(Math.Abs(NoticeDialogWindow.DefaultWidth - 520) < 0.1, "Notice window width is prod 520: " + NoticeDialogWindow.DefaultWidth);
+        }
+
+        static void TestMainFooterHelpButton()
+        {
+            MainWindowViewModel vm = new MainWindowViewModel(new FakeNetworkService(true));
+            MainWindowView view = new MainWindowView(vm);
+            view.Measure(new Size(1120, 782));
+            LayoutControl(view, 1120, 782);
+            Button about = FindByAutomationId<Button>(view, AutomationIds.MainAboutButton);
+            Button help = FindByAutomationId<Button>(view, AutomationIds.MainHelpButton);
+            Button settings = FindByAutomationId<Button>(view, AutomationIds.MainSettingsButton);
+            Assert(help != null, "Main footer has Help button with AutomationId Main.HelpButton");
+            if (about != null && help != null && settings != null)
+            {
+                Point a = about.TranslatePoint(new Point(0, 0), view);
+                Point h = help.TranslatePoint(new Point(0, 0), view);
+                Point s = settings.TranslatePoint(new Point(0, 0), view);
+                Assert(a.X < h.X && h.X < s.X, "Main footer order is About, Help, Settings: about=" + a.X.ToString("F0") + " help=" + h.X.ToString("F0") + " settings=" + s.X.ToString("F0"));
+            }
+            else Assert(false, "Main footer About, Help, Settings buttons all present");
+        }
+
         static void TestAboutPrivacyExactText()
         {
             string expected = AboutForm.PrivacyText(true);
@@ -1079,7 +1182,7 @@ namespace IPbindTest
                     AuditScreen("Help-CIDR(" + tag + ")", new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId)), 980, 644, theme, allowedScrolls);
 
                     // Popups
-                    AuditScreen("Popup-DhcpReminder(" + tag + ")", new DhcpReminderView(), 600, 474, theme, allowedScrolls);
+                    AuditScreen("Popup-DhcpReminder(" + tag + ")", new DhcpReminderView(), 640, 760, theme, allowedScrolls);
                     AuditScreen("Popup-Notice(" + tag + ")", new NoticeDialogView("Adapter not connected", "The remembered adapter 'Onboard Ethernet' is not connected.", true), 480, 214, theme, allowedScrolls);
                     AuditScreen("Popup-Privacy(" + tag + ")", new PrivacyConsentView(new FakeSettingsAppService(false).GetFullPrivacyDocument()), 540, 384, theme, allowedScrolls);
                 }
@@ -1238,8 +1341,8 @@ namespace IPbindTest
             RenderHelp(outDir, "help-cidr-light-100.png", AppTheme.Light, 100);
 
             // 5. Popups (DHCP reminder)
-            RenderFramed(outDir, "popup-dhcp-reminder-dark-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 600, 510, AppTheme.Dark, 100, false);
-            RenderFramed(outDir, "popup-dhcp-reminder-light-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 600, 510, AppTheme.Light, 100, false);
+            RenderFramed(outDir, "popup-dhcp-reminder-dark-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Dark, 100, false);
+            RenderFramed(outDir, "popup-dhcp-reminder-light-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Light, 100, false);
         }
 
         static void RenderMain(string outDir, string name, AppTheme theme, int dpi)

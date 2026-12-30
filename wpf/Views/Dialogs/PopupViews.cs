@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using IPbind.Wpf.Infrastructure;
 
@@ -37,13 +38,13 @@ namespace IPbind.Wpf.Views.Dialogs
 
         UIElement BuildRoot()
         {
+            // Prod 2.3.166 DhcpReminderForm proportions (design px at 96 DPI).
             DockPanel root = new DockPanel { LastChildFill = true };
 
-            // Footer with checkboxes + Continue / Exit IPbind
             Border footer = new Border
             {
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(20, 14, 20, 14),
+                Padding = new Thickness(32, 18, 32, 22),
                 SnapsToDevicePixels = true
             };
             footer.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
@@ -52,7 +53,9 @@ namespace IPbind.Wpf.Views.Dialogs
             StackPanel fStack = new StackPanel();
             chkUnderstand = new CheckBox
             {
-                Content = "I understand I must click Return to DHCP before plugging into a live network",
+                Content = "I\u2019ll click Return to DHCP before I plug into a live network",
+                IsChecked = false,
+                FontSize = 14,
                 Margin = new Thickness(0, 0, 0, 8)
             };
             chkUnderstand.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
@@ -60,8 +63,10 @@ namespace IPbind.Wpf.Views.Dialogs
 
             chkDontShow = new CheckBox
             {
-                Content = "Don't show this reminder again",
-                Margin = new Thickness(0, 0, 0, 12)
+                Content = "Don\u2019t show this again",
+                IsChecked = false,
+                FontSize = 14,
+                Margin = new Thickness(0, 0, 0, 16)
             };
             chkDontShow.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
             AutomationProperties.SetAutomationId(chkDontShow, AutomationIds.DhcpReminderDontShowCheck);
@@ -76,13 +81,23 @@ namespace IPbind.Wpf.Views.Dialogs
             {
                 Content = "Continue",
                 IsEnabled = false,
-                Margin = new Thickness(0, 0, 8, 0)
+                Width = 150,
+                Height = 40,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 10, 0)
             };
             btnContinue.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
             btnContinue.Click += delegate { if (Completed != null) Completed(true); };
             AutomationProperties.SetAutomationId(btnContinue, AutomationIds.DhcpReminderContinueButton);
 
-            Button btnExit = new Button { Content = "Exit IPbind" };
+            Button btnExit = new Button
+            {
+                Content = "Exit IPbind",
+                Width = 150,
+                Height = 40,
+                FontSize = 14
+            };
             btnExit.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
             btnExit.Click += delegate { if (Completed != null) Completed(false); };
             AutomationProperties.SetAutomationId(btnExit, AutomationIds.DhcpReminderExitButton);
@@ -92,7 +107,6 @@ namespace IPbind.Wpf.Views.Dialogs
 
             btns.Children.Add(btnContinue);
             btns.Children.Add(btnExit);
-
             fStack.Children.Add(chkUnderstand);
             fStack.Children.Add(chkDontShow);
             fStack.Children.Add(btns);
@@ -100,110 +114,124 @@ namespace IPbind.Wpf.Views.Dialogs
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
 
-            // Body
-            StackPanel body = new StackPanel { Margin = new Thickness(24, 20, 24, 16) };
+            StackPanel body = new StackPanel { Margin = new Thickness(32, 28, 32, 20) };
 
-            StackPanel header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
-            UIElement warnIcon = VectorIcons.CreateDynamic(VectorIcons.Kind.AlertTriangle, 28, "AmberTextBrush");
-            ((FrameworkElement)warnIcon).Margin = new Thickness(0, 2, 12, 0);
+            Grid header = new Grid { Margin = new Thickness(0, 0, 0, 20) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            UIElement warnIcon = VectorIcons.CreateDynamic(VectorIcons.Kind.AlertTriangle, 36, "AmberTextBrush");
+            ((FrameworkElement)warnIcon).Margin = new Thickness(0, 0, 14, 0);
+            ((FrameworkElement)warnIcon).VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(warnIcon, 0);
+            header.Children.Add(warnIcon);
 
-            StackPanel headText = new StackPanel();
+            StackPanel headText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             TextBlock eyebrow = new TextBlock
             {
                 Text = "BEFORE YOU START",
-                FontSize = 11,
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold
             };
             eyebrow.SetResourceReference(TextBlock.ForegroundProperty, "AmberTextBrush");
-
             TextBlock title = new TextBlock
             {
                 Text = "Return to DHCP before joining a live network",
-                FontSize = 18,
+                FontSize = 22,
                 FontWeight = FontWeights.SemiBold,
-                TextWrapping = TextWrapping.Wrap
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
             };
             title.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             AutomationProperties.SetAutomationId(title, AutomationIds.DhcpReminderTitle);
-
             headText.Children.Add(eyebrow);
             headText.Children.Add(title);
-            header.Children.Add(warnIcon);
+            Grid.SetColumn(headText, 1);
             header.Children.Add(headText);
             body.Children.Add(header);
 
-            // Replica card showing the Return to DHCP button
+            TextBlock intro = new TextBlock
+            {
+                FontSize = 15,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 20)
+            };
+            intro.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            intro.Inlines.Add(new Run("The addresses you bind using this app stay on your selected interface until you click the "));
+            intro.Inlines.Add(new Run("Return to DHCP") { FontWeight = FontWeights.SemiBold });
+            intro.Inlines.Add(new Run(" button."));
+            body.Children.Add(intro);
+
             Border card = new Border
             {
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(14),
-                Margin = new Thickness(0, 0, 0, 14),
+                Padding = new Thickness(18, 16, 18, 16),
+                Margin = new Thickness(0, 0, 0, 20),
                 SnapsToDevicePixels = true
             };
             card.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
-            card.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
 
             Grid cardGrid = new Grid();
             cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
             cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             Border replica = new Border
             {
-                Height = 40,
-                Padding = new Thickness(14, 0, 14, 0),
-                CornerRadius = new CornerRadius(5),
-                VerticalAlignment = VerticalAlignment.Center
+                Width = 176,
+                Height = 60,
+                CornerRadius = new CornerRadius(3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(Color.FromRgb(25, 90, 160))
             };
-            replica.SetResourceReference(Border.BackgroundProperty, "ReturnBgBrush");
-            StackPanel repContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            UIElement undoIcon = VectorIcons.Create(VectorIcons.Kind.Undo, 15, Brushes.White);
-            ((FrameworkElement)undoIcon).Margin = new Thickness(0, 0, 8, 0);
-            repContent.Children.Add(undoIcon);
-            repContent.Children.Add(new TextBlock
+            replica.Child = new TextBlock
             {
                 Text = "Return to DHCP",
                 Foreground = Brushes.White,
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
-            });
-            replica.Child = repContent;
+            };
             Grid.SetColumn(replica, 0);
             cardGrid.Children.Add(replica);
 
             StackPanel cardCopy = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            TextBlock cardHead = new TextBlock { Text = "Look for this button in the main window", FontWeight = FontWeights.SemiBold };
+            TextBlock cardHead = new TextBlock
+            {
+                Text = "Look for this button in the main window",
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold
+            };
             cardHead.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             TextBlock cardDesc = new TextBlock
             {
                 Text = "Clicking it removes the addresses you bound and returns your selected interface to DHCP, ready for a live network.",
-                FontSize = 12,
+                FontSize = 13,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 3, 0, 0)
+                Margin = new Thickness(0, 1, 0, 0)
             };
             cardDesc.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
             cardCopy.Children.Add(cardHead);
             cardCopy.Children.Add(cardDesc);
             Grid.SetColumn(cardCopy, 2);
             cardGrid.Children.Add(cardCopy);
-
             card.Child = cardGrid;
             body.Children.Add(card);
 
             TextBlock lead = new TextBlock
             {
                 Text = "If you skip it and plug into a live network (office, home, or public):",
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 8)
+                FontSize = 14,
+                Margin = new Thickness(0, 0, 0, 14)
             };
             lead.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             body.Children.Add(lead);
 
-            body.Children.Add(MakeBullet(VectorIcons.Kind.NoInternet, "No internet or corporate access", "Static addresses stay bound until you return the adapter to DHCP."));
-            body.Children.Add(MakeBullet(VectorIcons.Kind.Devices, "Possible IP address conflicts", "A bound address may collide with another device on the live network."));
-            body.Children.Add(MakeBullet(VectorIcons.Kind.Shield, "Quick recovery", "Open IPbind any time and click Return to DHCP to restore normal networking."));
+            body.Children.Add(MakeBullet(VectorIcons.Kind.NoInternet, "Your laptop may not have internet", "No web, email, or network drives until the addresses are removed."));
+            body.Children.Add(MakeBullet(VectorIcons.Kind.Devices, "You could knock an existing device offline", "One of your addresses may already belong to something on that network."));
+            body.Children.Add(MakeBullet(VectorIcons.Kind.Shield, "You could set off security alerts", "Network admins may block your laptop until it\u2019s sorted out."));
 
             root.Children.Add(body);
             return root;
@@ -211,20 +239,20 @@ namespace IPbind.Wpf.Views.Dialogs
 
         static UIElement MakeBullet(VectorIcons.Kind kind, string head, string desc)
         {
-            Grid g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+            Grid g = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            UIElement ic = VectorIcons.CreateDynamic(kind, 16, "MutedTextBrush");
+            UIElement ic = VectorIcons.CreateDynamic(kind, 22, "AmberTextBrush");
             ((FrameworkElement)ic).VerticalAlignment = VerticalAlignment.Top;
-            ((FrameworkElement)ic).Margin = new Thickness(0, 2, 0, 0);
+            ((FrameworkElement)ic).Margin = new Thickness(0, 1, 0, 0);
             Grid.SetColumn(ic, 0);
             g.Children.Add(ic);
 
             StackPanel sp = new StackPanel();
-            TextBlock h = new TextBlock { Text = head, FontWeight = FontWeights.SemiBold, FontSize = 13 };
+            TextBlock h = new TextBlock { Text = head, FontWeight = FontWeights.SemiBold, FontSize = 15 };
             h.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-            TextBlock d = new TextBlock { Text = desc, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            TextBlock d = new TextBlock { Text = desc, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) };
             d.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
             sp.Children.Add(h);
             sp.Children.Add(d);
@@ -240,11 +268,13 @@ namespace IPbind.Wpf.Views.Dialogs
 
         public bool DontShowAgain { get { return view.DontShowAgain; } }
 
+        public const double DefaultWidth = 640;
+
         public DhcpReminderWindow(AppTheme theme)
         {
             Title = BuildInfo.AppName + " - Before you start";
-            Width = 600;
-            Height = 510;
+            Width = 640;
+            SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ResizeMode = ResizeMode.NoResize;
             UseLayoutRounding = true;
@@ -258,7 +288,32 @@ namespace IPbind.Wpf.Views.Dialogs
             view.Completed += delegate(bool ok) { DialogResult = ok; Close(); };
             Content = view;
             SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SizeChanged += delegate
+            {
+                if (!dpiAdjusting && ActualWidth > 0 && ActualHeight > 0)
+                {
+                    keptDipW = ActualWidth;
+                    keptDipH = ActualHeight;
+                }
+            };
+            DpiChanged += delegate
+            {
+                if (keptDipW <= 0 || keptDipH <= 0) return;
+                dpiAdjusting = true;
+                SizeToContent = SizeToContent.Manual;
+                Width = keptDipW;
+                Height = keptDipH;
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    Width = keptDipW;
+                    Height = keptDipH;
+                    dpiAdjusting = false;
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+            };
         }
+        double keptDipW;
+        double keptDipH;
+        bool dpiAdjusting;
     }
 
     /// <summary>
@@ -304,7 +359,7 @@ namespace IPbind.Wpf.Views.Dialogs
 
             if (showDontRemind)
             {
-                chkDontRemind = new CheckBox { Content = "Don't remind me again", VerticalAlignment = VerticalAlignment.Center };
+                chkDontRemind = new CheckBox { Content = "Don’t remind me again", FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
                 chkDontRemind.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
                 AutomationProperties.SetAutomationId(chkDontRemind, AutomationIds.NoticeDontRemindCheck);
                 fRow.Children.Add(chkDontRemind);
@@ -314,13 +369,13 @@ namespace IPbind.Wpf.Views.Dialogs
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
 
-            StackPanel body = new StackPanel { Margin = new Thickness(22, 18, 22, 16) };
+            StackPanel body = new StackPanel { Margin = new Thickness(32, 28, 32, 20) };
             TextBlock h = new TextBlock
             {
                 Text = heading ?? "",
-                FontSize = 17,
+                FontSize = 22,
                 FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 10),
+                Margin = new Thickness(0, 0, 0, 14),
                 TextWrapping = TextWrapping.Wrap
             };
             h.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
@@ -329,11 +384,11 @@ namespace IPbind.Wpf.Views.Dialogs
             TextBlock m = new TextBlock
             {
                 Text = message ?? "",
-                FontSize = 13,
-                LineHeight = 20,
+                FontSize = 15,
+                LineHeight = 22,
                 TextWrapping = TextWrapping.Wrap
             };
-            m.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+            m.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             AutomationProperties.SetAutomationId(m, AutomationIds.NoticeMessage);
 
             body.Children.Add(h);
@@ -348,11 +403,13 @@ namespace IPbind.Wpf.Views.Dialogs
         readonly NoticeDialogView view;
         public bool DontRemindAgain { get { return view.DontRemindAgain; } }
 
+        public const double DefaultWidth = 520;
+
         public NoticeDialogWindow(string heading, string message, bool showDontRemind, AppTheme theme)
         {
             Title = BuildInfo.AppName + " - " + (heading ?? "Notice");
-            Width = 480;
-            Height = 250;
+            Width = 520;
+            SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.NoResize;
             UseLayoutRounding = true;
@@ -366,7 +423,32 @@ namespace IPbind.Wpf.Views.Dialogs
             view.OkClicked += delegate { DialogResult = true; Close(); };
             Content = view;
             SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SizeChanged += delegate
+            {
+                if (!dpiAdjusting && ActualWidth > 0 && ActualHeight > 0)
+                {
+                    keptDipW = ActualWidth;
+                    keptDipH = ActualHeight;
+                }
+            };
+            DpiChanged += delegate
+            {
+                if (keptDipW <= 0 || keptDipH <= 0) return;
+                dpiAdjusting = true;
+                SizeToContent = SizeToContent.Manual;
+                Width = keptDipW;
+                Height = keptDipH;
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    Width = keptDipW;
+                    Height = keptDipH;
+                    dpiAdjusting = false;
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+            };
         }
+        double keptDipW;
+        double keptDipH;
+        bool dpiAdjusting;
     }
 
     /// <summary>

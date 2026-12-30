@@ -33,6 +33,7 @@ namespace IPbind.Wpf.Infrastructure
         public const string MainStatusText = "Main.StatusText";
         public const string MainAboutButton = "Main.AboutButton";
         public const string MainHelpButtonSlot = "Main.HelpButtonSlot";
+        public const string MainHelpButton = "Main.HelpButton";
         public const string MainSettingsButton = "Main.SettingsButton";
 
         // Settings window

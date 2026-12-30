@@ -521,7 +521,16 @@ try {
             Test-WindowCrossDpi 'DhcpReminder' $remWin $dpiPair[0] $dpiPair[1] 'dhcp' $false
         }
         $chkUnderstand = FindById $remWin 'Popup.DhcpReminder.UnderstandCheck' 5
+        $chkAgain = FindById $remWin 'Popup.DhcpReminder.DontShowCheck' 5
+        $btnCont = FindById $remWin 'Popup.DhcpReminder.ContinueButton' 5
+        $ackState = if ($chkUnderstand -ne $null) { $chkUnderstand.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState } else { 'missing' }
+        $againState = if ($chkAgain -ne $null) { $chkAgain.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState } else { 'missing' }
+        Check ("$ackState" -eq 'Off') "Startup warning acknowledgement starts unchecked (state=$ackState)"
+        Check ("$againState" -eq 'Off') "Startup warning dont-show starts unchecked (state=$againState)"
+        Check ($btnCont -ne $null -and -not $btnCont.Current.IsEnabled) 'Startup warning Continue starts disabled until acknowledgement is ticked'
         ToggleEl $chkUnderstand $true
+        Start-Sleep -Milliseconds 150
+        Check ($btnCont -ne $null -and $btnCont.Current.IsEnabled) 'Startup warning Continue enables after acknowledgement is ticked'
         Start-Sleep -Milliseconds 150
         ShotWindow $remWin 'real-dhcp-reminder.png'
         InvokeEl (FindById $remWin 'Popup.DhcpReminder.ContinueButton' 5)
@@ -531,6 +540,27 @@ try {
     # 1. Main window + adapter list populated (with real formatted names)
     $main = FindProcWindow $proc.Id 'IPbind* v*' 15
     Check ($main -ne $null) 'Main window loaded'
+    if ($main -ne $null) {
+        $fAbout = FindById $main 'Main.AboutButton' 5
+        $fHelp = FindById $main 'Main.HelpButton' 5
+        $fSettings = FindById $main 'Main.SettingsButton' 5
+        Check ($fHelp -ne $null) 'Main footer Help button present (Main.HelpButton)'
+        if ($fAbout -ne $null -and $fHelp -ne $null -and $fSettings -ne $null) {
+            $ax = $fAbout.Current.BoundingRectangle.X
+            $hx = $fHelp.Current.BoundingRectangle.X
+            $sx = $fSettings.Current.BoundingRectangle.X
+            Check ($ax -lt $hx -and $hx -lt $sx) "Main footer order is About, Help, Settings (x=$ax,$hx,$sx)"
+        } else { Check $false 'Main footer About, Help, Settings all present' }
+        if ($fHelp -ne $null) {
+            InvokeAsync $fHelp
+            $helpWin = FindProcWindow $proc.Id 'Help - IPbind*' 8
+            Check ($helpWin -ne $null) 'Footer Help opens the Help window'
+            if ($helpWin -ne $null) {
+                $helpWin.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+                Start-Sleep -Milliseconds 300
+            }
+        }
+    }
     if ($main -eq $null) { throw 'Main window did not appear' }
     if ($dpiPair -ne $null) {
         Test-WindowCrossDpi 'Main' $main $dpiPair[0] $dpiPair[1] 'main' $true

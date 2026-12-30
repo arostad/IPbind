@@ -54,6 +54,7 @@ namespace IPbind.Wpf.Views
             vm.GatewaySettingsRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenSettings(SettingsTab.Gateway); }), System.Windows.Threading.DispatcherPriority.Background); };
             vm.AboutRequested += delegate { Dispatcher.BeginInvoke(new Action(OpenAbout), System.Windows.Threading.DispatcherPriority.Background); };
             vm.CidrHelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.CidrTopicId); }), System.Windows.Threading.DispatcherPriority.Background); };
+            vm.HelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.CidrTopicId); }), System.Windows.Threading.DispatcherPriority.Background); };
 
             Content = new MainWindowView(viewModel);
             SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };

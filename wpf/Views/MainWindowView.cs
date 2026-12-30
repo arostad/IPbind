@@ -566,9 +566,15 @@ namespace IPbind.Wpf.Views
             aboutBtn.SetResourceReference(StyleProperty, "FooterButtonStyle");
             AutomationProperties.SetAutomationId(aboutBtn, AutomationIds.MainAboutButton);
 
-            // Reserved slot for future Help button between About and Settings (Stage 2b / later Beta)
-            ContentControl helpSlot = new ContentControl { Visibility = Visibility.Collapsed };
-            AutomationProperties.SetAutomationId(helpSlot, AutomationIds.MainHelpButtonSlot);
+            Button helpBtn = new Button
+            {
+                Command = vm.OpenHelpCommand,
+                Margin = new Thickness(0, 0, 8, 0),
+                Content = MakeIconLabel(VectorIcons.Kind.Book, 14, "TextBrush", "Help", 6)
+            };
+            helpBtn.SetResourceReference(StyleProperty, "FooterButtonStyle");
+            AutomationProperties.SetAutomationId(helpBtn, AutomationIds.MainHelpButton);
+            AutomationProperties.SetName(helpBtn, "Help");
 
             Button settingsBtn = new Button
             {
@@ -579,7 +585,7 @@ namespace IPbind.Wpf.Views
             AutomationProperties.SetAutomationId(settingsBtn, AutomationIds.MainSettingsButton);
 
             rightBtns.Children.Add(aboutBtn);
-            rightBtns.Children.Add(helpSlot);
+            rightBtns.Children.Add(helpBtn);
             rightBtns.Children.Add(settingsBtn);
             DockPanel.SetDock(rightBtns, Dock.Right);
             row.Children.Add(rightBtns);

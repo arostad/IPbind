@@ -70,3 +70,38 @@ The About window width is derived from content. The description keeps prod's lin
 - [ ] About right gap equals left padding within 1 DIP at 100/150/175% dark and light.
 - [ ] Description wraps after "equipment".
 - [ ] Main window default height shows all 8 default IP addresses without scrolling.
+
+## Startup warning ("Before you start") — prod 2.3.166
+
+Measured from `DhcpReminderForm` in `IPbind.cs`.
+
+| Element | Prod |
+|---|---|
+| Client width | 640 |
+| Eyebrow | 12 semibold, amber, "BEFORE YOU START" |
+| Title | 22 semibold, "Return to DHCP before joining a live network" |
+| Intro | 15 regular, bold "Return to DHCP": "The addresses you bind using this app stay on your selected interface until you click the Return to DHCP button." |
+| Replica | 176x60, radius 3, fill #195AA0, 15 bold white, no undo icon |
+| Card head / desc | 15 semibold / 13 |
+| Lead | 14 regular |
+| Rows | heads 15 semibold, desc 13, icons 22 amber |
+| Checkboxes | 14: "I’ll click Return to DHCP before I plug into a live network" and "Don’t show this again"; both start unchecked |
+| Footer buttons | 150x40, Continue semibold 14, Exit 14 |
+
+Continue stays disabled until the acknowledgement box is ticked, on every launch where the dialog is shown. The dialog is skipped only when `dhcp-reminder-dismissed.txt` exists (written only after Continue with "Don’t show this again").
+
+- [ ] Startup warning copy, type tokens and 640 width match prod (`TestStartupWarningMatchesProd`).
+- [ ] Both startup-warning checkboxes start unchecked and Continue starts disabled (`TestStartupWarningMatchesProd`, UIA fresh launch).
+
+## Adapter / notice dialog
+
+Prod `AdapterMissingForm`: width 520, title 22 semibold, message 15, checkbox label "Don’t remind me again" at 15.
+
+- [ ] Notice dialog title 22, message 15, width 520, curly apostrophe (`TestNoticeDialogMatchesProd`).
+
+## Main footer Help
+
+Bottom-right footer order is About, Help, Settings. Help uses `FooterButtonStyle`, a vector book icon, AutomationId `Main.HelpButton`, and opens the Help window.
+
+- [ ] Footer contains About, Help, Settings in that order with `Main.HelpButton` (`TestMainFooterHelpButton`, UIA).
+- [ ] Help opens the Help window (UIA).
