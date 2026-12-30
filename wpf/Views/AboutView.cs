@@ -291,6 +291,36 @@ namespace IPbind.Wpf.Views
             view.CloseRequested += delegate { Close(); };
             Content = view;
             SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+
+            // SizeToContent remeasures in device pixels after a DPI change, so the
+            // DIP size drifts (about 2.6 DIP between 168 and 96 DPI). Remember the
+            // DIP size and restore it after the DPI change has been applied.
+            SizeChanged += delegate
+            {
+                if (!dpiAdjusting && ActualWidth > 0 && ActualHeight > 0)
+                {
+                    keptDipW = ActualWidth;
+                    keptDipH = ActualHeight;
+                }
+            };
+            DpiChanged += delegate
+            {
+                if (keptDipW <= 0 || keptDipH <= 0) return;
+                dpiAdjusting = true;
+                SizeToContent = SizeToContent.Manual;
+                Width = keptDipW;
+                Height = keptDipH;
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    Width = keptDipW;
+                    Height = keptDipH;
+                    dpiAdjusting = false;
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+            };
         }
+
+        double keptDipW;
+        double keptDipH;
+        bool dpiAdjusting;
     }
 }
