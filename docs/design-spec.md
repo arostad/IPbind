@@ -62,3 +62,11 @@ Note: WinForms `NewUiFont(px)` uses `GraphicsUnit.Pixel` (1 px at 100% = 1.0 WPF
 - [ ] Main window: prominent `IPbind Beta` bold header + italic subtitle, large bold `Apply Static IPs` (green) and `Return to DHCP` (`#195AA0`) buttons, crisp vector icons, zero clipping across 100/150/175/225% DPI.
 - [ ] Step 1 / 2 / 3 badge alignment: Step 1 (heading, interface dropdown, Refresh, checkboxes) sits outside any card in the same left column/grid as Steps 2 and 3; badges 1, 2, and 3 share the same screen X center (within 0.5 DIP), same size, and aligned headings across 100%, 150%, and 175% in dark and light; banner remains its own full-width rounded strip at the top.
 - [ ] Simplicity pass (prod restraint): no decorative containers, fewer boxes/borders, more breathing room, clear type hierarchy; every remaining border/panel earns its place.
+
+## About horizontal balance
+
+The About window width is derived from content. The description keeps prod's line break after "equipment". The content width is the width of that first description line, plus 28 DIP padding on each side, so the gap from the left edge to the text equals the gap from the end of the longest line to the right edge, within 1 DIP. The privacy note wraps inside the same content width. Footer buttons stay on the same 28 DIP padding.
+
+- [ ] About right gap equals left padding within 1 DIP at 100/150/175% dark and light.
+- [ ] Description wraps after "equipment".
+- [ ] Main window default height shows all 8 default IP addresses without scrolling.

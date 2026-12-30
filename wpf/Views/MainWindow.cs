@@ -15,6 +15,7 @@ namespace IPbind.Wpf.Views
     public sealed class MainWindow : Window
     {
         readonly MainWindowViewModel vm;
+        public const double DefaultHeightForTest = 782;
         readonly ISettingsAppService settingsSvc;
         readonly IUpdateService updateSvc;
         readonly AppTheme theme;
@@ -37,7 +38,7 @@ namespace IPbind.Wpf.Views
 
             Title = viewModel.WindowTitle;
             Width = 1120;
-            Height = 750;
+            Height = 782;
             MinWidth = 860;
             MinHeight = 580;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;

@@ -6,7 +6,7 @@ One-click Static IP Binder for easily accessing air-gapped equipment spread acro
 
 A compiled .NET WinForms tool that binds a set of static IPv4 addresses onto one chosen LAN interface so you can reach gear that lives on different `/24` subnets, then revert that interface to DHCP with one click.
 
-By default IPbind sets no gateway and no DNS. Most equipment only needs an address on its own subnet. If you're on a LAN that also has internet, turn on **Gateway support** for one address and enter the router's gateway and up to two DNS servers. You can reach the local devices and stay online. The gateway gets a high route metric, so it won't take over internet traffic from your Wi-Fi or office network. IPbind remembers the setting, and Return to DHCP clears it from the interface.
+By default IPbind sets no gateway and no DNS. Most equipment only needs an address on its own subnet. If you're on a LAN that also has internet, turn on **Gateway support** for one address and enter the router's gateway and up to two DNS servers. You can reach the local devices and stay online. The gateway gets a high route metric, so it won't take over internet traffic from your Wi-Fi or office network. IPbind remembers the setting, and Return to DHCP clears it from the interface. DNS is adapter-wide: the DNS servers you enter apply to the whole adapter, including in Keep DHCP mode, and replace the DNS servers DHCP provided until Return to DHCP. "Attach to address" applies only to the gateway.
 
 **Keep DHCP** is on by default. It adds the static addresses alongside the adapter's DHCP address (Windows 10 version 1703 or later). Return to DHCP removes only what IPbind added. Untick it for static addresses only.
 

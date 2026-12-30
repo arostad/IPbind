@@ -80,6 +80,12 @@ namespace IPbind.Wpf.Services
                 new double[] { 70, 90, 130, 110, 116 },
                 true);
 
+            pdf.AddHeading("Gateway and DNS support");
+            pdf.AddParagraph(
+                "By default IPbind adds no default route, so the laptop's internet traffic never goes toward the equipment network. With Gateway support on, the gateway is added with a high route metric of 9999 and \"Attach to address\" chooses which bound address it is attached to.");
+            pdf.AddParagraph(
+                "DNS is adapter-wide: DNS servers entered in Settings apply to the whole selected adapter, including in Keep DHCP mode, and replace the DNS servers DHCP provided until Return to DHCP. \"Attach to address\" applies only to the gateway.");
+
             pdf.AddHeading("Full IPv4 Subnet Mask Chart (/0 to /32)");
             List<string[]> cidrRows = new List<string[]>();
             foreach (CidrRow r in CidrReference.BuildTable())

@@ -221,8 +221,31 @@ namespace IPbind.Wpf.Views
             AutomationProperties.SetAutomationId(privacyTb, AutomationIds.AboutPrivacyNote);
             body.Children.Add(privacyTb);
 
+            // Width from content: keep prod's description break after "equipment" and
+            // make the right padding equal the left padding (28) past the longest line.
+            double contentW = MeasureLineWidth(tag, "One-click Static IP Binder for easily accessing air-gapped equipment");
+            body.Width = contentW;
+            tag.Text = "One-click Static IP Binder for easily accessing air-gapped equipment\nspread across multiple IP ranges";
+
             root.Children.Add(body);
             return root;
+        }
+
+
+        static double MeasureLineWidth(TextBlock tb, string line)
+        {
+            if (string.IsNullOrEmpty(line)) return 0;
+            FormattedText ft = new FormattedText(line.TrimEnd(), System.Globalization.CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight, new Typeface(tb.FontFamily, tb.FontStyle, tb.FontWeight, tb.FontStretch),
+                14.0, Brushes.Black, 1.0);
+            return Math.Ceiling(ft.WidthIncludingTrailingWhitespace);
+        }
+
+        static string FirstLine(TextBlock tb, string text, double wrap)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            string flat = text.Replace("\r", "").Replace('\n', ' ');
+            return flat;
         }
 
         Hyperlink MakeLink(string label, string url, string automationId)
@@ -245,14 +268,15 @@ namespace IPbind.Wpf.Views
     public sealed class AboutWindow : Window
     {
         public const double DefaultWidth = 510;
+        public const bool SizeToContentWidth = true;
         public const double DefaultHeight = 495;
 
         public AboutWindow(AboutViewModel viewModel, AppTheme theme)
         {
             Title = "About " + BuildInfo.AppName;
-            Width = DefaultWidth;
+            SizeToContent = SizeToContent.WidthAndHeight;
             Height = DefaultHeight;
-            MinWidth = 480;
+            MinWidth = 360;
             MinHeight = 420;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.NoResize;

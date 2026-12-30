@@ -469,6 +469,14 @@ jobs:
           - New in ${VERSION}b: wired launch and manual in-app update checks in the WPF UI (keeping the standard auto/manual update-check.txt setting), MAC-verified remembered-adapter matching, and startup notices.
           - New in ${VERSION}b: fixed mixed-DPI window scaling and clipping when moving windows between monitors with different display scaling.
 
+          - New in 2.3.168b: the Beta's design is restored to prod's look. About has prod's 64-pixel icon, larger title, version, body text and buttons, prod's description ("One-click Static IP Binder for easily accessing air-gapped equipment spread across multiple IP ranges"), the privacy note as plain text instead of a box, and prod's narrower width. The main window has prod's bold "IPbind Beta" header and italic subtitle again, and larger bold Apply Static IPs and Return to DHCP buttons.
+          - New in 2.3.168b: step 1 (Select your LAN interface) is no longer inside a card. Steps 1, 2 and 3 now share one column, so their numbered circles line up.
+          - New in 2.3.168b: the main window is taller, so all 8 default IP addresses show in the list without scrolling.
+          - New in 2.3.168b: Settings > General now says "If you turned off any of these popups, you can turn them back on here." The old text quoted a "Don't show this again" checkbox that the popups don't use.
+          - New in 2.3.168b: Settings > Gateway now says that by default IPbind adds no default route, so the laptop's internet traffic never goes toward the equipment network. The old text had this backwards. The gateway still uses a high route metric of 9999.
+          - New in 2.3.168b: Settings > Gateway, the README and Help now explain that DNS is adapter-wide: DNS servers you enter apply to the whole selected adapter, including in Keep DHCP mode, and replace the DNS servers DHCP provided until Return to DHCP. "Attach to address" applies only to the gateway.
+          - New in 2.3.168b: turning "Check for updates at launch" back on in About no longer opens the privacy consent window from inside the checkbox change, so screen readers and automation are not blocked. The consent window opens right after, and the box stays off unless you agree.
+
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 
           <sub>Portable: [IPbind-Portable-beta.exe](${BASE}/IPbind-Portable-beta.exe)</sub>

@@ -229,6 +229,17 @@ namespace IPbind.Wpf.Views
             introCard.Child = intro;
             body.Children.Add(introCard);
 
+            Border gwCard = MakeCard();
+            gwCard.Margin = new Thickness(0, 12, 0, 0);
+            StackPanel gwIntro = new StackPanel();
+            gwIntro.Children.Add(MakeHeading("Gateway and DNS support"));
+            gwIntro.Children.Add(MakeParagraph(
+                "By default IPbind adds no default route, so the laptop's internet traffic never goes toward the equipment network. With Gateway support on, the gateway is added with a high route metric of 9999 and \"Attach to address\" chooses which bound address it is attached to."));
+            gwIntro.Children.Add(MakeParagraph(
+                "DNS is adapter-wide: DNS servers entered in Settings apply to the whole selected adapter, including in Keep DHCP mode, and replace the DNS servers DHCP provided until Return to DHCP. \"Attach to address\" applies only to the gateway."));
+            gwCard.Child = gwIntro;
+            body.Children.Add(gwCard);
+
             // Full-width Private & Localhost Ranges card (ample breathing room, zero clipping)
             Border privCard = MakeCard();
             privCard.Margin = new Thickness(0, 12, 0, 12);

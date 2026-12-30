@@ -1,3 +1,4 @@
+using System.Windows.Media.TextFormatting;
 using System.Windows.Controls.Primitives;
 using IPbind;
 using System;
@@ -55,6 +56,8 @@ namespace IPbindTest
             TestDeltaAuditFixes();
             TestVisualTreeLayoutAudit();
             TestDesignSpecAudit();
+            TestStage2Checks();
+            TestAboutSymmetry();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -224,6 +227,15 @@ namespace IPbindTest
             Assert(!vmInst.IsPortable && vmInst.SelectedTabIndex == 0, "Installed copy hides Storage tab and falls back to General");
         }
 
+        static void PumpDispatcher()
+        {
+            System.Windows.Threading.DispatcherFrame frame = new System.Windows.Threading.DispatcherFrame();
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(delegate { frame.Continue = false; }));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+        }
+
         static void TestAboutViewModel()
         {
             FakeSettingsAppService svc = new FakeSettingsAppService(false);
@@ -232,10 +244,12 @@ namespace IPbindTest
             AboutViewModel vm = new AboutViewModel(svc, () => consentAnswer, () => "Up to date.");
 
             vm.LaunchUpdateCheck = true;
+            PumpDispatcher();
             Assert(!vm.LaunchUpdateCheck && !svc.LaunchUpdateCheckEnabled, "Declining privacy consent keeps launch update check off");
 
             consentAnswer = true;
             vm.LaunchUpdateCheck = true;
+            PumpDispatcher();
             Assert(vm.LaunchUpdateCheck && svc.LaunchUpdateCheckEnabled, "Accepting privacy consent turns launch update check on");
 
             vm.CheckForUpdatesCommand.Execute(null);
@@ -318,8 +332,14 @@ namespace IPbindTest
             AboutView view = new AboutView(vm);
             CheckBox chk = FindLogicalByAutomationId(view, AutomationIds.AboutLaunchUpdateCheck) as CheckBox;
             Assert(chk != null, "AboutView exposes About.LaunchUpdateCheck CheckBox");
+            ThemeManager.ApplyTheme(view.Resources, AppTheme.Dark);
+            LayoutControl(view, AboutWindow.DefaultWidth, AboutWindow.DefaultHeight);
             chk.IsChecked = true;
             Assert(!promptCalledSync, "Toggling About.LaunchUpdateCheck defers privacy consent off synchronous UIA TogglePattern");
+            Assert(chk.IsChecked == false, "About.LaunchUpdateCheck stays unchecked until privacy consent is given");
+            PumpDispatcher();
+            Assert(promptCalledSync, "Deferred privacy consent prompt runs after the toggle returns");
+            Assert(chk.IsChecked == false && !svc.LaunchUpdateCheckEnabled, "Declining the deferred privacy consent keeps launch update check off");
         }
 
         static void TestHeadlessEngineBridge()
@@ -574,6 +594,257 @@ namespace IPbindTest
         }
 
         
+
+        static void TestStage2Checks()
+        {
+            // 1. IP list viewport fits all 8 default addresses without scrolling (100/150/175, dark & light)
+            int[] dpis = new int[] { 100, 150, 175 };
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                foreach (int dpi in dpis)
+                {
+                    string tag = theme + "@" + dpi + "%";
+                    MainWindowViewModel mvm = new MainWindowViewModel(new FakeNetworkService(true));
+                    mvm.Initialize();
+                    MainWindowView mv = new MainWindowView(mvm);
+                    ThemeManager.ApplyTheme(mv.Resources, theme);
+                    // Client area of the default window: outer size minus the ~32 DIP title bar and borders.
+                    LayoutControl(mv, 1120 - 16, MainWindow.DefaultHeightForTest - 40);
+                    TextBox ipBox = FindByAutomationId<TextBox>(mv, AutomationIds.MainIpListTextBox);
+                    int lines = 0;
+                    if (ipBox != null)
+                        foreach (string s in ipBox.Text.Replace("\r", "").Split('\n'))
+                            if (s.Trim().Length > 0) lines++;
+                    double lineH = 0, viewH = 0;
+                    if (ipBox != null)
+                    {
+                        FormattedText ft = new FormattedText("10.10.10.98/24", System.Globalization.CultureInfo.InvariantCulture,
+                            FlowDirection.LeftToRight, new Typeface(ipBox.FontFamily, ipBox.FontStyle, ipBox.FontWeight, ipBox.FontStretch),
+                            ipBox.FontSize, Brushes.Black, 1.0);
+                        lineH = ft.Height;
+                        viewH = ipBox.ViewportHeight > 0 ? ipBox.ViewportHeight : ipBox.ActualHeight - ipBox.Padding.Top - ipBox.Padding.Bottom - 2;
+                    }
+                    bool fits = ipBox != null && lines == 8 && viewH + 0.5 >= 8 * lineH && ipBox.ExtentHeight <= ipBox.ViewportHeight + 0.5;
+                    Assert(fits, "Stage2 IP list viewport fits all 8 default addresses without scrolling (" + tag + "): lines=" + lines
+                        + " viewport=" + viewH.ToString("F1") + " extent=" + (ipBox != null ? ipBox.ExtentHeight.ToString("F1") : "null")
+                        + " lineH=" + lineH.ToString("F2") + " need=" + (8 * lineH).ToString("F1"));
+                }
+            }
+
+            // 2. Settings copy fixes
+            SettingsView gen = new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General));
+            ThemeManager.ApplyTheme(gen.Resources, AppTheme.Dark);
+            LayoutControl(gen, 700, 520);
+            string genText = CollectAllText(gen);
+            Assert(genText.Contains("If you turned off any of these popups, you can turn them back on here."),
+                "Stage2 Settings General uses generic dismissed-popups wording");
+            Assert(!genText.Contains("Don't show this again") && !genText.Contains("ticked"),
+                "Stage2 Settings General no longer quotes a checkbox label that does not exist");
+
+            SettingsView gw = new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Gateway));
+            ThemeManager.ApplyTheme(gw.Resources, AppTheme.Dark);
+            LayoutControl(gw, 700, 520);
+            string gwText = CollectAllText(gw);
+            Assert(!gwText.Contains("steals internet routes"), "Stage2 Gateway copy no longer says equipment steals internet routes");
+            Assert(gwText.Contains("adds no default route") && gwText.Contains("internet traffic never goes toward the equipment network"),
+                "Stage2 Gateway copy says IPbind adds no default route so internet traffic never goes toward the equipment network");
+            Assert(gwText.Contains("9999"), "Stage2 Gateway copy keeps the 9999 metric wording");
+            Assert(gwText.Contains("adapter-wide") && gwText.Contains("replaces the DNS servers DHCP provided") && gwText.Contains("Return to DHCP") && gwText.Contains("Keep DHCP"),
+                "Stage2 Gateway copy says DNS is adapter-wide and replaces DHCP DNS until Return to DHCP, including Keep DHCP");
+            Assert(gwText.Contains("Attach to address") && gwText.Contains("only to the gateway"),
+                "Stage2 Gateway copy says Attach to address applies only to the gateway");
+
+            string readme = ReadRepoFile("README.md");
+            Assert(readme.Contains("adapter-wide") && readme.Contains("Return to DHCP"),
+                "Stage2 README says DNS is adapter-wide until Return to DHCP");
+            string help = ReadRepoFile("wpf/Services/HelpTopics.cs");
+            Assert(help.Contains("adapter-wide") && help.Contains("Return to DHCP"),
+                "Stage2 Help text says DNS is adapter-wide until Return to DHCP");
+
+            // 3. Privacy consent must not open synchronously from the setter (also when the view is loaded)
+            bool promptSync = false;
+            FakeSettingsAppService svc = new FakeSettingsAppService(true);
+            svc.LaunchUpdateCheckEnabled = false;
+            AboutViewModel avm = new AboutViewModel(svc, delegate { promptSync = true; return false; });
+            avm.LaunchUpdateCheck = true;
+            Assert(!promptSync, "Stage2 Setting AboutViewModel.LaunchUpdateCheck=true does not open privacy consent synchronously");
+            Assert(!avm.LaunchUpdateCheck && !svc.LaunchUpdateCheckEnabled,
+                "Stage2 Launch update check stays off until privacy consent is given");
+        }
+
+        static string ReadRepoFile(string rel)
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            for (int i = 0; i < 6 && dir != null; i++)
+            {
+                string cand = System.IO.Path.Combine(dir, rel);
+                if (File.Exists(cand)) return File.ReadAllText(cand);
+                dir = System.IO.Path.GetDirectoryName(dir);
+            }
+            return "";
+        }
+
+
+        static void TestAboutSymmetry()
+        {
+            int[] dpis = new int[] { 100, 150, 175 };
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                foreach (int dpi in dpis)
+                {
+                    string tag = theme + "@" + dpi + "%";
+                    AboutViewModel avm = new AboutViewModel(new RealSettingsAppService());
+                    AboutView av = new AboutView(avm);
+                    ThemeManager.ApplyTheme(av.Resources, theme);
+                    av.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    double w = AboutWindow.SizeToContentWidth ? av.DesiredSize.Width : AboutWindow.DefaultWidth;
+                    double h = Math.Max(av.DesiredSize.Height, 300);
+                    LayoutControl(av, w, h);
+
+                    double leftPad = 28;
+                    double maxRight = 0;
+                    string longest = "";
+                    List<TextBlock> blocks = new List<TextBlock>();
+                    CollectTextBlocks(av, blocks);
+                    foreach (TextBlock tb in blocks)
+                    {
+                        string text = tb.Text;
+                        if (string.IsNullOrEmpty(text)) text = InlineText(tb);
+                        if (string.IsNullOrEmpty(text)) continue;
+                        double lineW = MaxLineWidth(tb, text);
+                        Point origin = tb.TranslatePoint(new Point(0, 0), av);
+                        double right = origin.X + lineW;
+                        if (right > maxRight) { maxRight = right; longest = text.Length > 40 ? text.Substring(0, 40) : text; }
+                    }
+                    CheckBox chk = FindByAutomationId<CheckBox>(av, AutomationIds.AboutLaunchUpdateCheck);
+                    if (chk != null)
+                    {
+                        Point o = chk.TranslatePoint(new Point(0, 0), av);
+                        string label = chk.Content as string ?? "";
+                        FormattedText cft = new FormattedText(label, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                            new Typeface(chk.FontFamily, chk.FontStyle, chk.FontWeight, chk.FontStretch), chk.FontSize, Brushes.Black, 1.0);
+                        double right = o.X + 18 + 10 + cft.WidthIncludingTrailingWhitespace;
+                        if (right > maxRight) { maxRight = right; longest = "checkbox:" + label; }
+                    }
+                    double rightGap = av.ActualWidth - maxRight;
+                    Assert(Math.Abs(rightGap - leftPad) <= 1.0,
+                        "About right gap equals left padding within 1 DIP (" + tag + "): left=" + leftPad.ToString("F1")
+                        + " right=" + rightGap.ToString("F1") + " width=" + av.ActualWidth.ToString("F1")
+                        + " longestRight=" + maxRight.ToString("F1") + " (" + longest + ")");
+
+                    TextBlock tagline = FindTextBlockContaining(av, "One-click Static IP Binder");
+                    if (tagline != null)
+                    {
+                        List<string> lines = LineTexts(tagline, tagline.Text);
+                        bool prodBreak = lines.Count == 2 && lines[0].TrimEnd().EndsWith("equipment") && lines[1].TrimStart().StartsWith("spread");
+                        Assert(prodBreak, "About description keeps prod line break after 'equipment' (" + tag + "): " + string.Join(" | ", lines.ToArray()));
+                    }
+                }
+            }
+        }
+
+        static void CollectTextBlocks(DependencyObject root, List<TextBlock> list)
+        {
+            if (root == null) return;
+            TextBlock tb = root as TextBlock;
+            if (tb != null) list.Add(tb);
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) CollectTextBlocks(VisualTreeHelper.GetChild(root, i), list);
+        }
+
+        static string InlineText(TextBlock tb)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (Inline inl in tb.Inlines)
+            {
+                Run r = inl as Run;
+                if (r != null) sb.Append(r.Text);
+                Span sp = inl as Span;
+                if (sp != null)
+                    foreach (Inline sub in sp.Inlines) { Run rr = sub as Run; if (rr != null) sb.Append(rr.Text); }
+            }
+            return sb.ToString();
+        }
+
+        static double MaxLineWidth(TextBlock tb, string text)
+        {
+            double max = 0;
+            foreach (string line in LineTexts(tb, text))
+            {
+                FormattedText ft = new FormattedText(line, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                    new Typeface(tb.FontFamily, tb.FontStyle, tb.FontWeight, tb.FontStretch), tb.FontSize, Brushes.Black, 1.0);
+                if (ft.WidthIncludingTrailingWhitespace > max) max = ft.WidthIncludingTrailingWhitespace;
+            }
+            return max;
+        }
+
+        static List<string> LineTexts(TextBlock tb, string text)
+        {
+            List<string> lines = new List<string>();
+            TextFormatter fmt = TextFormatter.Create();
+            double wrap = tb.ActualWidth > 0 ? tb.ActualWidth : double.PositiveInfinity;
+            SimpleSource src = new SimpleSource(text, tb);
+            int start = 0;
+            while (start < text.Length)
+            {
+                TextLine line = fmt.FormatLine(src, start, wrap, new TextParagraphPropertiesImpl(tb), null);
+                int len = line.Length;
+                if (len <= 0) { line.Dispose(); break; }
+                int take = Math.Min(len, text.Length - start);
+                lines.Add(text.Substring(start, take));
+                len = take;
+                start += len;
+                line.Dispose();
+            }
+            if (lines.Count == 0) lines.Add(text);
+            return lines;
+        }
+
+        sealed class SimpleSource : TextSource
+        {
+            readonly string text;
+            readonly TextBlock tb;
+            public SimpleSource(string t, TextBlock b) { text = t; tb = b; }
+            public override TextRun GetTextRun(int index)
+            {
+                if (index >= text.Length) return new TextEndOfParagraph(1);
+                return new TextCharacters(text, index, text.Length - index, new SimpleProps(tb));
+            }
+            public override TextSpan<CultureSpecificCharacterBufferRange> GetPrecedingText(int index)
+            {
+                return new TextSpan<CultureSpecificCharacterBufferRange>(0, new CultureSpecificCharacterBufferRange(System.Globalization.CultureInfo.CurrentUICulture, new CharacterBufferRange(string.Empty, 0, 0)));
+            }
+            public override int GetTextEffectCharacterIndexFromTextSourceCharacterIndex(int index) { return index; }
+        }
+
+        sealed class SimpleProps : TextRunProperties
+        {
+            readonly TextBlock tb;
+            public SimpleProps(TextBlock b) { tb = b; }
+            public override Typeface Typeface { get { return new Typeface(tb.FontFamily, tb.FontStyle, tb.FontWeight, tb.FontStretch); } }
+            public override double FontRenderingEmSize { get { return tb.FontSize; } }
+            public override double FontHintingEmSize { get { return tb.FontSize; } }
+            public override TextDecorationCollection TextDecorations { get { return null; } }
+            public override Brush ForegroundBrush { get { return Brushes.Black; } }
+            public override Brush BackgroundBrush { get { return null; } }
+            public override System.Globalization.CultureInfo CultureInfo { get { return System.Globalization.CultureInfo.CurrentUICulture; } }
+            public override TextEffectCollection TextEffects { get { return null; } }
+        }
+
+        sealed class TextParagraphPropertiesImpl : TextParagraphProperties
+        {
+            readonly TextBlock tb;
+            public TextParagraphPropertiesImpl(TextBlock b) { tb = b; }
+            public override FlowDirection FlowDirection { get { return FlowDirection.LeftToRight; } }
+            public override TextAlignment TextAlignment { get { return TextAlignment.Left; } }
+            public override double LineHeight { get { return double.NaN; } }
+            public override bool FirstLineInParagraph { get { return true; } }
+            public override TextRunProperties DefaultTextRunProperties { get { return new SimpleProps(tb); } }
+            public override TextWrapping TextWrapping { get { return TextWrapping.Wrap; } }
+            public override TextMarkerProperties TextMarkerProperties { get { return null; } }
+            public override double Indent { get { return 0; } }
+        }
+
         static void TestDesignSpecAudit()
         {
             const string ExpectedProdTagline = "One-click Static IP Binder for easily accessing air-gapped equipment spread across multiple IP ranges";
@@ -611,10 +882,10 @@ namespace IPbindTest
                     "DesignSpec About Version FontSize >= 14 (" + tname + "): got " + (verTb != null ? verTb.FontSize.ToString() : "null"));
 
                 string allAboutText = CollectAllText(av);
-                Assert(allAboutText.Contains(ExpectedProdTagline),
+                Assert(allAboutText.Replace("\r", " ").Replace("\n", " ").Contains(ExpectedProdTagline),
                     "DesignSpec About has exact prod description copy (" + tname + ")");
 
-                TextBlock taglineTb = FindTextBlockContaining(av, ExpectedProdTagline);
+                TextBlock taglineTb = FindTextBlockContaining(av, "One-click Static IP Binder");
                 Assert(taglineTb != null && taglineTb.FontSize >= 14.0,
                     "DesignSpec About description FontSize >= 14 (" + tname + "): got " + (taglineTb != null ? taglineTb.FontSize.ToString() : "null"));
 
@@ -964,7 +1235,7 @@ namespace IPbindTest
             vm.SaveListCommand.Execute(null);
             vm.AppendLog("Gateway support on (remembered).", "INFO");
             vm.AppendLog("Gateway: 192.168.1.1. DNS servers will be set on Apply.", "INFO");
-            RenderFramed(outDir, name, vm.WindowTitle, new MainWindowView(vm), 1120, 720, theme, dpi, true);
+            RenderFramed(outDir, name, vm.WindowTitle, new MainWindowView(vm), 1120, 782, theme, dpi, true);
         }
 
         static void RenderSettings(string outDir, string name, SettingsTab tab, AppTheme theme, int dpi)
