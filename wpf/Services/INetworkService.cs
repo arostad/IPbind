@@ -140,9 +140,14 @@ namespace IPbind.Wpf.Services
 
         public string GetRememberedAdapterRaw() { return rememberedRaw; }
 
+        public void SetRememberedAdapterRaw(string raw)
+        {
+            rememberedRaw = raw ?? "";
+        }
+
         public void SaveRememberedAdapter(AdapterItem adapter)
         {
-            rememberedRaw = adapter != null ? adapter.Name : "";
+            rememberedRaw = adapter != null ? AdapterMemory.Format(adapter.Name, adapter.Mac, adapter.Description) : "";
         }
 
         public string LoadIpList(out bool defaultsUpgraded)

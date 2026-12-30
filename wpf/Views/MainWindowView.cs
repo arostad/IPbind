@@ -24,6 +24,10 @@ namespace IPbind.Wpf.Views
     {
         readonly MainWindowViewModel vm;
 
+        Border updateBannerBorder;
+        TextBlock updateBannerText;
+        Button updateNowButton;
+        Button updateLaterButton;
         Border bannerBorder;
         ContentControl bannerIconHost;
         TextBlock bannerTitleText;
@@ -58,6 +62,7 @@ namespace IPbind.Wpf.Views
             vm.PropertyChanged += OnViewModelPropertyChanged;
             vm.ConsoleEntries.CollectionChanged += OnConsoleEntriesChanged;
 
+            SyncUpdateBanner();
             SyncBanner();
             SyncGateway();
             RebuildConsole();
@@ -87,6 +92,59 @@ namespace IPbind.Wpf.Views
         UIElement BuildHeaderRegion()
         {
             StackPanel header = new StackPanel { Margin = new Thickness(16, 12, 16, 0) };
+
+            // --- Optional Update Available Banner (collapsed unless launch check finds a newer version) ---
+            updateBannerBorder = new Border
+            {
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(14, 8, 14, 8),
+                Margin = new Thickness(0, 0, 0, 8),
+                Visibility = Visibility.Collapsed,
+                SnapsToDevicePixels = true
+            };
+            updateBannerBorder.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+            updateBannerBorder.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            AutomationProperties.SetAutomationId(updateBannerBorder, AutomationIds.MainUpdateBanner);
+
+            DockPanel ubDock = new DockPanel();
+            StackPanel ubBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            updateNowButton = new Button
+            {
+                Content = vm.UpdateActionText,
+                Command = vm.InstallUpdateCommand,
+                Margin = new Thickness(0, 0, 8, 0),
+                Padding = new Thickness(12, 4, 12, 4)
+            };
+            updateNowButton.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
+            AutomationProperties.SetAutomationId(updateNowButton, AutomationIds.MainUpdateNowButton);
+
+            updateLaterButton = new Button
+            {
+                Content = "Later",
+                Command = vm.DismissUpdateBannerCommand,
+                Padding = new Thickness(10, 4, 10, 4)
+            };
+            updateLaterButton.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
+            AutomationProperties.SetAutomationId(updateLaterButton, AutomationIds.MainUpdateLaterButton);
+
+            ubBtns.Children.Add(updateNowButton);
+            ubBtns.Children.Add(updateLaterButton);
+            DockPanel.SetDock(ubBtns, Dock.Right);
+            ubDock.Children.Add(ubBtns);
+
+            updateBannerText = new TextBlock
+            {
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+            updateBannerText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            ubDock.Children.Add(updateBannerText);
+            updateBannerBorder.Child = ubDock;
+            header.Children.Add(updateBannerBorder);
 
             // --- Banner (56 DIP, rounded top corners, 1-DIP border) ---
             bannerBorder = new Border
@@ -602,6 +660,14 @@ namespace IPbind.Wpf.Views
         void OnConsoleEntriesChanged(object sender, NotifyCollectionChangedEventArgs e)
         {
             RebuildConsole();
+        }
+
+        void SyncUpdateBanner()
+        {
+            if (updateBannerBorder == null) return;
+            updateBannerBorder.Visibility = vm.UpdateBannerVisible ? Visibility.Visible : Visibility.Collapsed;
+            updateBannerText.Text = vm.UpdateBannerText ?? "";
+            updateNowButton.Content = vm.UpdateActionText ?? "Update now";
         }
 
         void SyncBanner()

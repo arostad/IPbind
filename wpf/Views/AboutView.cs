@@ -60,10 +60,10 @@ namespace IPbind.Wpf.Views
 
             Button checkBtn = new Button
             {
-                Content = "Check for updates",
                 Command = vm.CheckForUpdatesCommand,
                 Margin = new Thickness(0, 0, 8, 0)
             };
+            checkBtn.SetBinding(Button.ContentProperty, new Binding("CheckButtonText"));
             checkBtn.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
             AutomationProperties.SetAutomationId(checkBtn, AutomationIds.AboutCheckUpdatesButton);
 
@@ -234,7 +234,7 @@ namespace IPbind.Wpf.Views
             AboutView view = new AboutView(viewModel);
             view.CloseRequested += delegate { Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyDarkTitleBar(this); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
         }
     }
 }

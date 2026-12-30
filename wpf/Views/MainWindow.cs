@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Windows;
@@ -15,14 +16,24 @@ namespace IPbind.Wpf.Views
     {
         readonly MainWindowViewModel vm;
         readonly ISettingsAppService settingsSvc;
+        readonly IUpdateService updateSvc;
         readonly AppTheme theme;
+        readonly bool enableLiveStartupHooks;
+        bool startupNoticesShown;
 
-        public MainWindow(MainWindowViewModel viewModel, ISettingsAppService settingsService, AppTheme theme)
+        public MainWindow(
+            MainWindowViewModel viewModel,
+            ISettingsAppService settingsService,
+            AppTheme theme,
+            IUpdateService updateService = null,
+            bool enableLiveStartupHooks = true)
         {
             if (viewModel == null) throw new ArgumentNullException("viewModel");
             vm = viewModel;
             settingsSvc = settingsService ?? new RealSettingsAppService();
+            updateSvc = updateService ?? new RealUpdateService();
             this.theme = theme;
+            this.enableLiveStartupHooks = enableLiveStartupHooks;
 
             Title = viewModel.WindowTitle;
             Width = 1120;
@@ -44,7 +55,52 @@ namespace IPbind.Wpf.Views
             vm.CidrHelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.CidrTopicId); }), System.Windows.Threading.DispatcherPriority.Background); };
 
             Content = new MainWindowView(viewModel);
-            SourceInitialized += delegate { ThemeManager.ApplyDarkTitleBar(this); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            Loaded += OnLoaded;
+            ContentRendered += OnContentRendered;
+        }
+
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            if (!enableLiveStartupHooks) return;
+            vm.StartLaunchUpdateCheck(
+                settingsSvc,
+                updateSvc,
+                delegate(Action a) { Dispatcher.BeginInvoke(a); },
+                ShutdownForUpdate);
+        }
+
+        void OnContentRendered(object sender, EventArgs e)
+        {
+            if (!enableLiveStartupHooks || startupNoticesShown) return;
+            startupNoticesShown = true;
+            ShowStartupNotices();
+        }
+
+        void ShowStartupNotices()
+        {
+            string exeDir = null;
+            try { exeDir = Path.GetDirectoryName(Path.GetFullPath(System.Windows.Forms.Application.ExecutablePath)); }
+            catch { }
+            List<StartupNoticeItem> items = StartupNoticeCoordinator.Collect(exeDir, vm, settingsSvc);
+            foreach (StartupNoticeItem item in items)
+            {
+                if (!string.IsNullOrEmpty(item.LogLine))
+                    vm.AppendLog(item.LogLine, "WARN");
+                NoticeDialogWindow dlg = new NoticeDialogWindow(item.Heading, item.Message, item.ShowDontRemind, theme)
+                {
+                    Owner = this
+                };
+                dlg.ShowDialog();
+                if (item.ShowDontRemind && dlg.DontRemindAgain && item.OnDismissed != null)
+                    item.OnDismissed();
+            }
+        }
+
+        void ShutdownForUpdate()
+        {
+            if (Application.Current != null) Application.Current.Shutdown();
+            else Close();
         }
 
         void OpenSettings(SettingsTab tab)
@@ -56,16 +112,26 @@ namespace IPbind.Wpf.Views
             vm.RefreshGatewaySummary();
         }
 
-        void OpenAbout()
+        public AboutViewModel CreateAboutViewModel(Func<Window> ownerProvider = null)
         {
-            AboutWindow win = null;
-            AboutViewModel avm = new AboutViewModel(
+            return new AboutViewModel(
                 settingsSvc,
                 delegate
                 {
-                    PrivacyConsentWindow pw = new PrivacyConsentWindow(settingsSvc.GetFullPrivacyDocument(), theme) { Owner = win ?? (Window)this };
+                    Window owner = ownerProvider != null ? ownerProvider() : this;
+                    PrivacyConsentWindow pw = new PrivacyConsentWindow(settingsSvc.GetFullPrivacyDocument(), theme) { Owner = owner ?? (Window)this };
                     return pw.ShowDialog() == true;
-                });
+                },
+                updateCheckAction: null,
+                updateService: updateSvc,
+                uiInvokeAction: delegate(Action a) { Dispatcher.BeginInvoke(a); },
+                shutdownApplication: ShutdownForUpdate);
+        }
+
+        void OpenAbout()
+        {
+            AboutWindow win = null;
+            AboutViewModel avm = CreateAboutViewModel(delegate { return win ?? (Window)this; });
             win = new AboutWindow(avm, theme) { Owner = this };
             win.ShowDialog();
         }

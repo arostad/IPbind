@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Threading;
 using IPbind.Wpf.Infrastructure;
 using IPbind.Wpf.Services;
 
@@ -26,6 +27,19 @@ namespace IPbind.Wpf.ViewModels
         bool isBusy;
         bool initializing;
 
+        string pendingAdapterNoticeHeading;
+        string pendingAdapterNoticeMessage;
+
+        bool updateBannerVisible;
+        string updateBannerText = "";
+        string updateActionText = "Update now";
+        bool isUpdating;
+        bool launchUpdateCheckStarted;
+        bool updateBannerDismissed;
+        IUpdateService activeUpdateSvc;
+        Action<Action> activeUiInvoke;
+        Action activeShutdownApp;
+
         public MainWindowViewModel(INetworkService networkService, Func<string> clockProvider = null)
         {
             if (networkService == null) throw new ArgumentNullException("networkService");
@@ -47,6 +61,8 @@ namespace IPbind.Wpf.ViewModels
             OpenGatewaySettingsCommand = new RelayCommand(ExecuteOpenGatewaySettings);
             OpenAboutCommand = new RelayCommand(ExecuteOpenAbout);
             OpenSettingsCommand = new RelayCommand(ExecuteOpenSettings);
+            InstallUpdateCommand = new RelayCommand(ExecuteInstallUpdate, () => !IsUpdating && activeUpdateSvc != null);
+            DismissUpdateBannerCommand = new RelayCommand(ExecuteDismissUpdateBanner, () => !IsUpdating);
         }
 
         public event Action CidrHelpRequested;
@@ -184,6 +200,143 @@ namespace IPbind.Wpf.ViewModels
         public RelayCommand OpenGatewaySettingsCommand { get; private set; }
         public RelayCommand OpenAboutCommand { get; private set; }
         public RelayCommand OpenSettingsCommand { get; private set; }
+        public RelayCommand InstallUpdateCommand { get; private set; }
+        public RelayCommand DismissUpdateBannerCommand { get; private set; }
+
+        public bool UpdateBannerVisible
+        {
+            get { return updateBannerVisible; }
+            private set { SetProperty(ref updateBannerVisible, value); }
+        }
+
+        public string UpdateBannerText
+        {
+            get { return updateBannerText; }
+            private set { SetProperty(ref updateBannerText, value); }
+        }
+
+        public string UpdateActionText
+        {
+            get { return updateActionText; }
+            private set { SetProperty(ref updateActionText, value); }
+        }
+
+        public bool IsUpdating
+        {
+            get { return isUpdating; }
+            private set
+            {
+                if (SetProperty(ref isUpdating, value))
+                {
+                    InstallUpdateCommand.RaiseCanExecuteChanged();
+                    DismissUpdateBannerCommand.RaiseCanExecuteChanged();
+                }
+            }
+        }
+
+        public bool TakePendingAdapterNotice(out string heading, out string message)
+        {
+            heading = pendingAdapterNoticeHeading;
+            message = pendingAdapterNoticeMessage;
+            pendingAdapterNoticeHeading = null;
+            pendingAdapterNoticeMessage = null;
+            return !string.IsNullOrEmpty(message);
+        }
+
+        public void StartLaunchUpdateCheck(
+            ISettingsAppService settingsSvc,
+            IUpdateService updateSvc,
+            Action<Action> uiInvoke = null,
+            Action shutdownApp = null)
+        {
+            if (launchUpdateCheckStarted) return;
+            launchUpdateCheckStarted = true;
+            if (settingsSvc == null || !settingsSvc.LaunchUpdateCheckEnabled || updateSvc == null)
+                return;
+            activeUpdateSvc = updateSvc;
+            activeUiInvoke = uiInvoke;
+            activeShutdownApp = shutdownApp;
+            InstallUpdateCommand.RaiseCanExecuteChanged();
+
+            Action work = delegate
+            {
+                UpdateCheckResult info;
+                try { info = updateSvc.Check(); }
+                catch { return; }
+                if (info == null || !info.IsNewer) return;
+
+                Action apply = delegate
+                {
+                    if (updateBannerDismissed) return;
+                    UpdateBannerText = "Version " + VersionText.ForDisplay(info.RemoteVersion) + " is available.";
+                    UpdateActionText = "Update now";
+                    UpdateBannerVisible = true;
+                    InstallUpdateCommand.RaiseCanExecuteChanged();
+                };
+                if (uiInvoke != null) uiInvoke(apply);
+                else apply();
+            };
+
+            if (uiInvoke != null)
+            {
+                Thread t = new Thread(new ThreadStart(work));
+                t.IsBackground = true;
+                t.Start();
+            }
+            else
+            {
+                work();
+            }
+        }
+
+        void ExecuteInstallUpdate()
+        {
+            if (isUpdating || activeUpdateSvc == null) return;
+            IsUpdating = true;
+            UpdateActionText = "Updating...";
+            UpdateBannerText = "Downloading update; IPbind will restart.";
+            Action work = delegate
+            {
+                try
+                {
+                    activeUpdateSvc.DownloadAndRestart();
+                    Action done = delegate
+                    {
+                        if (activeShutdownApp != null) activeShutdownApp();
+                    };
+                    if (activeUiInvoke != null) activeUiInvoke(done);
+                    else done();
+                }
+                catch (Exception ex)
+                {
+                    string err = activeUpdateSvc.DescribeError(ex);
+                    Action fail = delegate
+                    {
+                        UpdateBannerText = err;
+                        UpdateActionText = "Update now";
+                        IsUpdating = false;
+                    };
+                    if (activeUiInvoke != null) activeUiInvoke(fail);
+                    else fail();
+                }
+            };
+            if (activeUiInvoke != null)
+            {
+                Thread t = new Thread(new ThreadStart(work));
+                t.IsBackground = true;
+                t.Start();
+            }
+            else
+            {
+                work();
+            }
+        }
+
+        void ExecuteDismissUpdateBanner()
+        {
+            updateBannerDismissed = true;
+            UpdateBannerVisible = false;
+        }
 
         public void Initialize()
         {
@@ -203,18 +356,7 @@ namespace IPbind.Wpf.ViewModels
                 foreach (AdapterItem a in list) Adapters.Add(a);
 
                 string remembered = net.GetRememberedAdapterRaw();
-                AdapterItem chosen = FindRemembered(list, remembered);
-                if (chosen != null)
-                {
-                    selectedAdapter = chosen;
-                    OnPropertyChanged("SelectedAdapter");
-                    AppendLog("Interface set to '" + chosen.Name + "' (remembered).", "INFO");
-                }
-                else if (list.Count > 0)
-                {
-                    selectedAdapter = list[0];
-                    OnPropertyChanged("SelectedAdapter");
-                }
+                ResolveRememberedAdapter(list, remembered);
 
                 AppendLog(summary, "INFO");
                 AppendLog(BuildInfo.AppName + " v" + BuildInfo.DisplayVersion +
@@ -386,16 +528,98 @@ namespace IPbind.Wpf.ViewModels
             ReturnToDhcpCommand.RaiseCanExecuteChanged();
         }
 
-        static AdapterItem FindRemembered(IList<AdapterItem> list, string raw)
+        void ResolveRememberedAdapter(IList<AdapterItem> list, string raw)
         {
-            if (string.IsNullOrWhiteSpace(raw) || list == null) return null;
-            string firstLine = raw.Replace("\r", "").Split('\n')[0].Trim();
-            foreach (AdapterItem a in list)
+            pendingAdapterNoticeHeading = null;
+            pendingAdapterNoticeMessage = null;
+
+            string savedName, savedMac, savedDesc;
+            AdapterMemory.Parse(raw, out savedName, out savedMac, out savedDesc);
+
+            List<Adapter> visible = ToEngineAdapters(list);
+            List<Adapter> hidden = null;
+            if (!showAllAdapters && !string.IsNullOrEmpty(savedName))
             {
-                if (string.Equals(a.Name, firstLine, StringComparison.OrdinalIgnoreCase))
-                    return a;
+                string ignored;
+                IList<AdapterItem> all = net.ListAdapters(true, out ignored);
+                hidden = new List<Adapter>();
+                foreach (AdapterItem candidate in all)
+                {
+                    if (FindByName(list, candidate.Name) == null)
+                        hidden.Add(ToEngineAdapter(candidate));
+                }
             }
-            return null;
+
+            string reason;
+            int idx = AdapterMemory.Resolve(savedName, savedMac, visible, hidden, out reason);
+            if (idx >= 0 && idx < list.Count)
+            {
+                AdapterItem chosen = list[idx];
+                selectedAdapter = chosen;
+                OnPropertyChanged("SelectedAdapter");
+                if (reason == "name" || reason == "mac")
+                {
+                    AppendLog(
+                        "Interface set to '" + chosen.Name + "' (remembered"
+                        + (reason == "mac" ? ", matched by MAC" : "") + ").",
+                        "INFO");
+                    if (reason == "mac"
+                        || AdapterMemory.SanitizeDesc(savedDesc) != AdapterMemory.SanitizeDesc(chosen.Description)
+                        || (AdapterMemory.NormalizeMac(savedMac) == null && AdapterMemory.NormalizeMac(chosen.Mac) != null))
+                    {
+                        net.SaveRememberedAdapter(chosen);
+                    }
+                }
+                return;
+            }
+
+            selectedAdapter = null;
+            OnPropertyChanged("SelectedAdapter");
+
+            if (!string.IsNullOrEmpty(savedName))
+            {
+                string warn;
+                if (reason == "duplicate")
+                    warn = AdapterMemory.DuplicateMacMessage(savedName, savedDesc, savedMac);
+                else if (reason == "hidden")
+                    warn = AdapterMemory.HiddenMessage(savedName, savedDesc, savedMac);
+                else if (reason == "conflict")
+                {
+                    Adapter now = null;
+                    foreach (Adapter a in visible)
+                        if (a.Name == savedName) { now = a; break; }
+                    warn = AdapterMemory.ConflictMessage(
+                        savedName, savedDesc, savedMac,
+                        now != null ? now.Description : null,
+                        now != null ? now.Mac : null);
+                }
+                else
+                {
+                    warn = AdapterMemory.MissingMessage(savedName, savedDesc, savedMac);
+                }
+                AppendLog(warn, "WARN");
+                pendingAdapterNoticeHeading = AdapterMemory.Heading(reason);
+                pendingAdapterNoticeMessage = warn;
+            }
+        }
+
+        static List<Adapter> ToEngineAdapters(IList<AdapterItem> list)
+        {
+            List<Adapter> res = new List<Adapter>();
+            if (list == null) return res;
+            foreach (AdapterItem a in list) res.Add(ToEngineAdapter(a));
+            return res;
+        }
+
+        static Adapter ToEngineAdapter(AdapterItem a)
+        {
+            return new Adapter
+            {
+                Name = a != null ? (a.Name ?? "") : "",
+                Description = a != null ? (a.Description ?? "") : "",
+                Status = a != null ? (a.Status ?? "") : "",
+                Mac = a != null ? a.Mac : null
+            };
         }
 
         static AdapterItem FindByName(IList<AdapterItem> list, string name)

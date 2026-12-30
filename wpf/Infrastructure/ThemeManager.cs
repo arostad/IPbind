@@ -20,6 +20,7 @@ namespace IPbind.Wpf.Infrastructure
         public const string DarkResourceName = "IPbind.wpf.Themes.ThemeDark.xaml";
         public const string LightResourceName = "IPbind.wpf.Themes.ThemeLight.xaml";
         public const string StylesResourceName = "IPbind.wpf.Themes.Styles.xaml";
+        public const string PersonalizeSubKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
         [DllImport("dwmapi.dll", PreserveSig = true)]
         static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -27,18 +28,20 @@ namespace IPbind.Wpf.Infrastructure
         const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         const int DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
 
+        public static AppTheme ThemeFromAppsUseLightThemeValue(object value)
+        {
+            if (value is int && ((int)value) == 1) return AppTheme.Light;
+            return AppTheme.Dark;
+        }
+
         public static AppTheme DetectWindowsTheme()
         {
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(
-                    @"SoftwareMicrosoftWindowsCurrentVersionThemesPersonalize"))
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(PersonalizeSubKey))
                 {
                     if (key != null)
-                    {
-                        object v = key.GetValue("AppsUseLightTheme");
-                        if (v is int && ((int)v) == 1) return AppTheme.Light;
-                    }
+                        return ThemeFromAppsUseLightThemeValue(key.GetValue("AppsUseLightTheme"));
                 }
             }
             catch { }
@@ -65,15 +68,20 @@ namespace IPbind.Wpf.Infrastructure
             target.MergedDictionaries.Add(LoadEmbeddedDictionary(StylesResourceName));
         }
 
+        public static int TitleBarDarkModeValue(AppTheme theme)
+        {
+            return theme == AppTheme.Dark ? 1 : 0;
+        }
+
         /// <summary>
-        /// Keeps the native Windows title bar dark in both dark and light app themes.
+        /// Sets the native Windows title bar to match the active app theme (dark or light).
         /// </summary>
-        public static void ApplyDarkTitleBar(Window window)
+        public static void ApplyTitleBarTheme(Window window, AppTheme theme)
         {
             if (window == null) return;
             IntPtr hwnd = new WindowInteropHelper(window).Handle;
             if (hwnd == IntPtr.Zero) return;
-            int dark = 1;
+            int dark = TitleBarDarkModeValue(theme);
             if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int)) != 0)
                 DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, ref dark, sizeof(int));
         }

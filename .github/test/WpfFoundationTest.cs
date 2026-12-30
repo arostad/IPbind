@@ -2,7 +2,9 @@ using System.Windows.Controls.Primitives;
 using IPbind;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using Microsoft.Win32;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
@@ -49,6 +51,7 @@ namespace IPbindTest
             TestAllAutomationIdsPresent();
             TestAboutDeferredPrivacyPrompt();
             TestHeadlessEngineBridge();
+            TestPart1AuditFixes();
             TestVisualTreeLayoutAudit();
 
             if (!string.IsNullOrEmpty(snapDir))
@@ -328,6 +331,177 @@ namespace IPbindTest
             Assert(ips != null, "Headless WpfLoadIpList returns text");
             BannerState banner = engine.WpfGetBannerState("");
             Assert(banner != null && banner.Kind == BannerKind.Green, "Headless WpfGetBannerState('') returns Green");
+        }
+
+        static void TestPart1AuditFixes()
+        {
+            // --- C1: WPF update wiring (About manual check + launch check + DownloadAndRestart) ---
+            FakeNetworkService c1Net = new FakeNetworkService(true);
+            FakeSettingsAppService c1Settings = new FakeSettingsAppService(false);
+            FakeUpdateService c1Upd = new FakeUpdateService(new UpdateCheckResult
+            {
+                RemoteVersion = "2.3.168",
+                IsNewer = true,
+                Error = null
+            });
+            MainWindowViewModel c1Vm = new MainWindowViewModel(c1Net, () => "12:00:00");
+            c1Vm.Initialize();
+
+            // MainWindow.CreateAboutViewModel must wire updateSvc
+            MainWindow mw = new MainWindow(c1Vm, c1Settings, AppTheme.Dark, c1Upd, false);
+            AboutViewModel mwAbout = mw.CreateAboutViewModel();
+            Assert(mwAbout.HasUpdateService, "C1: MainWindow.CreateAboutViewModel wires IUpdateService");
+
+            // Manual About check: up-to-date case
+            FakeUpdateService upToDateSvc = new FakeUpdateService(new UpdateCheckResult { RemoteVersion = BuildInfo.Version, IsNewer = false });
+            AboutViewModel avmUpToDate = new AboutViewModel(c1Settings, null, null, upToDateSvc);
+            avmUpToDate.CheckForUpdatesCommand.Execute(null);
+            Assert(upToDateSvc.CheckCalls == 1 && avmUpToDate.StatusText.Contains("latest version") && avmUpToDate.CheckButtonText == "Check for updates",
+                "C1: About manual check calls UpdateChecker.Check and reports up-to-date");
+
+            // Manual About check: newer version -> Update now -> DownloadAndRestart -> shutdown
+            bool aboutShutdown = false;
+            AboutViewModel avmNewer = new AboutViewModel(c1Settings, null, null, c1Upd, null, delegate { aboutShutdown = true; });
+            avmNewer.CheckForUpdatesCommand.Execute(null);
+            Assert(c1Upd.CheckCalls == 1 && avmNewer.UpdateAvailable && avmNewer.CheckButtonText == "Update now" && avmNewer.StatusText.Contains("2.3.168b"),
+                "C1: About manual check shows newer version and switches button to Update now");
+            avmNewer.CheckForUpdatesCommand.Execute(null);
+            Assert(c1Upd.DownloadCalls == 1 && aboutShutdown,
+                "C1: About Update now invokes DownloadAndRestart and shuts down for helper");
+
+            // Launch check respects LaunchUpdateCheckEnabled=false
+            c1Settings.LaunchUpdateCheckEnabled = false;
+            FakeUpdateService launchDisabledSvc = new FakeUpdateService(new UpdateCheckResult { RemoteVersion = "2.3.168", IsNewer = true });
+            MainWindowViewModel vmNoLaunch = new MainWindowViewModel(c1Net, () => "12:00:00");
+            vmNoLaunch.Initialize();
+            vmNoLaunch.StartLaunchUpdateCheck(c1Settings, launchDisabledSvc);
+            Assert(launchDisabledSvc.CheckCalls == 0 && !vmNoLaunch.UpdateBannerVisible,
+                "C1: Launch update check skipped when LaunchUpdateCheckEnabled is false");
+
+            // Launch check when enabled shows banner and installs on click
+            c1Settings.LaunchUpdateCheckEnabled = true;
+            bool launchShutdown = false;
+            FakeUpdateService launchEnabledSvc = new FakeUpdateService(new UpdateCheckResult { RemoteVersion = "2.3.168", IsNewer = true });
+            MainWindowViewModel vmLaunch = new MainWindowViewModel(c1Net, () => "12:00:00");
+            vmLaunch.Initialize();
+            vmLaunch.StartLaunchUpdateCheck(c1Settings, launchEnabledSvc, null, delegate { launchShutdown = true; });
+            Assert(launchEnabledSvc.CheckCalls == 1 && vmLaunch.UpdateBannerVisible && vmLaunch.UpdateBannerText.Contains("2.3.168b"),
+                "C1: Launch update check runs when enabled and shows update banner");
+            vmLaunch.InstallUpdateCommand.Execute(null);
+            Assert(launchEnabledSvc.DownloadCalls == 1 && launchShutdown,
+                "C1: Launch update banner Update now calls DownloadAndRestart and shuts down");
+
+            // --- C2: update-check.txt format (missing, auto, manual, legacy 1/0) ---
+            string c2Dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "wpf-c2-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(c2Dir);
+            try
+            {
+                string ucFile = System.IO.Path.Combine(c2Dir, "update-check.txt");
+                RealSettingsAppService realSvc = new RealSettingsAppService(c2Dir);
+                Assert(realSvc.LaunchUpdateCheckEnabled == true, "C2: missing update-check.txt defaults to enabled (true)");
+
+                File.WriteAllText(ucFile, "auto");
+                Assert(realSvc.LaunchUpdateCheckEnabled == true, "C2: 'auto' reads as true");
+
+                File.WriteAllText(ucFile, "manual");
+                Assert(realSvc.LaunchUpdateCheckEnabled == false, "C2: 'manual' reads as false");
+
+                File.WriteAllText(ucFile, "1");
+                Assert(realSvc.LaunchUpdateCheckEnabled == true, "C2: legacy '1' matches UpdateChecker.LaunchCheckEnabled (true)");
+
+                File.WriteAllText(ucFile, "0");
+                Assert(realSvc.LaunchUpdateCheckEnabled == UpdateChecker.LaunchCheckEnabled(ucFile),
+                    "C2: legacy '0' matches UpdateChecker.LaunchCheckEnabled");
+
+                realSvc.LaunchUpdateCheckEnabled = false;
+                Assert(File.ReadAllText(ucFile).Trim() == "manual" && !UpdateChecker.LaunchCheckEnabled(ucFile),
+                    "C2: setting false writes 'manual' and UpdateChecker.LaunchCheckEnabled returns false");
+
+                realSvc.LaunchUpdateCheckEnabled = true;
+                Assert(File.ReadAllText(ucFile).Trim() == "auto" && UpdateChecker.LaunchCheckEnabled(ucFile),
+                    "C2: setting true writes 'auto' and UpdateChecker.LaunchCheckEnabled returns true");
+            }
+            finally
+            {
+                try { Directory.Delete(c2Dir, true); } catch { }
+            }
+
+            // --- H3: AdapterMemory MAC safety + 3 startup notices ---
+            // 1) Swapped NIC (same name, different MAC) -> selects nothing + conflict notice
+            FakeNetworkService h3Conflict = new FakeNetworkService(true);
+            h3Conflict.SetRememberedAdapterRaw(AdapterMemory.Format("Onboard Ethernet", "AABBCCDDEEFF", "Old NIC"));
+            MainWindowViewModel vmConflict = new MainWindowViewModel(h3Conflict, () => "12:00:00");
+            vmConflict.Initialize();
+            string nh, nm;
+            bool hasConflictNotice = vmConflict.TakePendingAdapterNotice(out nh, out nm);
+            Assert(vmConflict.SelectedAdapter == null && !vmConflict.ApplyCommand.CanExecute(null),
+                "H3: MAC conflict selects nothing and disables Apply");
+            Assert(hasConflictNotice && nh == AdapterMemory.Heading("conflict") && nm.Contains("AA-BB-CC-DD-EE-FF") && nm.Contains("00-11-22-33-44-55"),
+                "H3: MAC conflict produces conflict notice naming both MACs");
+
+            // 2) Renamed adapter with matching MAC -> matched by MAC
+            FakeNetworkService h3Renamed = new FakeNetworkService(true);
+            h3Renamed.SetRememberedAdapterRaw(AdapterMemory.Format("Old Alias", "001122334455", "Intel Ethernet Connection I219-LM"));
+            MainWindowViewModel vmRenamed = new MainWindowViewModel(h3Renamed, () => "12:00:00");
+            vmRenamed.Initialize();
+            Assert(vmRenamed.SelectedAdapter != null && vmRenamed.SelectedAdapter.Name == "Onboard Ethernet",
+                "H3: Renamed adapter matched by MAC via AdapterMemory");
+
+            // 3) Hidden adapter (WireGuard Tunnel is hidden when wired-only) -> selects nothing + hidden notice
+            FakeNetworkService h3Hidden = new FakeNetworkService(true);
+            h3Hidden.SetRememberedAdapterRaw(AdapterMemory.Format("WireGuard Tunnel", "001122334466", "WireGuard Tunnel Adapter"));
+            MainWindowViewModel vmHidden = new MainWindowViewModel(h3Hidden, () => "12:00:00");
+            vmHidden.Initialize();
+            Assert(vmHidden.SelectedAdapter == null, "H3: Hidden remembered adapter selects nothing");
+
+            // 4) StartupNoticeCoordinator fires update-failed, portable-fallback, and missing-adapter notices
+            string h3Dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "wpf-h3-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(h3Dir);
+            try
+            {
+                File.WriteAllText(System.IO.Path.Combine(h3Dir, UpdateErrorNotice.FileName), "Signature check failed");
+                FakeNetworkService h3Missing = new FakeNetworkService(true);
+                h3Missing.SetRememberedAdapterRaw(AdapterMemory.Format("Missing USB NIC", "DDEEFF001122", "USB Ethernet"));
+                MainWindowViewModel vmMissing = new MainWindowViewModel(h3Missing, () => "12:00:00");
+                vmMissing.Initialize();
+                FakeSettingsAppService h3Settings = new FakeSettingsAppService(true);
+                List<StartupNoticeItem> notices = StartupNoticeCoordinator.Collect(h3Dir, vmMissing, h3Settings, delegate { return true; });
+                Assert(notices.Count == 3, "H3: StartupNoticeCoordinator fires all 3 notices (got " + notices.Count + ")");
+                Assert(notices.Count >= 1 && notices[0].Heading == UpdateErrorNotice.Heading && notices[0].Message.Contains("Signature check failed") && !File.Exists(System.IO.Path.Combine(h3Dir, UpdateErrorNotice.FileName)),
+                    "H3: update-failed notice fires and consumes update-error.txt");
+                Assert(notices.Count >= 2 && notices[1].Heading == StartupNoticeCoordinator.PortableFallbackHeading,
+                    "H3: portable-fallback notice fires when TakeFallbackNotice returns true");
+                Assert(notices.Count >= 3 && notices[2].Heading == AdapterMemory.Heading("missing") && notices[2].ShowDontRemind,
+                    "H3: missing-adapter notice fires with DontRemind option");
+                notices[2].OnDismissed();
+                Assert(h3Settings.IsAdapterMissingNoticeDismissed(), "H3: dismissing missing-adapter notice persists opt-out");
+            }
+            finally
+            {
+                try { Directory.Delete(h3Dir, true); } catch { }
+            }
+
+            // --- H4: ThemeManager Personalize registry path ---
+            Assert(ThemeManager.PersonalizeSubKey == @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "H4: PersonalizeSubKey has valid backslashes");
+            using (RegistryKey pk = Registry.CurrentUser.OpenSubKey(ThemeManager.PersonalizeSubKey))
+            {
+                Assert(pk != null, "H4: HKCU Personalize registry key opens cleanly on Windows");
+            }
+            Assert(ThemeManager.ThemeFromAppsUseLightThemeValue(1) == AppTheme.Light
+                && ThemeManager.ThemeFromAppsUseLightThemeValue(0) == AppTheme.Dark
+                && ThemeManager.ThemeFromAppsUseLightThemeValue(null) == AppTheme.Dark,
+                "H4: AppsUseLightTheme maps 1->Light, 0/null->Dark");
+
+            // --- M2: OpenStorageFolder quotes explorer.exe path with spaces ---
+            string spacedPath = @"C:\Users\Test User\AppData\Roaming\IPbind Beta\portable-fallback";
+            ProcessStartInfo psi = RealSettingsAppService.BuildOpenFolderStartInfo(spacedPath);
+            Assert(psi.FileName == "explorer.exe" && psi.Arguments == "\"" + spacedPath + "\"" && psi.UseShellExecute,
+                "M2: OpenStorageFolder quotes path with spaces for explorer.exe");
+
+            // --- M3: Title bar follows AppTheme ---
+            Assert(ThemeManager.TitleBarDarkModeValue(AppTheme.Dark) == 1 && ThemeManager.TitleBarDarkModeValue(AppTheme.Light) == 0,
+                "M3: Title bar dark mode value follows AppTheme (Dark=1, Light=0)");
         }
 
         static void TestVisualTreeLayoutAudit()

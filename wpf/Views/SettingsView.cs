@@ -381,7 +381,7 @@ namespace IPbind.Wpf.Views
             SettingsView view = new SettingsView(viewModel);
             view.CloseRequested += delegate { Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyDarkTitleBar(this); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
         }
     }
 }

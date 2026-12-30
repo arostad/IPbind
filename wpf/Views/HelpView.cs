@@ -428,7 +428,7 @@ namespace IPbind.Wpf.Views
             HelpView view = new HelpView(viewModel);
             view.CloseRequested += delegate { Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyDarkTitleBar(this); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
         }
     }
 }

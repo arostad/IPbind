@@ -71,7 +71,7 @@ namespace IPbind.Wpf
                 MainWindowViewModel vm = new MainWindowViewModel(net);
                 vm.Initialize();
 
-                MainWindow win = new MainWindow(vm, settingsSvc, theme);
+                MainWindow win = new MainWindow(vm, settingsSvc, theme, new RealUpdateService(), !useFake);
                 app.MainWindow = win;
                 app.ShutdownMode = ShutdownMode.OnMainWindowClose;
                 app.Run(win);

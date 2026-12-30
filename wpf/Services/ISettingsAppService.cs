@@ -38,6 +38,8 @@ namespace IPbind.Wpf.Services
         void OpenStorageFolder();
 
         bool LaunchUpdateCheckEnabled { get; set; }
+        bool IsAdapterMissingNoticeDismissed();
+        void DismissAdapterMissingNotice();
         string GetAboutPrivacyText();
         string GetFullPrivacyDocument();
     }
@@ -55,10 +57,13 @@ namespace IPbind.Wpf.Services
         };
         bool canImport = true;
         bool launchCheck = true;
+        bool adapterMissingDismissed;
 
         public bool IsPortable { get; set; }
         public string StorageLocation { get; set; }
         public bool OpenedFolder { get; private set; }
+        public bool IsAdapterMissingNoticeDismissed() { return adapterMissingDismissed; }
+        public void DismissAdapterMissingNotice() { adapterMissingDismissed = true; }
 
         public FakeSettingsAppService(bool portable = true)
         {
@@ -140,12 +145,27 @@ namespace IPbind.Wpf.Services
         readonly string[] dismissedFiles;
 
         public RealSettingsAppService()
+            : this(SettingsStore.AppDataDir)
         {
-            appDir = SettingsStore.AppDataDir;
+        }
+
+        public RealSettingsAppService(string appDataDirectory)
+        {
+            if (string.IsNullOrEmpty(appDataDirectory))
+                throw new ArgumentNullException("appDataDirectory");
+            appDir = appDataDirectory;
             gatewayFile = Path.Combine(appDir, "gateway.txt");
             storeFile = Path.Combine(appDir, "ip-list.txt");
             updateCheckFile = Path.Combine(appDir, "update-check.txt");
             dismissedFiles = DismissedPopups.FilesIn(appDir);
+        }
+
+        public static ProcessStartInfo BuildOpenFolderStartInfo(string dir)
+        {
+            return new ProcessStartInfo("explorer.exe", "\"" + dir + "\"")
+            {
+                UseShellExecute = true
+            };
         }
 
         public bool AnyDismissedPopups() { return DismissedPopups.AnyDismissed(dismissedFiles); }
@@ -230,7 +250,7 @@ namespace IPbind.Wpf.Services
                 if (string.IsNullOrEmpty(dir)) return;
                 if (!Directory.Exists(dir)) dir = Path.GetDirectoryName(dir);
                 if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-                    Process.Start("explorer.exe", dir);
+                    Process.Start(BuildOpenFolderStartInfo(dir));
             }
             catch { }
         }
@@ -239,23 +259,35 @@ namespace IPbind.Wpf.Services
         {
             get
             {
-                try
-                {
-                    if (SettingsStore.Exists(updateCheckFile))
-                        return SettingsStore.ReadAllText(updateCheckFile).Trim() == "1";
-                }
-                catch { }
-                return false;
+                return UpdateChecker.LaunchCheckEnabled(updateCheckFile);
             }
             set
             {
                 try
                 {
                     SettingsStore.EnsureDirectory(appDir);
-                    SettingsStore.WriteAllText(updateCheckFile, value ? "1" : "0");
+                    SettingsStore.WriteAllText(updateCheckFile, value ? "auto" : "manual");
                 }
                 catch { }
             }
+        }
+
+        public bool IsAdapterMissingNoticeDismissed()
+        {
+            try { return SettingsStore.Exists(Path.Combine(appDir, "adapter-missing-dismissed.txt")); }
+            catch { return false; }
+        }
+
+        public void DismissAdapterMissingNotice()
+        {
+            try
+            {
+                SettingsStore.EnsureDirectory(appDir);
+                SettingsStore.WriteAllText(
+                    Path.Combine(appDir, "adapter-missing-dismissed.txt"),
+                    "Adapter-missing popup dismissed in v" + BuildInfo.DisplayVersion + "\r\n");
+            }
+            catch { }
         }
 
         public string GetAboutPrivacyText()

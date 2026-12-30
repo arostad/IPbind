@@ -364,6 +364,12 @@ Test-WpfMutant 'WPF accent color changed' 'wpf\Themes\ThemeDark.xaml' '#195AA0' 
 Test-WpfMutant 'WPF SettingsWindow height clips Gateway card' 'wpf\Views\SettingsView.cs' 'DefaultHeight = 530;' 'DefaultHeight = 490;'
 Test-WpfMutant 'WPF About deferred privacy prompt reverted' 'wpf\Views\AboutView.cs' 'chkLaunch.SetCurrentValue(CheckBox.IsCheckedProperty, vm.LaunchUpdateCheck);' 'vm.LaunchUpdateCheck = target;'
 Test-WpfMutant 'WPF status bar Apply text reverted to Ready' 'wpf\ViewModels\MainWindowViewModel.cs' 'OK - Static IPs applied' 'Ready.'
+Test-WpfMutant 'WPF C1 About update service unwired' 'wpf\Views\MainWindow.cs' 'updateService: updateSvc,' 'updateService: null,'
+Test-WpfMutant 'WPF C2 update-check writes 0 instead of manual' 'wpf\Services\ISettingsAppService.cs' 'value ? "auto" : "manual"' 'value ? "1" : "0"'
+Test-WpfMutant 'WPF H3 AdapterMemory MAC check bypassed' 'wpf\ViewModels\MainWindowViewModel.cs' 'AdapterMemory.Resolve(savedName, savedMac, visible, hidden, out reason)' 'AdapterMemory.Resolve(savedName, null, visible, hidden, out reason)'
+Test-WpfMutant 'WPF H4 Personalize registry path missing backslashes' 'wpf\Infrastructure\ThemeManager.cs' 'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'SoftwareMicrosoftWindowsCurrentVersionThemesPersonalize'
+Test-WpfMutant 'WPF M2 OpenStorageFolder unquoted path' 'wpf\Services\ISettingsAppService.cs' '"\"" + dir + "\""' 'dir'
+Test-WpfMutant 'WPF M3 title bar forces dark mode in Light theme' 'wpf\Infrastructure\ThemeManager.cs' 'theme == AppTheme.Dark ? 1 : 0' '1'
 
 for ($i = 0; $i -lt 10; $i++) { try { Remove-Item -Recurse -Force $work -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }
 if ($script:bad -gt 0) { Write-Host "MUTATION CHECKS: FAIL ($script:bad)"; exit 1 }

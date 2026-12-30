@@ -256,7 +256,7 @@ namespace IPbind.Wpf.Views.Dialogs
             view = new DhcpReminderView();
             view.Completed += delegate(bool ok) { DialogResult = ok; Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyDarkTitleBar(this); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
         }
     }
 
@@ -363,7 +363,7 @@ namespace IPbind.Wpf.Views.Dialogs
             view = new NoticeDialogView(heading, message, showDontRemind);
             view.OkClicked += delegate { DialogResult = true; Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyDarkTitleBar(this); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
         }
     }
 
@@ -469,7 +469,7 @@ namespace IPbind.Wpf.Views.Dialogs
             PrivacyConsentView view = new PrivacyConsentView(privacyDocument);
             view.Completed += delegate(bool ok) { DialogResult = ok; Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyDarkTitleBar(this); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
         }
     }
 }
