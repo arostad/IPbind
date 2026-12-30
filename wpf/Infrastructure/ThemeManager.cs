@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
 namespace IPbind.Wpf.Infrastructure
@@ -71,6 +73,33 @@ namespace IPbind.Wpf.Infrastructure
         public static int TitleBarDarkModeValue(AppTheme theme)
         {
             return theme == AppTheme.Dark ? 1 : 0;
+        }
+
+        public static ImageSource TryLoadEmbeddedIconSource()
+        {
+            try
+            {
+                Assembly asm = Assembly.GetExecutingAssembly();
+                using (Stream s = asm.GetManifestResourceStream("IPbind.app.ico"))
+                {
+                    if (s == null) return null;
+                    IconBitmapDecoder dec = new IconBitmapDecoder(s, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    BitmapFrame best = null;
+                    foreach (BitmapFrame f in dec.Frames)
+                    {
+                        if (best == null || f.PixelWidth > best.PixelWidth) best = f;
+                    }
+                    return best;
+                }
+            }
+            catch { return null; }
+        }
+
+        public static void ApplyEmbeddedIcon(Window window)
+        {
+            if (window == null) return;
+            ImageSource src = TryLoadEmbeddedIconSource();
+            if (src != null) window.Icon = src;
         }
 
         /// <summary>

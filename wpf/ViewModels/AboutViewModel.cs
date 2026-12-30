@@ -43,7 +43,10 @@ namespace IPbind.Wpf.ViewModels
         public string AppName { get { return BuildInfo.AppName; } }
         public string VersionText { get { return "Version " + BuildInfo.DisplayVersion; } }
         public string Tagline { get { return "Static IPv4 binder for accessing air-gapped industrial equipment across multiple subnets."; } }
+        public string SiteUrl { get { return "https://ipbind.com"; } }
         public string RepoUrl { get { return "https://github.com/arostad/IPbind"; } }
+        public string AuthorUrl { get { return "https://github.com/arostad"; } }
+        public string LicenseUrl { get { return "https://github.com/arostad/IPbind/blob/main/LICENSE"; } }
         public string PrivacyNote { get { return svc.GetAboutPrivacyText(); } }
         public bool HasUpdateService { get { return updateSvc != null; } }
         public bool UpdateAvailable { get { return availableUpdate != null && availableUpdate.IsNewer; } }

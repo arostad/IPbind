@@ -40,7 +40,7 @@ namespace IPbind.Wpf.Views
         {
             DockPanel root = new DockPanel { LastChildFill = true };
 
-            // Footer
+            // Footer: Check for updates on the left, primary accent Close on the right
             Border footer = new Border
             {
                 Height = 52,
@@ -51,55 +51,76 @@ namespace IPbind.Wpf.Views
             footer.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
             footer.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
 
-            StackPanel btns = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center
-            };
+            DockPanel footerRow = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
 
             Button checkBtn = new Button
             {
                 Command = vm.CheckForUpdatesCommand,
-                Margin = new Thickness(0, 0, 8, 0)
+                VerticalAlignment = VerticalAlignment.Center
             };
             checkBtn.SetBinding(Button.ContentProperty, new Binding("CheckButtonText"));
             checkBtn.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
             AutomationProperties.SetAutomationId(checkBtn, AutomationIds.AboutCheckUpdatesButton);
+            DockPanel.SetDock(checkBtn, Dock.Left);
+            footerRow.Children.Add(checkBtn);
 
-            Button closeBtn = new Button { Content = "Close" };
+            Button closeBtn = new Button
+            {
+                Content = "Close",
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
             closeBtn.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
             closeBtn.Click += delegate { if (CloseRequested != null) CloseRequested(); };
             AutomationProperties.SetAutomationId(closeBtn, AutomationIds.AboutCloseButton);
+            DockPanel.SetDock(closeBtn, Dock.Right);
+            footerRow.Children.Add(closeBtn);
 
-            btns.Children.Add(checkBtn);
-            btns.Children.Add(closeBtn);
-            footer.Child = btns;
+            footer.Child = footerRow;
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
 
             // Body
-            StackPanel body = new StackPanel { Margin = new Thickness(24, 20, 24, 16) };
+            StackPanel body = new StackPanel { Margin = new Thickness(24, 18, 24, 14) };
 
-            // Header with vector badge + AppName + Version
+            // Header: real app icon + bold AppName + bold Version + ipbind.com · GitHub project page
             StackPanel header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
-            Border badge = new Border
+
+            ImageSource appIcon = ThemeManager.TryLoadEmbeddedIconSource();
+            if (appIcon != null)
             {
-                Width = 44,
-                Height = 44,
-                CornerRadius = new CornerRadius(10),
-                Margin = new Thickness(0, 0, 14, 0),
-                SnapsToDevicePixels = true
-            };
-            badge.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
-            badge.Child = VectorIcons.Create(VectorIcons.Kind.GatewayRoute, 24, Brushes.White);
+                Image iconImg = new Image
+                {
+                    Source = appIcon,
+                    Width = 48,
+                    Height = 48,
+                    Margin = new Thickness(0, 0, 14, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
+                header.Children.Add(iconImg);
+            }
+            else
+            {
+                Border badge = new Border
+                {
+                    Width = 48,
+                    Height = 48,
+                    CornerRadius = new CornerRadius(10),
+                    Margin = new Thickness(0, 0, 14, 0),
+                    SnapsToDevicePixels = true
+                };
+                badge.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+                badge.Child = VectorIcons.Create(VectorIcons.Kind.GatewayRoute, 24, Brushes.White);
+                header.Children.Add(badge);
+            }
 
             StackPanel titleCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             TextBlock nameTb = new TextBlock
             {
                 Text = vm.AppName,
                 FontSize = 20,
-                FontWeight = FontWeights.SemiBold
+                FontWeight = FontWeights.Bold
             };
             nameTb.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             AutomationProperties.SetAutomationId(nameTb, AutomationIds.AboutAppName);
@@ -108,60 +129,73 @@ namespace IPbind.Wpf.Views
             {
                 Text = vm.VersionText,
                 FontSize = 13,
+                FontWeight = FontWeights.Bold,
                 Margin = new Thickness(0, 2, 0, 0)
             };
-            verTb.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+            verTb.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             AutomationProperties.SetAutomationId(verTb, AutomationIds.AboutVersion);
+
+            TextBlock headerLinks = new TextBlock { FontSize = 12.5, Margin = new Thickness(0, 3, 0, 0) };
+            headerLinks.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+            Hyperlink siteLink = MakeLink("ipbind.com", vm.SiteUrl, AutomationIds.AboutSiteLink);
+            Hyperlink ghLink = MakeLink("GitHub project page", vm.RepoUrl, AutomationIds.AboutGitHubLink);
+            headerLinks.Inlines.Add(siteLink);
+            headerLinks.Inlines.Add(new Run("  \u00B7  "));
+            headerLinks.Inlines.Add(ghLink);
 
             titleCol.Children.Add(nameTb);
             titleCol.Children.Add(verTb);
-            header.Children.Add(badge);
+            titleCol.Children.Add(headerLinks);
             header.Children.Add(titleCol);
             body.Children.Add(header);
 
-            TextBlock tagline = new TextBlock
+            // One-line description
+            TextBlock tag = new TextBlock
             {
                 Text = vm.Tagline,
-                TextWrapping = TextWrapping.Wrap,
+                FontSize = 13,
                 LineHeight = 19,
+                TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10)
             };
-            tagline.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-            body.Children.Add(tagline);
+            tag.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            body.Children.Add(tag);
 
-            // Links
-            TextBlock links = new TextBlock { Margin = new Thickness(0, 0, 0, 14), TextWrapping = TextWrapping.Wrap };
-            links.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
-            links.Inlines.Add(new Run("Source & releases: "));
-            Hyperlink gh = new Hyperlink(new Run("github.com/arostad/IPbind")) { Cursor = Cursors.Hand };
-            gh.SetResourceReference(TextElement.ForegroundProperty, "AccentTextBrush");
-            gh.Click += delegate { TryOpenUrl(vm.RepoUrl); };
-            links.Inlines.Add(gh);
-            links.Inlines.Add(new Run("   |   MIT License   |   by Andy Rostad"));
-            body.Children.Add(links);
+            // Credits & license (Standards v0.1.63: exact lines, no period on credit)
+            TextBlock creditTb = new TextBlock { FontSize = 13, Margin = new Thickness(0, 0, 0, 4) };
+            creditTb.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            creditTb.Inlines.Add(new Run("App created by "));
+            creditTb.Inlines.Add(MakeLink("Andy Rostad", vm.AuthorUrl, AutomationIds.AboutAuthorLink));
+            body.Children.Add(creditTb);
 
-            // Launch update check option (Reset dismissed warning popups moved to Settings > General)
+            TextBlock licenseTb = new TextBlock { FontSize = 13, Margin = new Thickness(0, 0, 0, 12) };
+            licenseTb.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            licenseTb.Inlines.Add(new Run("Released under the "));
+            licenseTb.Inlines.Add(MakeLink("MIT License", vm.LicenseUrl, AutomationIds.AboutLicenseLink));
+            body.Children.Add(licenseTb);
+
+            // Launch update check checkbox (deferred consent prompt on check)
             CheckBox chkLaunch = new CheckBox
             {
-                Content = "Check for updates automatically at launch",
-                Margin = new Thickness(0, 0, 0, 12)
+                Content = "Check for updates at launch (recommended)",
+                Margin = new Thickness(0, 0, 0, 8)
             };
             chkLaunch.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
             chkLaunch.SetBinding(CheckBox.IsCheckedProperty, new Binding("LaunchUpdateCheck") { Mode = BindingMode.OneWay });
-            bool syncingLaunchCheck = false;
+            bool syncingLaunch = false;
             RoutedEventHandler onLaunchToggle = delegate
             {
-                if (syncingLaunchCheck) return;
+                if (syncingLaunch) return;
                 bool target = chkLaunch.IsChecked == true;
                 if (target == vm.LaunchUpdateCheck) return;
-                syncingLaunchCheck = true;
+                syncingLaunch = true;
                 try { chkLaunch.SetCurrentValue(CheckBox.IsCheckedProperty, vm.LaunchUpdateCheck); }
-                finally { syncingLaunchCheck = false; }
+                finally { syncingLaunch = false; }
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    syncingLaunchCheck = true;
+                    syncingLaunch = true;
                     try { vm.LaunchUpdateCheck = target; }
-                    finally { syncingLaunchCheck = false; }
+                    finally { syncingLaunch = false; }
                 }), System.Windows.Threading.DispatcherPriority.Background);
             };
             chkLaunch.Checked += onLaunchToggle;
@@ -169,19 +203,20 @@ namespace IPbind.Wpf.Views
             AutomationProperties.SetAutomationId(chkLaunch, AutomationIds.AboutLaunchUpdateCheck);
             body.Children.Add(chkLaunch);
 
-            // Status
+            // Update status line
             TextBlock status = new TextBlock
             {
-                FontSize = 12,
-                Margin = new Thickness(0, 0, 0, 12),
-                TextWrapping = TextWrapping.Wrap
+                FontSize = 12.5,
+                Margin = new Thickness(0, 0, 0, 10),
+                TextWrapping = TextWrapping.Wrap,
+                MinHeight = 18
             };
-            status.SetResourceReference(TextBlock.ForegroundProperty, "GreenTextBrush");
             status.SetBinding(TextBlock.TextProperty, new Binding("StatusText"));
+            status.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
             AutomationProperties.SetAutomationId(status, AutomationIds.AboutStatusText);
             body.Children.Add(status);
 
-            // Privacy disclosure card
+            // Privacy disclaimer card (muted secondary text, exact wording)
             Border privCard = new Border
             {
                 BorderThickness = new Thickness(1),
@@ -207,6 +242,19 @@ namespace IPbind.Wpf.Views
             return root;
         }
 
+        static Hyperlink MakeLink(string text, string url, string automationId)
+        {
+            Hyperlink link = new Hyperlink(new Run(text))
+            {
+                TextDecorations = TextDecorations.Underline,
+                Cursor = Cursors.Hand
+            };
+            link.SetResourceReference(Hyperlink.ForegroundProperty, "AccentTextBrush");
+            AutomationProperties.SetAutomationId(link, automationId);
+            link.Click += delegate { TryOpenUrl(url); };
+            return link;
+        }
+
         static void TryOpenUrl(string url)
         {
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
@@ -216,13 +264,16 @@ namespace IPbind.Wpf.Views
 
     public sealed class AboutWindow : Window
     {
+        public const double DefaultWidth = 540;
+        public const double DefaultHeight = 515;
+
         public AboutWindow(AboutViewModel viewModel, AppTheme theme)
         {
             Title = "About " + BuildInfo.AppName;
-            Width = 540;
-            Height = 445;
+            Width = DefaultWidth;
+            Height = DefaultHeight;
             MinWidth = 480;
-            MinHeight = 360;
+            MinHeight = 400;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.NoResize;
             UseLayoutRounding = true;
@@ -230,6 +281,7 @@ namespace IPbind.Wpf.Views
 
             ThemeManager.ApplyTheme(Resources, theme);
             SetResourceReference(BackgroundProperty, "BgBrush");
+            ThemeManager.ApplyEmbeddedIcon(this);
 
             AboutView view = new AboutView(viewModel);
             view.CloseRequested += delegate { Close(); };

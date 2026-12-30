@@ -251,6 +251,7 @@ namespace IPbind.Wpf.Views.Dialogs
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "BgBrush");
 
             view = new DhcpReminderView();
@@ -358,6 +359,7 @@ namespace IPbind.Wpf.Views.Dialogs
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "BgBrush");
 
             view = new NoticeDialogView(heading, message, showDontRemind);
@@ -464,6 +466,7 @@ namespace IPbind.Wpf.Views.Dialogs
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "BgBrush");
 
             PrivacyConsentView view = new PrivacyConsentView(privacyDocument);

@@ -233,3 +233,7 @@ $srcText = Get-Content -Raw .\IPbind.cs
 $bare = [regex]::Matches($srcText, '(RunProc|ProcessStartInfo|Process\.Start)\(\s*"(netsh|ipconfig)(\.exe)?"')
 if ($bare.Count -gt 0) { throw "IPbind.cs starts netsh/ipconfig by bare name: $(($bare | ForEach-Object { $_.Value }) -join ', ')" }
 Write-Host 'PASS netsh/ipconfig are started by full System32 path'
+
+# 2.3.167b (Standards v0.1.64 / gilfoyle H1): UIA tests must not use global input APIs.
+& (Join-Path $PSScriptRoot 'check-no-global-input.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'check-no-global-input.ps1 failed' }

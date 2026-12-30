@@ -8654,7 +8654,7 @@ namespace IPbind
                 chkKeepDhcp.Checked = supported && keepDhcpPref;
             }
             finally { settingKeepDhcp = false; }
-            keepDhcpTip.SetToolTip(chkKeepDhcp, supported ? KeepDhcpTipOn : KeepDhcpTipOff);
+            if (keepDhcpTip != null) keepDhcpTip.SetToolTip(chkKeepDhcp, supported ? KeepDhcpTipOn : KeepDhcpTipOff);
             if (!supported && alias != null && coexistNoteFor != alias)
             {
                 coexistNoteFor = alias;

@@ -423,6 +423,7 @@ namespace IPbind.Wpf.Views
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "BgBrush");
 
             HelpView view = new HelpView(viewModel);

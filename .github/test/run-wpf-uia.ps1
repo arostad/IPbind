@@ -56,8 +56,9 @@ public static class WpfUiaNative {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFOEX mi);
     [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc cb, IntPtr data);
     [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr hmon, int dpiType, out uint dpiX, out uint dpiY);
-    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageStr(IntPtr h, uint msg, IntPtr w, string l);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hDlg, int nIDDlgItem);
 
     public static List<string> ListMonitors() {
         var list = new List<string>();
@@ -291,32 +292,24 @@ function Move-WinSwp([IntPtr]$h, [int]$x, [int]$y) {
     Start-Sleep -Milliseconds 500
 }
 
-function Drag-WinToMonitor([IntPtr]$h, $targetMon) {
-    # Re-read current rect & DPI before grabbing so grab point stays accurate even if window resized.
+function Move-WinInteractive([IntPtr]$h, $targetMon) {
+    # Interactive-move simulation on IPbind's own HWND only (zero global input):
+    # WM_ENTERSIZEMOVE (0x0231) -> stepped SetWindowPos across the monitor boundary -> WM_EXITSIZEMOVE (0x0232).
     $m = Get-WinMetrics $h
-    [WpfUiaNative]::SetForegroundWindow($h) | Out-Null
-    Start-Sleep -Milliseconds 180
-    $grabX = $m.X + [int]($m.PW * 0.35)
-    $grabY = $m.Y + [int](16 * $m.Dpi / 96.0)
-    # Aim cursor near the center-top of target monitor work area so window lands fully on-screen.
     $tw = $targetMon.WorkR - $targetMon.WorkL
     $th = $targetMon.WorkB - $targetMon.WorkT
-    $destX = $targetMon.WorkL + [int]($tw * 0.45)
-    $destY = $targetMon.WorkT + [int]([Math]::Min(160, $th * 0.18))
-    [WpfUiaNative]::SetCursorPos($grabX, $grabY) | Out-Null
-    Start-Sleep -Milliseconds 120
-    [WpfUiaNative]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 120
-    $steps = 28
+    $destX = $targetMon.WorkL + [int]([Math]::Min(160, $tw * 0.15))
+    $destY = $targetMon.WorkT + [int]([Math]::Min(120, $th * 0.15))
+    [WpfUiaNative]::SendMessage($h, 0x0231, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    $steps = 16
     for ($i = 1; $i -le $steps; $i++) {
-        $nx = [int]($grabX + ($destX - $grabX) * $i / $steps)
-        $ny = [int]($grabY + ($destY - $grabY) * $i / $steps)
-        [WpfUiaNative]::SetCursorPos($nx, $ny) | Out-Null
+        $nx = [int]($m.X + ($destX - $m.X) * $i / $steps)
+        $ny = [int]($m.Y + ($destY - $m.Y) * $i / $steps)
+        [WpfUiaNative]::SetWindowPos($h, [IntPtr]::Zero, $nx, $ny, 0, 0, 0x0015) | Out-Null
         Start-Sleep -Milliseconds 20
     }
-    Start-Sleep -Milliseconds 120
-    [WpfUiaNative]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 650
+    [WpfUiaNative]::SendMessage($h, 0x0232, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Start-Sleep -Milliseconds 500
 }
 
 function Test-WindowCrossDpi([string]$label, $winEl, $m1, $m2, [string]$shotKey, [bool]$testMaxRestore = $false) {
@@ -352,8 +345,8 @@ function Test-WindowCrossDpi([string]$label, $winEl, $m1, $m2, [string]$shotKey,
     Check ($dw -le 2.0 -and $dh -le 2.0) "CrossDPI [$label] SWP->D1 DIP size preserved ($($s1.DipW)x$($s1.DipH) vs $($base.DipW)x$($base.DipH))"
     Check ($a1.Count -eq 1) "CrossDPI [$label] SWP->D1 live layout audit clean ($($a1[0]))"
 
-    # 3. Real mouse drag -> m2
-    Drag-WinToMonitor $h $m2
+    # 3. Interactive move (WM_ENTERSIZEMOVE + stepped SetWindowPos + WM_EXITSIZEMOVE) -> m2
+    Move-WinInteractive $h $m2
     $d2 = Get-WinMetrics $h
     $ad2 = [WpfUiaNative]::LiveLayoutAudit($h)
     $dw = [Math]::Abs($d2.DipW - $base.DipW); $dh = [Math]::Abs($d2.DipH - $base.DipH)
@@ -363,8 +356,8 @@ function Test-WindowCrossDpi([string]$label, $winEl, $m1, $m2, [string]$shotKey,
     Check ($ad2.Count -eq 1) "CrossDPI [$label] Drag->D2 live layout audit clean ($($ad2[0]))"
     ShotWindow $winEl "$($DragShotPrefix)$($shotKey)-d2-drag.png"
 
-    # 4. Real mouse drag -> m1 back
-    Drag-WinToMonitor $h $m1
+    # 4. Interactive move -> m1 back
+    Move-WinInteractive $h $m1
     $d1 = Get-WinMetrics $h
     $ad1 = [WpfUiaNative]::LiveLayoutAudit($h)
     $dw = [Math]::Abs($d1.DipW - $base.DipW); $dh = [Math]::Abs($d1.DipH - $base.DipH)
@@ -519,10 +512,38 @@ try {
     Check ($aboutWin -ne $null) 'About window opened'
     ShotWindow $aboutWin 'real-about.png'
     if ($dpiPair -ne $null) { Test-WindowCrossDpi 'About' $aboutWin $dpiPair[0] $dpiPair[1] 'about' $false }
+    $siteLink = FindById $aboutWin 'About.SiteLink' 3
+    $ghLink   = FindById $aboutWin 'About.GitHubLink' 3
+    $authLink = FindById $aboutWin 'About.AuthorLink' 3
+    $licLink  = FindById $aboutWin 'About.LicenseLink' 3
+    Check ($siteLink -ne $null -and $ghLink -ne $null -and $authLink -ne $null -and $licLink -ne $null) 'H2: About has site, GitHub, author, and license hyperlinks'
+    $btnCheck = FindById $aboutWin 'About.CheckUpdatesButton' 5
+    $btnClose = FindById $aboutWin 'About.CloseButton' 5
+    Check ($btnCheck -ne $null -and $btnClose -ne $null -and $btnCheck.Current.BoundingRectangle.Left -lt $btnClose.Current.BoundingRectangle.Left) 'H2: About Check for updates is on the left and Close is on the right'
+    InvokeEl $btnCheck
+    $stDeadline = (Get-Date).AddSeconds(12)
+    $stText = ''
+    while ((Get-Date) -lt $stDeadline) {
+        $stEl = FindById $aboutWin 'About.StatusText' 1
+        if ($stEl -ne $null) { $stText = $stEl.Current.Name }
+        if (-not [string]::IsNullOrWhiteSpace($stText) -and $stText -ne 'Checking...') { break }
+        Start-Sleep -Milliseconds 250
+    }
+    Check (-not [string]::IsNullOrWhiteSpace($stText) -and -not ($stText -like 'You are running*')) "C1: About Check for updates ran real UpdateChecker.Check (status='$stText')"
     $chkLaunch = FindById $aboutWin 'About.LaunchUpdateCheck' 5
+    Check ($chkLaunch -ne $null -and $chkLaunch.Current.Name -eq 'Check for updates at launch (recommended)') "H2: About checkbox label matches standard ($($chkLaunch.Current.Name))"
     $preState = $chkLaunch.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
     Log "About.LaunchUpdateCheck preState=$preState"
-    if ($preState -eq [System.Windows.Automation.ToggleState]::On) { ToggleEl $chkLaunch $false; Start-Sleep -Milliseconds 200 }
+    if ($preState -eq [System.Windows.Automation.ToggleState]::On) {
+        ToggleEl $chkLaunch $false
+        $tDl = (Get-Date).AddSeconds(3)
+        while ((Get-Date) -lt $tDl) {
+            Start-Sleep -Milliseconds 150
+            if ($chkLaunch.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off) { break }
+        }
+    }
+    $midState = $chkLaunch.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+    Log "About.LaunchUpdateCheck midState=$midState"
     ToggleEl $chkLaunch $true
     $privWin = FindProcWindow $proc.Id '*privacy*' 10
     if ($privWin -eq $null) { Log ("Open windows: " + (([WpfUiaNative]::ListProcessWindows($proc.Id)) -join ' || ')) }
@@ -560,17 +581,35 @@ try {
             $fileEdit = $saveDlg.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
         }
         if ($fileEdit -ne $null) {
-            [WpfUiaNative]::SetForegroundWindow([IntPtr]$saveDlg.Current.NativeWindowHandle) | Out-Null
-            Start-Sleep -Milliseconds 150
-            [System.Windows.Forms.SendKeys]::SendWait('%n')
-            Start-Sleep -Milliseconds 120
-            [System.Windows.Forms.Clipboard]::SetText($pdfTarget)
-            [System.Windows.Forms.SendKeys]::SendWait('^a')
-            Start-Sleep -Milliseconds 80
-            [System.Windows.Forms.SendKeys]::SendWait('^v')
-            Start-Sleep -Milliseconds 150
-            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-            Start-Sleep -Milliseconds 900
+            Start-Sleep -Milliseconds 700
+            $hSaveDlg = [IntPtr]$saveDlg.Current.NativeWindowHandle
+            $hEdit = [IntPtr]$fileEdit.Current.NativeWindowHandle
+            $vp = $null
+            if ($fileEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
+                try { $vp.SetValue($pdfTarget) }
+                catch { if ($hEdit -ne [IntPtr]::Zero) { [WpfUiaNative]::SendMessageStr($hEdit, 0x000C, [IntPtr]::Zero, $pdfTarget) | Out-Null } }
+            } elseif ($hEdit -ne [IntPtr]::Zero) {
+                [WpfUiaNative]::SendMessageStr($hEdit, 0x000C, [IntPtr]::Zero, $pdfTarget) | Out-Null
+            }
+            Start-Sleep -Milliseconds 350
+            $saveBtn = $saveDlg.FindFirst($TS::Children, (New-Object System.Windows.Automation.AndCondition(
+                (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1')),
+                (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
+            )))
+            $hSaveOk = [WpfUiaNative]::GetDlgItem($hSaveDlg, 1)
+            Check ($saveBtn -ne $null -or $hSaveOk -ne [IntPtr]::Zero) 'Export PDF Save button found via UIA or GetDlgItem'
+            if ($saveBtn -ne $null) {
+                $invPat = $null
+                if ($saveBtn.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invPat)) {
+                    $invPat.Invoke()
+                } else {
+                    [WpfUiaNative]::PostMessage($hSaveDlg, 0x0111, [IntPtr]1, $hSaveOk) | Out-Null
+                }
+            } elseif ($hSaveOk -ne [IntPtr]::Zero) {
+                [WpfUiaNative]::PostMessage($hSaveDlg, 0x0111, [IntPtr]1, $hSaveOk) | Out-Null
+            }
+            $pdfDl = (Get-Date).AddSeconds(5)
+            while (-not (Test-Path $pdfTarget) -and (Get-Date) -lt $pdfDl) { Start-Sleep -Milliseconds 200 }
         }
     }
     $pdfOk = (Test-Path $pdfTarget) -and ((Get-Item $pdfTarget).Length -gt 2000)
@@ -620,6 +659,65 @@ try {
         Log "Test-LAN IPv4 after Return: $($ipsAfterReturn -join ', ') | Dhcp=$($ifaceAfterReturn.Dhcp)"
         Check ((-not ($ipsAfterReturn -contains '10.10.10.98')) -and (-not ($ipsAfterReturn -contains '192.168.1.98')) -and ($ifaceAfterReturn.Dhcp -eq 'Enabled')) 'Test-LAN static IPs removed and DHCP Enabled after Return'
         ShotWindow $main 'real-main-after-return.png'
+    }
+
+    # 7. Part 1 live startup notices (missing-adapter notice + portable-fallback notice)
+    # 7a. Missing-adapter notice via isolated portable copy with seeded .settings.ini
+    $missDir = Join-Path $OutDir 'notice-missing'
+    New-Item -ItemType Directory -Force $missDir | Out-Null
+    $missExe = Join-Path $missDir 'IPbind-MissingNotice.exe'
+    Copy-Item -Force $Exe $missExe
+    $missIni = Join-Path $missDir 'IPbind-MissingNotice.settings.ini'
+    $iniText = "; IPbind portable settings (2.3.167). Keep this file next to the exe.`r`n[adapter.txt]`r`nNonexistent-UIA-Adapter`r`nmac=AABBCCDDEEFF`r`ndesc=Test Missing NIC`r`n`r`n[update-check.txt]`r`nmanual`r`n"
+    [IO.File]::WriteAllText($missIni, $iniText, (New-Object System.Text.UTF8Encoding($false)))
+    $missProc = Start-Process -FilePath $missExe -ArgumentList '--skip-reminder --dark' -PassThru
+    try {
+        $missNotice = FindProcWindow $missProc.Id '*Adapter not connected*' 12
+        if ($missNotice -eq $null) { Log ('MissingNotice open windows: ' + (([WpfUiaNative]::ListProcessWindows($missProc.Id)) -join ' || ')) }
+        Check ($missNotice -ne $null) 'H3: Live missing-adapter NoticeDialogWindow appeared'
+        if ($missNotice -ne $null) {
+            $mTitle = FindById $missNotice 'Popup.Notice.Title' 3
+            $mMsg   = FindById $missNotice 'Popup.Notice.Message' 3
+            $mChk   = FindById $missNotice 'Popup.Notice.DontRemindCheck' 3
+            Check ($mTitle -ne $null -and $mMsg -ne $null -and $mMsg.Current.Name -like '*Nonexistent-UIA-Adapter*' -and $mChk -ne $null) 'H3: Missing-adapter notice shows adapter name and DontRemind checkbox'
+            InvokeEl (FindById $missNotice 'Popup.Notice.OkButton' 5)
+            Start-Sleep -Milliseconds 300
+        }
+        $missMain = FindProcWindow $missProc.Id 'IPbind v*' 10
+        if ($missMain -ne $null) {
+            $mApply = FindById $missMain 'Main.ApplyButton' 3
+            Check ($mApply -ne $null -and -not $mApply.Current.IsEnabled) 'H3: Apply button is disabled when remembered adapter is missing'
+        }
+    } finally {
+        if ($missProc -ne $null -and -not $missProc.HasExited) { try { $missProc.Kill(); $missProc.WaitForExit(3000) | Out-Null } catch { } }
+        Remove-Item -Recurse -Force $missDir -ErrorAction SilentlyContinue
+    }
+
+    # 7b. Portable-fallback notice via read-only exe folder
+    $roDir = Join-Path $OutDir 'notice-fallback-ro'
+    New-Item -ItemType Directory -Force $roDir | Out-Null
+    $roExe = Join-Path $roDir 'IPbind-FallbackNotice.exe'
+    Copy-Item -Force $Exe $roExe
+    $fbFlag = Join-Path (Join-Path (Join-Path $env:APPDATA 'IPbind Beta') 'portable-fallback') 'portable-fallback-notice.txt'
+    $hadFbFlag = Test-Path $fbFlag
+    if ($hadFbFlag) { Remove-Item -Force $fbFlag -ErrorAction SilentlyContinue }
+    $roProc = $null
+    try {
+        & icacls $roDir /deny 'Users:(WD,AD,WEA,WA)' /deny 'Administrators:(WD,AD,WEA,WA)' /Q | Out-Null
+        $roProc = Start-Process -FilePath $roExe -ArgumentList '--skip-reminder --dark' -PassThru
+        $fbNotice = FindProcWindow $roProc.Id '*Portable settings fallback*' 12
+        Check ($fbNotice -ne $null) 'H3: Live portable-fallback NoticeDialogWindow appeared for read-only exe folder'
+        if ($fbNotice -ne $null) {
+            $fbMsg = FindById $fbNotice 'Popup.Notice.Message' 3
+            Check ($fbMsg -ne $null -and $fbMsg.Current.Name -like '*portable-fallback*') 'H3: Portable-fallback notice mentions isolated fallback path'
+            InvokeEl (FindById $fbNotice 'Popup.Notice.OkButton' 5)
+            Start-Sleep -Milliseconds 300
+        }
+    } finally {
+        if ($roProc -ne $null -and -not $roProc.HasExited) { try { $roProc.Kill(); $roProc.WaitForExit(3000) | Out-Null } catch { } }
+        & icacls $roDir /remove:d Users /remove:d Administrators /Q | Out-Null
+        Remove-Item -Recurse -Force $roDir -ErrorAction SilentlyContinue
+        if (-not $hadFbFlag -and (Test-Path $fbFlag)) { Remove-Item -Force $fbFlag -ErrorAction SilentlyContinue }
     }
 }
 catch {

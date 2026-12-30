@@ -499,6 +499,31 @@ namespace IPbindTest
             Assert(psi.FileName == "explorer.exe" && psi.Arguments == "\"" + spacedPath + "\"" && psi.UseShellExecute,
                 "M2: OpenStorageFolder quotes path with spaces for explorer.exe");
 
+            // --- H2: Fleet About Window Standard (Standards v0.1.63) ---
+            AboutViewModel h2Vm = new AboutViewModel(new FakeSettingsAppService(false));
+            AboutView h2View = new AboutView(h2Vm);
+            ThemeManager.ApplyTheme(h2View.Resources, AppTheme.Dark);
+            h2View.Measure(new Size(AboutWindow.DefaultWidth, AboutWindow.DefaultHeight));
+            h2View.Arrange(new Rect(0, 0, AboutWindow.DefaultWidth, AboutWindow.DefaultHeight));
+            h2View.UpdateLayout();
+            TextBlock h2Ver = FindByAutomationId<TextBlock>(h2View, AutomationIds.AboutVersion);
+            CheckBox h2Chk = FindByAutomationId<CheckBox>(h2View, AutomationIds.AboutLaunchUpdateCheck);
+            Button h2CheckBtn = FindByAutomationId<Button>(h2View, AutomationIds.AboutCheckUpdatesButton);
+            Button h2CloseBtn = FindByAutomationId<Button>(h2View, AutomationIds.AboutCloseButton);
+            Assert(h2Ver != null && h2Ver.FontWeight == FontWeights.Bold, "H2: About version text is bold");
+            Assert(h2Chk != null && string.Equals(h2Chk.Content as string, "Check for updates at launch (recommended)", StringComparison.Ordinal),
+                "H2: About checkbox text matches Standards v0.1.63");
+            Assert(h2CheckBtn != null && h2CloseBtn != null
+                && h2CheckBtn.TransformToAncestor(h2View).Transform(new Point(0, 0)).X < h2CloseBtn.TransformToAncestor(h2View).Transform(new Point(0, 0)).X,
+                "H2: About Check for updates is on the left and Close is on the right");
+            string h2AllText = CollectAllText(h2View);
+            Assert(h2AllText.Contains("ipbind.com") && h2AllText.Contains("GitHub project page"),
+                "H2: About header has ipbind.com and GitHub project page links");
+            Assert(h2AllText.Contains("App created by Andy Rostad") && !h2AllText.Contains("App created by Andy Rostad."),
+                "H2: About has exact 'App created by Andy Rostad' credit without trailing period");
+            Assert(h2AllText.Contains("Released under the MIT License"),
+                "H2: About has 'Released under the MIT License'");
+
             // --- M3: Title bar follows AppTheme ---
             Assert(ThemeManager.TitleBarDarkModeValue(AppTheme.Dark) == 1 && ThemeManager.TitleBarDarkModeValue(AppTheme.Light) == 0,
                 "M3: Title bar dark mode value follows AppTheme (Dark=1, Light=0)");
@@ -534,7 +559,7 @@ namespace IPbindTest
                     AuditScreen("Settings-Storage(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Storage)), SettingsWindow.DefaultWidth, SettingsWindow.DefaultHeight - 36, theme, allowedScrolls);
 
                     // About
-                    AuditScreen("About(" + tag + ")", new AboutView(new AboutViewModel(new FakeSettingsAppService(false))), 540, 364, theme, allowedScrolls);
+                    AuditScreen("About(" + tag + ")", new AboutView(new AboutViewModel(new FakeSettingsAppService(false))), AboutWindow.DefaultWidth, AboutWindow.DefaultHeight - 38, theme, allowedScrolls);
 
                     // Help (CIDR)
                     AuditScreen("Help-CIDR(" + tag + ")", new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId)), 980, 644, theme, allowedScrolls);
@@ -724,7 +749,7 @@ namespace IPbindTest
         static void RenderAbout(string outDir, string name, AppTheme theme, int dpi)
         {
             AboutViewModel vm = new AboutViewModel(new FakeSettingsAppService(false));
-            RenderFramed(outDir, name, "About " + BuildInfo.AppName, new AboutView(vm), 540, 400, theme, dpi, false);
+            RenderFramed(outDir, name, "About " + BuildInfo.AppName, new AboutView(vm), AboutWindow.DefaultWidth, AboutWindow.DefaultHeight, theme, dpi, false);
         }
 
         static void RenderHelp(string outDir, string name, AppTheme theme, int dpi)
@@ -742,15 +767,16 @@ namespace IPbindTest
 
             // Simulated native Windows dark DWM title bar for offscreen RenderTargetBitmap snapshots
             // (real Windows use native DWM dark title bar via DwmSetWindowAttribute).
+            bool isLight = theme == AppTheme.Light;
             Border titleBar = new Border
             {
-                Background = new SolidColorBrush(Color.FromRgb(0x18, 0x19, 0x1A)),
+                Background = new SolidColorBrush(isLight ? Color.FromRgb(0xF3, 0xF3, 0xF3) : Color.FromRgb(0x18, 0x19, 0x1A)),
                 Padding = new Thickness(14, 0, 0, 0)
             };
             DockPanel tbDock = new DockPanel();
 
             StackPanel capBtns = new StackPanel { Orientation = Orientation.Horizontal };
-            Brush capStroke = new SolidColorBrush(Color.FromRgb(0xD8, 0xD8, 0xD8));
+            Brush capStroke = new SolidColorBrush(isLight ? Color.FromRgb(0x22, 0x22, 0x22) : Color.FromRgb(0xD8, 0xD8, 0xD8));
             if (showMinMax)
             {
                 capBtns.Children.Add(MakeCaptionGlyph("M 1,5 L 11,5", capStroke));
@@ -774,7 +800,7 @@ namespace IPbindTest
             leftTitle.Children.Add(new TextBlock
             {
                 Text = title,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xF1, 0xF1, 0xEF)),
+                Foreground = new SolidColorBrush(isLight ? Color.FromRgb(0x1A, 0x1A, 0x1A) : Color.FromRgb(0xF1, 0xF1, 0xEF)),
                 FontFamily = new FontFamily("Segoe UI"),
                 FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center
@@ -807,6 +833,54 @@ namespace IPbindTest
 
             Assert(File.Exists(fullPath) && new FileInfo(fullPath).Length > 5000,
                 "Snapshot rendered: " + fileName + " (" + pxW + "x" + pxH + ")");
+        }
+
+        static T FindByAutomationId<T>(DependencyObject root, string id) where T : DependencyObject
+        {
+            if (root == null) return null;
+            if (root is T && AutomationProperties.GetAutomationId(root) == id) return (T)root;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                T found = FindByAutomationId<T>(VisualTreeHelper.GetChild(root, i), id);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static string CollectAllText(DependencyObject root)
+        {
+            StringBuilder sb = new StringBuilder();
+            CollectTextWalk(root, sb);
+            return sb.ToString();
+        }
+
+        static void CollectTextWalk(DependencyObject node, StringBuilder sb)
+        {
+            if (node == null) return;
+            TextBlock tb = node as TextBlock;
+            if (tb != null)
+            {
+                if (tb.Inlines.Count > 0)
+                {
+                    foreach (Inline inl in tb.Inlines)
+                    {
+                        Run r = inl as Run;
+                        if (r != null) sb.Append(r.Text);
+                        Span sp = inl as Span;
+                        if (sp != null)
+                            foreach (Inline sub in sp.Inlines)
+                                if (sub is Run) sb.Append(((Run)sub).Text);
+                    }
+                    sb.AppendLine();
+                }
+                else if (!string.IsNullOrEmpty(tb.Text))
+                {
+                    sb.AppendLine(tb.Text);
+                }
+            }
+            int n = VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < n; i++) CollectTextWalk(VisualTreeHelper.GetChild(node, i), sb);
         }
 
         static UIElement MakeCaptionGlyph(string pathData, Brush stroke)

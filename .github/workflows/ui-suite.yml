@@ -489,7 +489,7 @@ jobs:
         run: |
           $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           $wpfDir = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF'
-          $ver = (Get-Content -Raw .\version.txt).Trim()
+          $ver = ([System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path .\IPbind.exe).Path)).ProductVersion.TrimEnd('b')
           @"
           namespace IPbind {
             internal static class BuildInfo {
@@ -509,6 +509,7 @@ jobs:
             /resource:wpf\Themes\ThemeDark.xaml,IPbind.wpf.Themes.ThemeDark.xaml `
             /resource:wpf\Themes\ThemeLight.xaml,IPbind.wpf.Themes.ThemeLight.xaml `
             /resource:wpf\Themes\Styles.xaml,IPbind.wpf.Themes.Styles.xaml `
+            /resource:app.ico,IPbind.app.ico `
             /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll /r:System.Net.Http.dll /r:System.Xaml.dll `
             /r:"$wpfDir\PresentationCore.dll" /r:"$wpfDir\PresentationFramework.dll" /r:"$wpfDir\WindowsBase.dll" $srcArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -518,6 +519,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force .\wpf-uia-out | Out-Null
+          powershell -ExecutionPolicy Bypass -File .\.github\test\check-no-global-input.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -ExecutionPolicy Bypass -File .\.github\test\run-wpf-uia.ps1 -Exe .\IPbind.exe -OutDir .\wpf-uia-out -SkipTestLan
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

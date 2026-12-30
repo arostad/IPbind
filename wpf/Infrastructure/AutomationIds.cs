@@ -56,6 +56,10 @@ namespace IPbind.Wpf.Infrastructure
         // About window
         public const string AboutAppName = "About.AppName";
         public const string AboutVersion = "About.Version";
+        public const string AboutSiteLink = "About.SiteLink";
+        public const string AboutGitHubLink = "About.GitHubLink";
+        public const string AboutAuthorLink = "About.AuthorLink";
+        public const string AboutLicenseLink = "About.LicenseLink";
         public const string AboutLaunchUpdateCheck = "About.LaunchUpdateCheck";
         public const string AboutPrivacyNote = "About.PrivacyNote";
         public const string AboutStatusText = "About.StatusText";

@@ -348,7 +348,8 @@ namespace IPbind {
   $r1 = '/resource:' + (Join-Path $d 'wpf\Themes\ThemeDark.xaml') + ',IPbind.wpf.Themes.ThemeDark.xaml'
   $r2 = '/resource:' + (Join-Path $d 'wpf\Themes\ThemeLight.xaml') + ',IPbind.wpf.Themes.ThemeLight.xaml'
   $r3 = '/resource:' + (Join-Path $d 'wpf\Themes\Styles.xaml') + ',IPbind.wpf.Themes.Styles.xaml'
-  $comp = & $csc /nologo /target:exe /platform:x64 /optimize- /main:IPbindTest.WpfFoundationTest /define:BETA /define:IPBIND_WPF /out:$exe $r1 $r2 $r3 /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll /r:System.Net.Http.dll /r:System.Xaml.dll /r:"$wpfDir\PresentationCore.dll" /r:"$wpfDir\PresentationFramework.dll" /r:"$wpfDir\WindowsBase.dll" $srcArgs 2>&1
+  $r4 = '/resource:' + (Join-Path $root 'app.ico') + ',IPbind.app.ico'
+  $comp = & $csc /nologo /target:exe /platform:x64 /optimize- /main:IPbindTest.WpfFoundationTest /define:BETA /define:IPBIND_WPF /out:$exe $r1 $r2 $r3 $r4 /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll /r:System.Net.Http.dll /r:System.Xaml.dll /r:"$wpfDir\PresentationCore.dll" /r:"$wpfDir\PresentationFramework.dll" /r:"$wpfDir\WindowsBase.dll" $srcArgs 2>&1
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) { Write-Host "ERROR WPF mutant '$name' did not compile"; $script:bad++; return }
   $out = & $exe 2>&1
   $code = $LASTEXITCODE
@@ -370,6 +371,15 @@ Test-WpfMutant 'WPF H3 AdapterMemory MAC check bypassed' 'wpf\ViewModels\MainWin
 Test-WpfMutant 'WPF H4 Personalize registry path missing backslashes' 'wpf\Infrastructure\ThemeManager.cs' 'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'SoftwareMicrosoftWindowsCurrentVersionThemesPersonalize'
 Test-WpfMutant 'WPF M2 OpenStorageFolder unquoted path' 'wpf\Services\ISettingsAppService.cs' '"\"" + dir + "\""' 'dir'
 Test-WpfMutant 'WPF M3 title bar forces dark mode in Light theme' 'wpf\Infrastructure\ThemeManager.cs' 'theme == AppTheme.Dark ? 1 : 0' '1'
+
+# 7. H1 no-global-input guard mutant: injecting SetCursorPos into run-wpf-uia.ps1 must fail the guard.
+$h1Guard = Join-Path $root '.github\test\check-no-global-input.ps1'
+& powershell -NoProfile -File $h1Guard -ScriptPath (Join-Path $root '.github\test\run-wpf-uia.ps1') | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Host 'PASS control: no-global-input guard passes on real run-wpf-uia.ps1' } else { Write-Host 'FAIL control: no-global-input guard failed on real run-wpf-uia.ps1'; $script:bad++ }
+$h1Mut = Join-Path $work 'run-wpf-uia-mut.ps1'
+[IO.File]::WriteAllText($h1Mut, ([IO.File]::ReadAllText((Join-Path $root '.github\test\run-wpf-uia.ps1')) + "`n[void][WpfUiaNative]::SetCursorPos(0, 0)`n"))
+& powershell -NoProfile -File $h1Guard -ScriptPath $h1Mut | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Host 'PASS killed H1 mutant: SetCursorPos injected into run-wpf-uia.ps1' } else { Write-Host 'FAIL H1 mutant survived: SetCursorPos not caught by guard'; $script:bad++ }
 
 for ($i = 0; $i -lt 10; $i++) { try { Remove-Item -Recurse -Force $work -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }
 if ($script:bad -gt 0) { Write-Host "MUTATION CHECKS: FAIL ($script:bad)"; exit 1 }

@@ -47,7 +47,7 @@ namespace IPbind.Wpf.Views
             ThemeManager.ApplyTheme(Resources, theme);
             SetResourceReference(BackgroundProperty, "BgBrush");
 
-            TryLoadEmbeddedIcon();
+            ThemeManager.ApplyEmbeddedIcon(this);
 
             vm.SettingsRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenSettings(SettingsTab.General); }), System.Windows.Threading.DispatcherPriority.Background); };
             vm.GatewaySettingsRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenSettings(SettingsTab.Gateway); }), System.Windows.Threading.DispatcherPriority.Background); };
