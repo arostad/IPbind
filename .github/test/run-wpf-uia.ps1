@@ -59,6 +59,25 @@ public static class WpfUiaNative {
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageStr(IntPtr h, uint msg, IntPtr w, string l);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hDlg, int nIDDlgItem);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hCtl);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder sb, int max);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc cb, IntPtr l);
+
+    public static IntPtr FindSaveDialogEdit(IntPtr hDlg) {
+        IntPtr byId = IntPtr.Zero;
+        IntPtr firstEdit = IntPtr.Zero;
+        EnumChildWindows(hDlg, delegate(IntPtr h, IntPtr l) {
+            var sb = new System.Text.StringBuilder(64);
+            GetClassName(h, sb, sb.Capacity);
+            if (string.Equals(sb.ToString(), "Edit", StringComparison.OrdinalIgnoreCase)) {
+                int id = GetDlgCtrlID(h);
+                if (id == 1001 || id == 1148) { byId = h; return false; }
+                if (firstEdit == IntPtr.Zero) firstEdit = h;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return byId != IntPtr.Zero ? byId : firstEdit;
+    }
 
     public static List<string> ListMonitors() {
         var list = new List<string>();
@@ -572,44 +591,28 @@ try {
     $saveDlg = FindProcWindow $proc.Id 'Export Help Topic to PDF' 10
     Check ($saveDlg -ne $null) 'Export PDF Save dialog opened'
     if ($saveDlg -ne $null) {
-        $editCond = New-Object System.Windows.Automation.AndCondition(
-            (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1001')),
-            (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))
-        )
-        $fileEdit = $saveDlg.FindFirst($TS::Descendants, $editCond)
-        if ($fileEdit -eq $null) {
-            $fileEdit = $saveDlg.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
-        }
-        if ($fileEdit -ne $null) {
-            Start-Sleep -Milliseconds 700
-            $hSaveDlg = [IntPtr]$saveDlg.Current.NativeWindowHandle
-            $hEdit = [IntPtr]$fileEdit.Current.NativeWindowHandle
-            $vp = $null
-            if ($fileEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
-                try { $vp.SetValue($pdfTarget) }
-                catch { if ($hEdit -ne [IntPtr]::Zero) { [WpfUiaNative]::SendMessageStr($hEdit, 0x000C, [IntPtr]::Zero, $pdfTarget) | Out-Null } }
-            } elseif ($hEdit -ne [IntPtr]::Zero) {
+        $hSaveDlg = [IntPtr]$saveDlg.Current.NativeWindowHandle
+        Start-Sleep -Milliseconds 500
+        $hEdit = [WpfUiaNative]::FindSaveDialogEdit($hSaveDlg)
+        $hSaveOk = [WpfUiaNative]::GetDlgItem($hSaveDlg, 1)
+        Check ($hEdit -ne [IntPtr]::Zero -and $hSaveOk -ne [IntPtr]::Zero) 'Export PDF Save dialog Edit and Save controls found on IPbind HWND'
+        if ($hEdit -ne [IntPtr]::Zero -and $hSaveOk -ne [IntPtr]::Zero) {
+            for ($attempt = 1; $attempt -le 2; $attempt++) {
                 [WpfUiaNative]::SendMessageStr($hEdit, 0x000C, [IntPtr]::Zero, $pdfTarget) | Out-Null
-            }
-            Start-Sleep -Milliseconds 350
-            $saveBtn = $saveDlg.FindFirst($TS::Children, (New-Object System.Windows.Automation.AndCondition(
-                (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1')),
-                (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
-            )))
-            $hSaveOk = [WpfUiaNative]::GetDlgItem($hSaveDlg, 1)
-            Check ($saveBtn -ne $null -or $hSaveOk -ne [IntPtr]::Zero) 'Export PDF Save button found via UIA or GetDlgItem'
-            if ($saveBtn -ne $null) {
-                $invPat = $null
-                if ($saveBtn.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invPat)) {
-                    $invPat.Invoke()
-                } else {
+                Start-Sleep -Milliseconds 250
+                [WpfUiaNative]::PostMessage($hSaveOk, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+                Start-Sleep -Milliseconds 250
+                if (-not (Test-Path $pdfTarget)) {
                     [WpfUiaNative]::PostMessage($hSaveDlg, 0x0111, [IntPtr]1, $hSaveOk) | Out-Null
                 }
-            } elseif ($hSaveOk -ne [IntPtr]::Zero) {
-                [WpfUiaNative]::PostMessage($hSaveDlg, 0x0111, [IntPtr]1, $hSaveOk) | Out-Null
+                $pdfDl = (Get-Date).AddSeconds(4)
+                while (-not (Test-Path $pdfTarget) -and (Get-Date) -lt $pdfDl) { Start-Sleep -Milliseconds 200 }
+                if (Test-Path $pdfTarget) { break }
             }
-            $pdfDl = (Get-Date).AddSeconds(5)
-            while (-not (Test-Path $pdfTarget) -and (Get-Date) -lt $pdfDl) { Start-Sleep -Milliseconds 200 }
+        }
+        if (-not (Test-Path $pdfTarget)) {
+            [WpfUiaNative]::PostMessage($hSaveDlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+            Start-Sleep -Milliseconds 400
         }
     }
     $pdfOk = (Test-Path $pdfTarget) -and ((Get-Item $pdfTarget).Length -gt 2000)
