@@ -42,7 +42,7 @@ namespace IPbind.Wpf.ViewModels
 
         public string AppName { get { return BuildInfo.AppName; } }
         public string VersionText { get { return "Version " + BuildInfo.DisplayVersion; } }
-        public string Tagline { get { return "Static IPv4 binder for accessing air-gapped industrial equipment across multiple subnets."; } }
+        public string Tagline { get { return "One-click Static IP Binder for easily accessing air-gapped equipment spread across multiple IP ranges"; } }
         public string SiteUrl { get { return "https://ipbind.com"; } }
         public string RepoUrl { get { return "https://github.com/arostad/IPbind"; } }
         public string AuthorUrl { get { return "https://github.com/arostad"; } }

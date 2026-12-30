@@ -3,6 +3,8 @@ namespace IPbind.Wpf.Infrastructure
     public static class AutomationIds
     {
         // Main window
+        public const string MainAppTitle = "Main.AppTitle";
+        public const string MainAppSubtitle = "Main.AppSubtitle";
         public const string MainUpdateBanner = "Main.UpdateBanner";
         public const string MainUpdateNowButton = "Main.UpdateNowButton";
         public const string MainUpdateLaterButton = "Main.UpdateLaterButton";

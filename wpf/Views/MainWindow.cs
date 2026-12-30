@@ -37,7 +37,7 @@ namespace IPbind.Wpf.Views
 
             Title = viewModel.WindowTitle;
             Width = 1120;
-            Height = 720;
+            Height = 750;
             MinWidth = 860;
             MinHeight = 580;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;

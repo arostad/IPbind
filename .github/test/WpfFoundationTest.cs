@@ -54,6 +54,7 @@ namespace IPbindTest
             TestPart1AuditFixes();
             TestDeltaAuditFixes();
             TestVisualTreeLayoutAudit();
+            TestDesignSpecAudit();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -572,6 +573,187 @@ namespace IPbindTest
                 "M3: Title bar dark mode value follows AppTheme (Dark=1, Light=0)");
         }
 
+        
+        static void TestDesignSpecAudit()
+        {
+            const string ExpectedProdTagline = "One-click Static IP Binder for easily accessing air-gapped equipment spread across multiple IP ranges";
+            const string ExpectedMainSubtitle = "Static IP Binder for easily accessing air-gapped equipment spread across multiple IP ranges";
+
+            ResourceDictionary styles = ThemeManager.LoadEmbeddedDictionary(ThemeManager.StylesResourceName);
+            string[] requiredTokens = new string[]
+            {
+                "AboutTitleFontSize", "AboutVersionFontSize", "AboutBodyFontSize",
+                "AboutPrivacyFontSize", "AboutIconSize",
+                "MainTitleFontSize", "MainSubtitleFontSize",
+                "ActionButtonHeight", "ActionButtonFontSize",
+                "DialogButtonFontSize", "DialogButtonHeight", "DialogButtonMinWidth"
+            };
+            foreach (string tok in requiredTokens)
+                Assert(styles != null && styles.Contains(tok), "DesignSpec token present in Styles.xaml: " + tok);
+
+            Assert(AboutWindow.DefaultWidth >= 496 && AboutWindow.DefaultWidth <= 516,
+                "DesignSpec AboutWindow.DefaultWidth matches prod (~500 client DIP): got " + AboutWindow.DefaultWidth);
+
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                string tname = theme.ToString();
+                AboutViewModel avm = new AboutViewModel(new FakeSettingsAppService(false));
+                AboutView av = new AboutView(avm);
+                ThemeManager.ApplyTheme(av.Resources, theme);
+                LayoutControl(av, AboutWindow.DefaultWidth, AboutWindow.DefaultHeight);
+
+                TextBlock appName = FindByAutomationId<TextBlock>(av, AutomationIds.AboutAppName);
+                Assert(appName != null && appName.FontSize >= 22.0,
+                    "DesignSpec About AppName FontSize >= 22 (" + tname + "): got " + (appName != null ? appName.FontSize.ToString() : "null"));
+
+                TextBlock verTb = FindByAutomationId<TextBlock>(av, AutomationIds.AboutVersion);
+                Assert(verTb != null && verTb.FontSize >= 14.0,
+                    "DesignSpec About Version FontSize >= 14 (" + tname + "): got " + (verTb != null ? verTb.FontSize.ToString() : "null"));
+
+                string allAboutText = CollectAllText(av);
+                Assert(allAboutText.Contains(ExpectedProdTagline),
+                    "DesignSpec About has exact prod description copy (" + tname + ")");
+
+                TextBlock taglineTb = FindTextBlockContaining(av, ExpectedProdTagline);
+                Assert(taglineTb != null && taglineTb.FontSize >= 14.0,
+                    "DesignSpec About description FontSize >= 14 (" + tname + "): got " + (taglineTb != null ? taglineTb.FontSize.ToString() : "null"));
+
+                CheckBox launchChk = FindByAutomationId<CheckBox>(av, AutomationIds.AboutLaunchUpdateCheck);
+                Assert(launchChk != null && launchChk.FontSize >= 14.0,
+                    "DesignSpec About launch checkbox FontSize >= 14 (" + tname + "): got " + (launchChk != null ? launchChk.FontSize.ToString() : "null"));
+
+                TextBlock privacyTb = FindByAutomationId<TextBlock>(av, AutomationIds.AboutPrivacyNote);
+                bool privacyUnboxed = privacyTb != null && !IsInsideCardBorder(privacyTb, (DependencyObject)av.Content);
+                Assert(privacyTb != null && privacyTb.FontSize >= 12.0 && privacyUnboxed,
+                    "DesignSpec About privacy note is unboxed plain text >= 12 DIP (" + tname + "): font=" + (privacyTb != null ? privacyTb.FontSize.ToString() : "null") + " unboxed=" + privacyUnboxed);
+
+                double iconSize = FindAboutIconSize(av);
+                Assert(iconSize >= 64.0,
+                    "DesignSpec About icon tile size >= 64 DIP (" + tname + "): got " + iconSize);
+
+                Button checkBtn = FindByAutomationId<Button>(av, AutomationIds.AboutCheckUpdatesButton);
+                Button closeBtn = FindByAutomationId<Button>(av, AutomationIds.AboutCloseButton);
+                Assert(checkBtn != null && checkBtn.FontSize >= 14.0 && checkBtn.ActualHeight >= 32.0 && checkBtn.MinWidth >= 96.0,
+                    "DesignSpec About Check button >=14 DIP font, >=32 H, >=96 MinW (" + tname + "): font=" + (checkBtn != null ? checkBtn.FontSize.ToString() : "null") + " h=" + (checkBtn != null ? checkBtn.ActualHeight.ToString() : "null") + " minW=" + (checkBtn != null ? checkBtn.MinWidth.ToString() : "null"));
+                Assert(closeBtn != null && closeBtn.FontSize >= 14.0 && closeBtn.ActualHeight >= 32.0 && closeBtn.MinWidth >= 96.0 && closeBtn.FontWeight == FontWeights.SemiBold,
+                    "DesignSpec About Close button >=14 DIP SemiBold, >=32 H, >=96 MinW (" + tname + "): font=" + (closeBtn != null ? closeBtn.FontSize.ToString() : "null") + " h=" + (closeBtn != null ? closeBtn.ActualHeight.ToString() : "null") + " minW=" + (closeBtn != null ? closeBtn.MinWidth.ToString() : "null"));
+            }
+
+            int[] dpis = new int[] { 100, 150, 175 };
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                foreach (int dpi in dpis)
+                {
+                    string tag = theme + "@" + dpi + "%";
+                    MainWindowViewModel mvm = new MainWindowViewModel(new FakeNetworkService(true));
+                    mvm.Initialize();
+                    MainWindowView mv = new MainWindowView(mvm);
+                    ThemeManager.ApplyTheme(mv.Resources, theme);
+                    LayoutControl(mv, 1120, 740);
+
+                    if (dpi == 100)
+                    {
+                        TextBlock titleTb = FindByAutomationId<TextBlock>(mv, "Main.AppTitle");
+                        Assert(titleTb != null && titleTb.FontSize >= 21.0 && titleTb.FontWeight == FontWeights.Bold,
+                            "DesignSpec Main app title >= 21 DIP Bold (" + tag + "): got " + (titleTb != null ? (titleTb.FontSize + " " + titleTb.FontWeight) : "null"));
+
+                        TextBlock subTb = FindByAutomationId<TextBlock>(mv, "Main.AppSubtitle");
+                        Assert(subTb != null && subTb.Text == ExpectedMainSubtitle && subTb.FontStyle == FontStyles.Italic && subTb.FontSize >= 12.0,
+                            "DesignSpec Main app subtitle exact italic >= 12 DIP (" + tag + "): got " + (subTb != null ? (subTb.FontSize + " " + subTb.FontStyle) : "null"));
+
+                        Button applyBtn = FindByAutomationId<Button>(mv, AutomationIds.MainApplyButton);
+                        Button returnBtn = FindByAutomationId<Button>(mv, AutomationIds.MainReturnToDhcpButton);
+                        Assert(applyBtn != null && applyBtn.ActualHeight >= 56.0 && applyBtn.FontSize >= 16.0 && applyBtn.FontWeight == FontWeights.Bold,
+                            "DesignSpec Main Apply button >=56 H, >=16 Bold (" + tag + "): h=" + (applyBtn != null ? applyBtn.ActualHeight.ToString() : "null") + " font=" + (applyBtn != null ? (applyBtn.FontSize + " " + applyBtn.FontWeight) : "null"));
+                        Assert(returnBtn != null && returnBtn.ActualHeight >= 56.0 && returnBtn.FontSize >= 16.0 && returnBtn.FontWeight == FontWeights.Bold,
+                            "DesignSpec Main Return button >=56 H, >=16 Bold (" + tag + "): h=" + (returnBtn != null ? returnBtn.ActualHeight.ToString() : "null") + " font=" + (returnBtn != null ? (returnBtn.FontSize + " " + returnBtn.FontWeight) : "null"));
+                    }
+
+                    Border b1 = FindStepBadge(mv, "1");
+                    Border b2 = FindStepBadge(mv, "2");
+                    Border b3 = FindStepBadge(mv, "3");
+                    if (b1 == null || b2 == null || b3 == null)
+                    {
+                        Assert(false, "DesignSpec Step 1/2/3 badges all found (" + tag + ")");
+                    }
+                    else
+                    {
+                        Point p1 = b1.TranslatePoint(new Point(b1.ActualWidth / 2.0, 0), mv);
+                        Point p2 = b2.TranslatePoint(new Point(b2.ActualWidth / 2.0, 0), mv);
+                        Point p3 = b3.TranslatePoint(new Point(b3.ActualWidth / 2.0, 0), mv);
+                        double dx12 = Math.Abs(p1.X - p2.X);
+                        double dx23 = Math.Abs(p2.X - p3.X);
+                        bool sameSize = Math.Abs(b1.ActualWidth - b2.ActualWidth) < 0.5 && Math.Abs(b2.ActualWidth - b3.ActualWidth) < 0.5
+                            && Math.Abs(b1.ActualHeight - b2.ActualHeight) < 0.5 && Math.Abs(b2.ActualHeight - b3.ActualHeight) < 0.5;
+                        Assert(dx12 <= 0.5 && dx23 <= 0.5 && sameSize,
+                            "DesignSpec Step 1/2/3 badges aligned within 0.5 DIP & same size (" + tag + "): X=(" + p1.X.ToString("F1") + "," + p2.X.ToString("F1") + "," + p3.X.ToString("F1") + ") size=(" + b1.ActualWidth.ToString("F0") + "," + b2.ActualWidth.ToString("F0") + "," + b3.ActualWidth.ToString("F0") + ")");
+                    }
+                }
+            }
+        }
+
+        static TextBlock FindTextBlockContaining(DependencyObject root, string snippet)
+        {
+            if (root == null) return null;
+            TextBlock tb = root as TextBlock;
+            if (tb != null && !string.IsNullOrEmpty(tb.Text) && tb.Text.Contains(snippet)) return tb;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                TextBlock f = FindTextBlockContaining(VisualTreeHelper.GetChild(root, i), snippet);
+                if (f != null) return f;
+            }
+            return null;
+        }
+
+        static bool IsInsideCardBorder(DependencyObject node, DependencyObject stopAt)
+        {
+            DependencyObject cur = VisualTreeHelper.GetParent(node);
+            while (cur != null && cur != stopAt)
+            {
+                Border b = cur as Border;
+                if (b != null)
+                {
+                    bool hasBorder = b.BorderThickness.Left > 0 || b.BorderThickness.Top > 0 || b.BorderThickness.Right > 0 || b.BorderThickness.Bottom > 0;
+                    bool hasBg = b.Background != null && b.Background != Brushes.Transparent;
+                    if (hasBorder || hasBg) return true;
+                }
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+            return false;
+        }
+
+        static double FindAboutIconSize(DependencyObject root)
+        {
+            if (root == null) return 0;
+            Image img = root as Image;
+            if (img != null && img.Width >= 32) return img.Width;
+            Border b = root as Border;
+            if (b != null && b.Width >= 32 && Math.Abs(b.Width - b.Height) < 0.5 && b.CornerRadius.TopLeft >= 8) return b.Width;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                double s = FindAboutIconSize(VisualTreeHelper.GetChild(root, i));
+                if (s > 0) return s;
+            }
+            return 0;
+        }
+
+        static Border FindStepBadge(DependencyObject root, string num)
+        {
+            if (root == null) return null;
+            Border b = root as Border;
+            if (b != null && b.Child is TextBlock && ((TextBlock)b.Child).Text == num && b.CornerRadius.TopLeft >= 10)
+                return b;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                Border f = FindStepBadge(VisualTreeHelper.GetChild(root, i), num);
+                if (f != null) return f;
+            }
+            return null;
+        }
+
         static void TestVisualTreeLayoutAudit()
         {
             int[] scales = new int[] { 100, 150, 175, 225 };
@@ -743,6 +925,7 @@ namespace IPbindTest
             RenderMain(outDir, "main-dark-175.png", AppTheme.Dark, 175);
             RenderMain(outDir, "main-dark-225.png", AppTheme.Dark, 225);
             RenderMain(outDir, "main-light-100.png", AppTheme.Light, 100);
+            RenderMain(outDir, "main-light-175.png", AppTheme.Light, 175);
 
             // 2. Settings window (General, Gateway, Storage)
             RenderSettings(outDir, "settings-general-dark-100.png", SettingsTab.General, AppTheme.Dark, 100);
@@ -757,6 +940,7 @@ namespace IPbindTest
             RenderAbout(outDir, "about-dark-175.png", AppTheme.Dark, 175);
             RenderAbout(outDir, "about-dark-225.png", AppTheme.Dark, 225);
             RenderAbout(outDir, "about-light-100.png", AppTheme.Light, 100);
+            RenderAbout(outDir, "about-light-175.png", AppTheme.Light, 175);
 
             // 4. Help window (CIDR topic)
             RenderHelp(outDir, "help-cidr-dark-100.png", AppTheme.Dark, 100);
