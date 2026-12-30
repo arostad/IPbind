@@ -142,7 +142,7 @@ namespace IPbind.Wpf.Views
             StackPanel inner = new StackPanel();
             inner.Children.Add(MakeSectionTitle("Optional Gateway & DNS"));
             inner.Children.Add(MakeMutedText(
-                "By default IPbind adds no default route, so the laptop's internet traffic never goes toward the equipment network. " +
+                "By default IPbind doesn't add a gateway, so the added addresses only reach equipment in their own ranges, and the laptop's regular internet connection, like Wi-Fi, keeps working as usual. " +
                 "Turn this on only when one bound subnet needs a gateway (added with a high route metric of 9999) and DNS servers."));
 
             CheckBox chkEnable = new CheckBox

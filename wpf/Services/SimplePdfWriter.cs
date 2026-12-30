@@ -17,7 +17,7 @@ namespace IPbind.Wpf.Services
         const double PageHeight = 792.0;  // US Letter 11 in
         const double MarginLeft = 27.0;
         const double MarginRight = 27.0;
-        const double MarginTop = 27.0;
+        const double MarginTop = 40.5;    // Baseline: the 18 pt title extends 13.5 pt above it, leaving a 27 pt visual top gap.
         const double MarginBottom = 32.0;
         const double ContentWidth = PageWidth - MarginLeft - MarginRight;
         const double CellPad = 5.0;

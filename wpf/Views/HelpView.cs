@@ -370,7 +370,7 @@ namespace IPbind.Wpf.Views
             }, null));
 
             body.Children.Add(TextCard("What Apply Static IPs does", new string[] {
-                "Apply Static IPs adds every address in the list to the network adapter you selected, using Windows' built-in netsh tool. With Keep DHCP on (the default on Windows 10 version 1703 and later), those addresses sit alongside any address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace it. IPbind adds no route to the internet, so your web traffic never heads toward the equipment network."
+                "Apply Static IPs adds every address in the 'IP addresses to bind' list to the network adapter you selected, using Windows' built-in netsh tool. With Keep DHCP on (the default on Windows 10 version 1703 and later), those addresses sit alongside any address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace it. IPbind doesn't add a gateway, so these addresses only reach equipment in their own ranges, and your laptop's regular internet connection, like Wi-Fi, keeps working as usual."
             }, null));
 
             body.Children.Add(TextCard("What Return to DHCP does", new string[] {
@@ -429,7 +429,7 @@ namespace IPbind.Wpf.Views
             StackPanel gwIntro = new StackPanel();
             gwIntro.Children.Add(MakeHeading("Gateway and DNS support"));
             gwIntro.Children.Add(MakeParagraph(
-                "By default IPbind adds no default route, so the laptop's internet traffic never goes toward the equipment network. With Gateway support on, the gateway is added with a high route metric of 9999 and \"Attach to address\" chooses which bound address it is attached to."));
+                "By default IPbind doesn't add a gateway, so the added addresses only reach equipment in their own ranges, and the laptop's regular internet connection, like Wi-Fi, keeps working as usual. With Gateway support on, the gateway is added with a high route metric of 9999 and \"Attach to address\" chooses which bound address it is attached to."));
             gwIntro.Children.Add(MakeParagraph(
                 "DNS is adapter-wide: DNS servers entered in Settings apply to the whole selected adapter, including in Keep DHCP mode, and replace the DNS servers DHCP provided until Return to DHCP. \"Attach to address\" applies only to the gateway."));
             gwCard.Child = gwIntro;

@@ -195,6 +195,7 @@ namespace IPbindTest
                 "nobody answers. Windows then gives itself a placeholder 169.254.x.x address",
                 "you never have to set your computer's IP address by hand.",
                 "using Windows' built-in netsh tool.",
+                "Apply Static IPs adds every address in the 'IP addresses to bind' list to the network adapter you selected, using Windows' built-in netsh tool. With Keep DHCP on (the default on Windows 10 version 1703 and later), those addresses sit alongside any address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace it. IPbind doesn't add a gateway, so these addresses only reach equipment in their own ranges, and your laptop's regular internet connection, like Wi-Fi, keeps working as usual.",
                 "Advanced: Gateway support (optional)",
                 "Most people never need this. If you're just reaching equipment, you can skip this section.",
                 "IPbind never uploads your address list or adapter choices."
@@ -204,6 +205,14 @@ namespace IPbindTest
             Assert(!whatSrc.Contains("Devices talk directly only to neighbors on the same street.") && !whatSrc.Contains("Return to DHCP moves the laptop back to its normal home."),
                 "Old street-analogy ending is gone");
 
+            foreach (string copyFile in new string[] { "wpf/Views/HelpView.cs", "wpf/Services/HelpTopics.cs", "wpf/Views/SettingsView.cs", "README.md" })
+            {
+                string copy = ReadRepoFile(copyFile);
+                Assert(!copy.Contains("toward the equipment network") && !copy.Contains("adds no route to the internet"),
+                    "Gateway copy avoids traffic-toward-equipment wording in " + copyFile);
+                Assert(copy.Contains("only reach equipment in their own ranges"),
+                    "Gateway copy says the addresses reach equipment in their own ranges in " + copyFile);
+            }
             string main = ReadRepoFile("wpf/Views/MainWindow.cs");
             Assert(main.Contains("HelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.WhatTopicId);"),
                 "Footer Help opens the What is this app actually doing? topic");
@@ -805,8 +814,8 @@ namespace IPbindTest
             LayoutControl(gw, 700, 520);
             string gwText = CollectAllText(gw);
             Assert(!gwText.Contains("steals internet routes"), "Stage2 Gateway copy no longer says equipment steals internet routes");
-            Assert(gwText.Contains("adds no default route") && gwText.Contains("internet traffic never goes toward the equipment network"),
-                "Stage2 Gateway copy says IPbind adds no default route so internet traffic never goes toward the equipment network");
+            Assert(gwText.Contains("By default IPbind doesn't add a gateway") && gwText.Contains("the added addresses only reach equipment in their own ranges") && gwText.Contains("regular internet connection, like Wi-Fi, keeps working as usual"),
+                "Stage2 Gateway copy says IPbind adds no gateway by default and keeps the regular internet connection working");
             Assert(gwText.Contains("9999"), "Stage2 Gateway copy keeps the 9999 metric wording");
             Assert(gwText.Contains("adapter-wide") && gwText.Contains("replaces the DNS servers DHCP provided") && gwText.Contains("Return to DHCP") && gwText.Contains("Keep DHCP"),
                 "Stage2 Gateway copy says DNS is adapter-wide and replaces DHCP DNS until Return to DHCP, including Keep DHCP");
