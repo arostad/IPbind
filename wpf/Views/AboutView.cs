@@ -290,6 +290,8 @@ namespace IPbind.Wpf.Views
             AboutView view = new AboutView(viewModel);
             view.CloseRequested += delegate { Close(); };
             Content = view;
+            aboutView = view;
+            aboutVm = viewModel;
             SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
 
             // SizeToContent remeasures in device pixels after a DPI change, so the
@@ -317,8 +319,33 @@ namespace IPbind.Wpf.Views
                     dpiAdjusting = false;
                 }), System.Windows.Threading.DispatcherPriority.Loaded);
             };
+            aboutVm.PropertyChanged += delegate(object s, System.ComponentModel.PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName != "StatusText") return;
+                if (SizeToContent != SizeToContent.Manual) return;
+                Dispatcher.BeginInvoke(new Action(FitToContentAfterDpi), System.Windows.Threading.DispatcherPriority.Loaded);
+            };
         }
 
+        void FitToContentAfterDpi()
+        {
+            if (aboutView == null || SizeToContent != SizeToContent.Manual) return;
+            double chromeW = Math.Max(0, ActualWidth - aboutView.ActualWidth);
+            double chromeH = Math.Max(0, ActualHeight - aboutView.ActualHeight);
+            aboutView.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double wantW = Math.Ceiling(aboutView.DesiredSize.Width + chromeW);
+            double wantH = Math.Ceiling(aboutView.DesiredSize.Height + chromeH);
+            if (wantW < keptDipW) wantW = keptDipW;
+            dpiAdjusting = true;
+            Width = wantW;
+            Height = wantH;
+            keptDipW = wantW;
+            keptDipH = wantH;
+            dpiAdjusting = false;
+        }
+
+        readonly AboutView aboutView;
+        readonly AboutViewModel aboutVm;
         double keptDipW;
         double keptDipH;
         bool dpiAdjusting;

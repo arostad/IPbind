@@ -662,6 +662,8 @@ try {
     Check ($aboutWin -ne $null) 'About window opened'
     ShotWindow $aboutWin 'real-about.png'
     if ($dpiPair -ne $null) { Test-WindowCrossDpi 'About' $aboutWin $dpiPair[0] $dpiPair[1] 'about' $false }
+    $aboutBeforeStatus = $null
+    if ($aboutWin -ne $null) { $aboutBeforeStatus = Get-WinMetrics ([IntPtr]$aboutWin.Current.NativeWindowHandle) }
     $siteLink = FindById $aboutWin 'About.SiteLink' 3
     $ghLink   = FindById $aboutWin 'About.GitHubLink' 3
     $authLink = FindById $aboutWin 'About.AuthorLink' 3
@@ -680,6 +682,24 @@ try {
         Start-Sleep -Milliseconds 250
     }
     Check (-not [string]::IsNullOrWhiteSpace($stText) -and -not ($stText -like 'You are running*')) "C1: About Check for updates ran real UpdateChecker.Check (status='$stText')"
+    if ($dpiPair -ne $null -and $aboutBeforeStatus -ne $null) {
+        $aboutAfterStatus = Get-WinMetrics ([IntPtr]$aboutWin.Current.NativeWindowHandle)
+        $stEl2 = FindById $aboutWin 'About.StatusText' 2
+        $stOff = $true
+        $stBottom = 0
+        $winBottom = 0
+        if ($stEl2 -ne $null) {
+            $stOff = $stEl2.Current.IsOffscreen
+            $sr = $stEl2.Current.BoundingRectangle
+            $stBottom = $sr.Bottom
+        }
+        $wr = $aboutWin.Current.BoundingRectangle
+        $winBottom = $wr.Bottom
+        $grew = ($aboutAfterStatus.DipH -gt ($aboutBeforeStatus.DipH + 4))
+        $inside = (-not $stOff) -and ($stEl2 -ne $null) -and ($stBottom -le ($winBottom + 1))
+        Log ("About status after DPI: beforeDipH=" + $aboutBeforeStatus.DipH + " afterDipH=" + $aboutAfterStatus.DipH + " statusOffscreen=" + $stOff + " statusBottom=" + $stBottom + " winBottom=" + $winBottom)
+        Check ($grew -and $inside) ("About grows for the status line after a DPI move and does not clip it (beforeDipH=" + $aboutBeforeStatus.DipH + " afterDipH=" + $aboutAfterStatus.DipH + " offscreen=" + $stOff + ")")
+    }
     $chkLaunch = FindById $aboutWin 'About.LaunchUpdateCheck' 5
     Check ($chkLaunch -ne $null -and $chkLaunch.Current.Name -eq 'Check for updates at launch (recommended)') "H2: About checkbox label matches standard ($($chkLaunch.Current.Name))"
     $preState = $chkLaunch.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
