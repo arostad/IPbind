@@ -6651,6 +6651,17 @@ namespace IPbind
 
     static class AutoHideScrollBars
     {
+        // Test seam (UiShot scrollhide): when set, the hover checks read this screen
+        // point instead of the real cursor, so tests never move the mouse.
+        internal static Point? TestCursorOverride = null;
+
+        internal static Point CursorScreenPoint()
+        {
+            Point? t = TestCursorOverride;
+            if (t.HasValue) return t.Value;
+            return Cursor.Position;
+        }
+
         public static readonly TimeSpan CheckEvery = TimeSpan.FromMilliseconds(250);
         static readonly List<IAutoHideArea> areas = new List<IAutoHideArea>();
         static System.Windows.Forms.Timer timer;
@@ -6691,7 +6702,7 @@ namespace IPbind
         {
             DateTime now = DateTime.Now;
             Point cursor;
-            try { cursor = Cursor.Position; }
+            try { cursor = CursorScreenPoint(); }
             catch { return; }
             for (int i = 0; i < areas.Count; i++)
             {
@@ -6745,7 +6756,7 @@ namespace IPbind
             {
                 if (m.Msg != WM_MOUSEWHEEL) return false;
                 Point cursor;
-                try { cursor = Cursor.Position; }
+                try { cursor = CursorScreenPoint(); }
                 catch { return false; }
                 for (int i = 0; i < areas.Count; i++)
                 {
@@ -7152,7 +7163,7 @@ namespace IPbind
                 Rectangle thumb = ThumbRect();
                 if (thumb.IsEmpty) return;
                 Color fill = ThumbColor(false);
-                if (dragging || (box.State.PointerOver && thumb.Contains(PointToClient(Cursor.Position))))
+                if (dragging || (box.State.PointerOver && thumb.Contains(PointToClient(AutoHideScrollBars.CursorScreenPoint()))))
                     fill = ThumbColor(true);
                 using (SolidBrush br = new SolidBrush(fill))
                 using (GraphicsPath path = Rounded(thumb, Math.Max(2, thumb.Width / 2)))

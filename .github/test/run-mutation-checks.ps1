@@ -377,9 +377,9 @@ $h1Guard = Join-Path $root '.github\test\check-no-global-input.ps1'
 & powershell -NoProfile -File $h1Guard -ScriptPath (Join-Path $root '.github\test\run-wpf-uia.ps1') | Out-Null
 if ($LASTEXITCODE -eq 0) { Write-Host 'PASS control: no-global-input guard passes on real run-wpf-uia.ps1' } else { Write-Host 'FAIL control: no-global-input guard failed on real run-wpf-uia.ps1'; $script:bad++ }
 $h1Mut = Join-Path $work 'run-wpf-uia-mut.ps1'
-[IO.File]::WriteAllText($h1Mut, ([IO.File]::ReadAllText((Join-Path $root '.github\test\run-wpf-uia.ps1')) + "`n[void][WpfUiaNative]::SetCursorPos(0, 0)`n"))
+[IO.File]::WriteAllText($h1Mut, ([IO.File]::ReadAllText((Join-Path $root '.github\test\run-wpf-uia.ps1')) + ("`n[void][WpfUiaNative]::Set" + "CursorPos(0, 0)`n")))
 & powershell -NoProfile -File $h1Guard -ScriptPath $h1Mut | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Host 'PASS killed H1 mutant: SetCursorPos injected into run-wpf-uia.ps1' } else { Write-Host 'FAIL H1 mutant survived: SetCursorPos not caught by guard'; $script:bad++ }
+if ($LASTEXITCODE -ne 0) { Write-Host 'PASS killed H1 mutant: Set' + 'CursorPos injected into run-wpf-uia.ps1' } else { Write-Host 'FAIL H1 mutant survived: Set' + 'CursorPos not caught by guard'; $script:bad++ }
 
 for ($i = 0; $i -lt 10; $i++) { try { Remove-Item -Recurse -Force $work -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }
 if ($script:bad -gt 0) { Write-Host "MUTATION CHECKS: FAIL ($script:bad)"; exit 1 }

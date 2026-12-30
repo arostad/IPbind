@@ -52,6 +52,7 @@ namespace IPbindTest
             TestAboutDeferredPrivacyPrompt();
             TestHeadlessEngineBridge();
             TestPart1AuditFixes();
+            TestDeltaAuditFixes();
             TestVisualTreeLayoutAudit();
 
             if (!string.IsNullOrEmpty(snapDir))
@@ -331,6 +332,48 @@ namespace IPbindTest
             Assert(ips != null, "Headless WpfLoadIpList returns text");
             BannerState banner = engine.WpfGetBannerState("");
             Assert(banner != null && banner.Kind == BannerKind.Green, "Headless WpfGetBannerState('') returns Green");
+        }
+
+
+        // Delta audit (gilfoyle, 2d4dbbe): D1 adapter-missing dismissal file, D3 Beta title.
+        static void TestDeltaAuditFixes()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "wpf-d1-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                RealSettingsAppService svc = new RealSettingsAppService(dir);
+                string legacy = System.IO.Path.Combine(dir, "adapter-popup-off.txt");
+                string wrong = System.IO.Path.Combine(dir, "adapter-missing-dismissed.txt");
+
+                Assert(!svc.IsAdapterMissingNoticeDismissed(), "D1: fresh settings: missing-adapter notice not dismissed");
+
+                // Direction 1: a 2.3.166b-style dismissal (adapter-popup-off.txt) is honored by WPF.
+                File.WriteAllText(legacy, "Adapter-missing popup turned off in v2.3.166b\r\n");
+                Assert(svc.IsAdapterMissingNoticeDismissed(), "D1: existing adapter-popup-off.txt (2.3.166b dismissal) suppresses the WPF notice");
+                File.Delete(legacy);
+
+                // WPF dismissal writes the same file the engine and Reset use.
+                svc.DismissAdapterMissingNotice();
+                Assert(File.Exists(legacy), "D1: WPF dismissal writes adapter-popup-off.txt");
+                Assert(!File.Exists(wrong), "D1: WPF dismissal does not write adapter-missing-dismissed.txt");
+                Assert(svc.IsAdapterMissingNoticeDismissed(), "D1: WPF dismissal is read back");
+
+                // Direction 2: Reset dismissed warning popups clears a WPF dismissal.
+                Assert(svc.AnyDismissedPopups(), "D1: Reset is enabled when only the WPF missing-adapter notice was dismissed");
+                int cleared = svc.ResetDismissedPopups();
+                Assert(cleared == 1, "D1: Reset clears the WPF dismissal (cleared=" + cleared + ")");
+                Assert(!svc.IsAdapterMissingNoticeDismissed() && !File.Exists(legacy), "D1: after Reset the WPF missing-adapter notice is no longer dismissed");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+
+            MainWindowViewModel titleVm = new MainWindowViewModel(new FakeNetworkService(true), () => "12:00:00");
+            string wantTitle = BuildInfo.AppName + " v" + BuildInfo.DisplayVersion;
+            Assert(titleVm.WindowTitle == wantTitle, "D3: main window title is '" + wantTitle + "' (got '" + titleVm.WindowTitle + "')");
+            Assert(!BuildInfo.IsBeta || titleVm.WindowTitle.StartsWith("IPbind Beta v", StringComparison.Ordinal), "D3: Beta main window title starts with 'IPbind Beta v'");
         }
 
         static void TestPart1AuditFixes()

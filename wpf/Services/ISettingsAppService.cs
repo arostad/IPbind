@@ -274,7 +274,7 @@ namespace IPbind.Wpf.Services
 
         public bool IsAdapterMissingNoticeDismissed()
         {
-            try { return SettingsStore.Exists(Path.Combine(appDir, "adapter-missing-dismissed.txt")); }
+            try { return SettingsStore.Exists(Path.Combine(appDir, "adapter-popup-off.txt")); }
             catch { return false; }
         }
 
@@ -284,7 +284,7 @@ namespace IPbind.Wpf.Services
             {
                 SettingsStore.EnsureDirectory(appDir);
                 SettingsStore.WriteAllText(
-                    Path.Combine(appDir, "adapter-missing-dismissed.txt"),
+                    Path.Combine(appDir, "adapter-popup-off.txt"),
                     "Adapter-missing popup dismissed in v" + BuildInfo.DisplayVersion + "\r\n");
             }
             catch { }

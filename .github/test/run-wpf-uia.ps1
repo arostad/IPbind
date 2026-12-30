@@ -174,6 +174,9 @@ public static class WpfUiaNative {
 '@
 [WpfUiaNative]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
 
+# D2: CI passes a relative -OutDir (.\wpf-uia-out). The Save dialog resolves a relative
+# file name against its own folder, not this script's location, so make OutDir absolute first.
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $logPath = Join-Path $OutDir 'uia-log.txt'
 $donePath = Join-Path $OutDir 'uia.done'
@@ -451,7 +454,7 @@ try {
     }
 
     # 1. Main window + adapter list populated (with real formatted names)
-    $main = FindProcWindow $proc.Id 'IPbind v*' 15
+    $main = FindProcWindow $proc.Id 'IPbind* v*' 15
     Check ($main -ne $null) 'Main window loaded'
     if ($main -eq $null) { throw 'Main window did not appear' }
     if ($dpiPair -ne $null) {
@@ -479,7 +482,17 @@ try {
     Start-Sleep -Milliseconds 250
     $items = $combo.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
     $names = @(); foreach ($it in $items) { $names += $it.Current.Name }
-    Check ($items.Count -ge 1 -and -not ($names -contains 'IPbind.Adapter')) "Adapter list populated ($($items.Count) item(s): $($names -join '; '))"
+    # D2: the list must equal the wired (non-virtual Ethernet) adapters Windows reports,
+    # the same filter as MainForm.LoadAdapters. A runner with no wired NIC correctly lists none.
+    $virtualRe = 'virtual|hyper-?v|vmware|vbox|virtualbox|tap-|tunnel|vpn|loopback|wan miniport|bluetooth|pseudo|wi-?fi|wireless|cellular|wwan'
+    $allNics = @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.NetworkInterfaceType -ne 'Loopback' })
+    $wiredNics = @($allNics | Where-Object {
+        ($_.NetworkInterfaceType -in @('Ethernet','GigabitEthernet','FastEthernetT','FastEthernetFx')) -and ($_.Description -notmatch $virtualRe)
+    })
+    Log ("Windows adapters: " + (($allNics | ForEach-Object { "$($_.Name) [$($_.NetworkInterfaceType)] $($_.Description) ($($_.OperationalStatus))" }) -join '; '))
+    $shown = @($names | Where-Object { $_ -and $_ -ne 'IPbind.Adapter' })
+    $missingWired = @($wiredNics | Where-Object { $n = $_.Name; -not ($shown | Where-Object { $_ -like "$n*" }) })
+    Check ($missingWired.Count -eq 0 -and $shown.Count -eq $wiredNics.Count -and -not ($names -contains 'IPbind.Adapter')) "Adapter list matches Windows wired adapters ($($shown.Count) shown, $($wiredNics.Count) wired): $($names -join '; ')"
     $exp.Collapse()
     Start-Sleep -Milliseconds 150
 
@@ -686,7 +699,7 @@ try {
             InvokeEl (FindById $missNotice 'Popup.Notice.OkButton' 5)
             Start-Sleep -Milliseconds 300
         }
-        $missMain = FindProcWindow $missProc.Id 'IPbind v*' 10
+        $missMain = FindProcWindow $missProc.Id 'IPbind* v*' 10
         if ($missMain -ne $null) {
             $mApply = FindById $missMain 'Main.ApplyButton' 3
             Check ($mApply -ne $null -and -not $mApply.Current.IsEnabled) 'H3: Apply button is disabled when remembered adapter is missing'

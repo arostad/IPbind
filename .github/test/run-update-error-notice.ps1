@@ -74,7 +74,11 @@ function ClickOk($win) {
   foreach ($b in $win.FindAll($TS::Descendants, $True_)) {
     # WinForms buttons here show up as panes, so match the BUTTON window class too.
     if ($b.Current.Name -eq 'OK' -and ($b.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -or $b.Current.ClassName -like 'WindowsForms10.BUTTON*')) {
-      [UenW]::PostMessage([IntPtr]$b.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; return $true
+      # WPF buttons have no HWND, so BM_CLICK cannot reach them; use the UIA Invoke pattern first.
+      $inv = $null
+      if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$inv)) { $inv.Invoke(); return $true }
+      $hwnd = [IntPtr]$b.Current.NativeWindowHandle
+      if ($hwnd -ne [IntPtr]::Zero) { [UenW]::PostMessage($hwnd, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; return $true }
     }
   }
   return $false
@@ -95,6 +99,16 @@ $errFile = Join-Path $work 'update-error.txt'
 $details = 'The installer exited with code 5.'
 Set-Content -LiteralPath $errFile -Value ("Update failed: " + $details) -NoNewline
 L "exe $src ($pv) copied to $exe; planted $errFile"
+# D2: a copy under scratch is a portable copy (no unins000.exe beside it), so its
+# settings live in <exename>.settings.ini beside the exe, not in %APPDATA%.
+# Seed the reminder dismissal there, the same way the suite seeds AppData for an
+# installed copy, so the Return-to-DHCP reminder does not come before the notice.
+$portableIni = Join-Path $work ([IO.Path]::GetFileNameWithoutExtension($exe) + '.settings.ini')
+$installedCopy = Test-Path (Join-Path $work 'unins000.exe')
+if (-not $installedCopy) {
+  Set-Content -LiteralPath $portableIni -Value "; IPbind portable settings`r`n[dhcp-reminder-dismissed.txt]`r`ntest`r`n[update-check.txt]`r`nmanual`r`n"
+  L "portable copy: seeded $portableIni with dhcp-reminder-dismissed.txt"
+}
 $settings = Join-Path $env:APPDATA $app
 if (-not (Test-Path (Join-Path $settings 'dhcp-reminder-dismissed.txt'))) { L "FAIL: setup: $settings\dhcp-reminder-dismissed.txt is missing (the reminder would come first)"; exit 2 }
 try {

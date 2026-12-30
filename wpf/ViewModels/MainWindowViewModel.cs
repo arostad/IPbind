@@ -72,7 +72,7 @@ namespace IPbind.Wpf.ViewModels
 
         public string WindowTitle
         {
-            get { return "IPbind v" + BuildInfo.DisplayVersion; }
+            get { return BuildInfo.AppName + " v" + BuildInfo.DisplayVersion; }
         }
 
         public BannerKind BannerKind

@@ -136,6 +136,10 @@ jobs:
           $d = Join-Path $env:APPDATA 'IPbind Beta'
           New-Item -ItemType Directory -Force $d | Out-Null
           Set-Content (Join-Path $d 'dhcp-reminder-dismissed.txt') 'test'
+          # D2: uishot.exe runs from the checkout, so it is a portable copy and reads
+          # uishot.settings.ini beside itself, not %APPDATA%. Seed the reminder dismissal there
+          # too, otherwise the Return-to-DHCP reminder blocks the main/scrollhide/flicker shots.
+          Set-Content -LiteralPath (Join-Path $PWD 'uishot.settings.ini') -Value "; IPbind portable settings`r`n[dhcp-reminder-dismissed.txt]`r`ntest`r`n[update-check.txt]`r`nmanual`r`n"
           # 2.3.155: was 'auto', which made every MainForm shot ping the Worker.
           Set-Content (Join-Path $d 'update-check.txt') 'manual'
           $p = Join-Path $env:APPDATA 'IPbind'
