@@ -20,12 +20,22 @@ namespace IPbind.Wpf.Services
     /// </summary>
     public static class HelpTopicRegistry
     {
+        public const string WhatTopicId = "what";
         public const string CidrTopicId = "cidr";
 
         public static IList<HelpTopic> CreateAll()
         {
             return new List<HelpTopic>
             {
+                new HelpTopic
+                {
+                    Id = WhatTopicId,
+                    NavTitle = "What is this app actually doing?",
+                    Title = "What is this app actually doing?",
+                    Subtitle = "The addresses in the list are given to your laptop, so it can reach equipment on those networks.",
+                    SuggestedPdfName = "IPbind-What-This-App-Does.pdf",
+                    BuildPdfBytes = BuildWhatPdfBytes
+                },
                 new HelpTopic
                 {
                     Id = CidrTopicId,
@@ -36,6 +46,25 @@ namespace IPbind.Wpf.Services
                     BuildPdfBytes = BuildCidrPdfBytes
                 }
             };
+        }
+
+
+        public static byte[] BuildWhatPdfBytes()
+        {
+            SimplePdfWriter pdf = new SimplePdfWriter();
+            pdf.AddTitle("What is this app actually doing?", "IPbind Help Guide");
+            pdf.AddParagraph("The addresses in the list are given to YOUR laptop, not to the equipment.");
+            pdf.AddParagraph("Your equipment is at 192.168.1.10. The list entry 192.168.1.98/24 gives YOUR laptop the address 192.168.1.98, so it's in the same range and can talk to 192.168.1.10. The .98 is your laptop's address, not the equipment's.");
+            pdf.AddParagraph("Several entries exist because different equipment lives in different ranges, so the laptop gets one address in each range at once.");
+            pdf.AddParagraph("Think of each subnet as a street. Devices talk directly only to neighbors on the same street. Equipment often lives on streets your laptop isn't on, so IPbind gives your laptop a house on each of those streets: the addresses in the list. Return to DHCP moves the laptop back to its normal home.");
+            pdf.AddHeading("What Apply Static IPs does");
+            pdf.AddParagraph("Apply Static IPs adds every address in the list to the network adapter you selected, using Windows netsh. With Keep DHCP on, the default on Windows 10 version 1703 and later, those addresses sit alongside the address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace the adapter's DHCP address.");
+            pdf.AddParagraph("By default IPbind adds no default route, so internet traffic does not head toward the equipment network. If Gateway support is on, the gateway is added with route metric 9999, so it does not beat the laptop's normal internet route. DNS is adapter-wide: DNS servers entered in Settings apply to the whole selected adapter, including in Keep DHCP mode, until Return to DHCP.");
+            pdf.AddHeading("What Return to DHCP does");
+            pdf.AddParagraph("Return to DHCP removes the addresses IPbind added and puts the adapter back on DHCP, including DNS if IPbind changed it. Those addresses stay on the adapter until then, even after IPbind is closed. Return to DHCP before joining a live network, so the laptop does not carry bench addresses onto that network.");
+            pdf.AddHeading("What IPbind does not do");
+            pdf.AddParagraph("IPbind does not upload the address list or adapter choices. The only internet traffic is the update check, which asks for the latest version number. IPbind does not install a background service.");
+            return pdf.BuildBytes();
         }
 
         public static byte[] BuildCidrPdfBytes()
@@ -58,8 +87,8 @@ namespace IPbind.Wpf.Services
             pdf.AddTable(
                 new string[] { "Type", "CIDR", "Address Range", "Notes" },
                 privRows,
-                new double[] { 110, 90, 155, 161 },
-                false);
+                new double[] { 97, 72, 136, 211 },
+                new bool[] { false, false, false, false });
 
             pdf.AddHeading("Last-Octet Binary Reference (/24 to /32)");
             List<string[]> binRows = new List<string[]>();
@@ -77,8 +106,8 @@ namespace IPbind.Wpf.Services
             pdf.AddTable(
                 new string[] { "Prefix", "Last Octet", "Binary (8 bits)", "Addresses", "Wildcard" },
                 binRows,
-                new double[] { 70, 90, 130, 110, 116 },
-                true);
+                new double[] { 60, 90, 126, 120, 120 },
+                new bool[] { false, true, false, true, true });
 
             pdf.AddHeading("Gateway and DNS support");
             pdf.AddParagraph(
@@ -98,11 +127,20 @@ namespace IPbind.Wpf.Services
                     r.WildcardMask
                 });
             }
-            pdf.AddTable(
-                new string[] { "Prefix", "Subnet Mask", "Number of Addresses", "Wildcard" },
-                cidrRows,
-                new double[] { 70, 148, 150, 148 },
-                true);
+            List<string[]> leftRows = new List<string[]>();
+            List<string[]> rightRows = new List<string[]>();
+            for (int i = 0; i < cidrRows.Count; i++)
+            {
+                if (i <= 16) leftRows.Add(cidrRows[i]);
+                else rightRows.Add(cidrRows[i]);
+            }
+            pdf.AddTablePair(
+                new string[] { "Prefix", "Subnet Mask", "Addresses", "Wildcard" },
+                leftRows,
+                rightRows,
+                new double[] { 32, 76, 70, 78 },
+                new bool[] { false, false, true, true },
+                4);
 
             return pdf.BuildBytes();
         }

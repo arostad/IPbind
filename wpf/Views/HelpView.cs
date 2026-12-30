@@ -15,6 +15,10 @@ namespace IPbind.Wpf.Views
     public sealed class HelpView : UserControl
     {
         readonly HelpViewModel vm;
+        readonly List<Border> topicNav = new List<Border>();
+        TextBlock topicTitle;
+        TextBlock topicSub;
+        ScrollViewer scroller;
 
         public event Action CloseRequested;
 
@@ -123,20 +127,27 @@ namespace IPbind.Wpf.Views
                     CornerRadius = new CornerRadius(4),
                     Padding = new Thickness(10, 8, 10, 8),
                     Margin = new Thickness(0, 0, 0, 4),
-                    SnapsToDevicePixels = true
+                    SnapsToDevicePixels = true,
+                    Cursor = System.Windows.Input.Cursors.Hand
                 };
-                item.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
                 TextBlock lbl = new TextBlock
                 {
                     Text = string.IsNullOrEmpty(t.NavTitle) ? t.Title : t.NavTitle,
                     FontSize = 13,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = Brushes.White,
                     TextWrapping = TextWrapping.Wrap
                 };
                 item.Child = lbl;
+                item.Tag = t;
+                AutomationProperties.SetAutomationId(item, "Help.Topic." + t.Id);
+                item.MouseLeftButtonUp += delegate
+                {
+                    vm.SelectedTopic = t;
+                };
                 topicButtons.Children.Add(item);
+                topicNav.Add(item);
             }
+            StyleTopicNav();
             sideDock.Children.Add(topicButtons);
             sidebar.Child = sideDock;
             Grid.SetColumn(sidebar, 0);
@@ -171,7 +182,7 @@ namespace IPbind.Wpf.Views
             barRow.Children.Add(exportBtn);
 
             StackPanel titleStack = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
-            TextBlock topicTitle = new TextBlock
+            topicTitle = new TextBlock
             {
                 Text = vm.SelectedTopic != null ? vm.SelectedTopic.Title : "Help",
                 FontSize = 17,
@@ -180,7 +191,7 @@ namespace IPbind.Wpf.Views
             topicTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             AutomationProperties.SetAutomationId(topicTitle, AutomationIds.HelpTopicTitle);
 
-            TextBlock topicSub = new TextBlock
+            topicSub = new TextBlock
             {
                 Text = vm.SelectedTopic != null ? vm.SelectedTopic.Subtitle : "",
                 FontSize = 12,
@@ -197,13 +208,17 @@ namespace IPbind.Wpf.Views
             contentDock.Children.Add(topBar);
 
             // Scrollable CIDR topic body
-            ScrollViewer scroller = new ScrollViewer
+            scroller = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
             AutomationProperties.SetAutomationId(scroller, AutomationIds.HelpContentScroll);
-            scroller.Content = BuildCidrContent();
+            scroller.Content = BuildSelectedContent();
+            vm.PropertyChanged += delegate(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == "SelectedTopic") ShowSelectedTopic();
+            };
             contentDock.Children.Add(scroller);
 
             Grid.SetColumn(contentDock, 1);
@@ -211,6 +226,136 @@ namespace IPbind.Wpf.Views
 
             root.Children.Add(split);
             return root;
+        }
+
+
+        UIElement BuildSelectedContent()
+        {
+            if (vm.SelectedTopic != null && vm.SelectedTopic.Id == HelpTopicRegistry.WhatTopicId)
+                return BuildWhatContent();
+            return BuildCidrContent();
+        }
+
+        void ShowSelectedTopic()
+        {
+            if (topicTitle != null)
+                topicTitle.Text = vm.SelectedTopic != null ? vm.SelectedTopic.Title : "Help";
+            if (topicSub != null)
+                topicSub.Text = vm.SelectedTopic != null ? vm.SelectedTopic.Subtitle : "";
+            if (scroller != null)
+            {
+                scroller.Content = BuildSelectedContent();
+                scroller.ScrollToTop();
+            }
+            StyleTopicNav();
+        }
+
+        void StyleTopicNav()
+        {
+            foreach (Border item in topicNav)
+            {
+                HelpTopic t = item.Tag as HelpTopic;
+                bool on = vm.SelectedTopic != null && t != null && t.Id == vm.SelectedTopic.Id;
+                TextBlock lbl = item.Child as TextBlock;
+                if (on)
+                {
+                    item.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+                    if (lbl != null) lbl.Foreground = Brushes.White;
+                }
+                else
+                {
+                    item.Background = Brushes.Transparent;
+                    if (lbl != null) lbl.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+                }
+            }
+        }
+
+        UIElement BuildWhatContent()
+        {
+            StackPanel body = new StackPanel { Margin = new Thickness(20, 16, 20, 20) };
+            AutomationProperties.SetAutomationId(body, "Help.WhatSection");
+
+            Border callout = new Border
+            {
+                BorderThickness = new Thickness(3, 0, 0, 0),
+                Padding = new Thickness(14, 12, 14, 12),
+                Margin = new Thickness(0, 0, 0, 12),
+                SnapsToDevicePixels = true
+            };
+            callout.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+            callout.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            StackPanel call = new StackPanel();
+            TextBlock head = new TextBlock
+            {
+                Text = "The addresses in the list are given to YOUR laptop, not to the equipment.",
+                FontSize = 16,
+                FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            head.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            call.Children.Add(head);
+            call.Children.Add(MakeParagraph(
+                "Your equipment is at 192.168.1.10. The list entry 192.168.1.98/24 gives YOUR laptop the address 192.168.1.98, so it's in the same range and can talk to 192.168.1.10. The .98 is your laptop's address, not the equipment's."));
+            call.Children.Add(MakeParagraph(
+                "Several entries exist because different equipment lives in different ranges, so the laptop gets one address in each range at once."));
+            callout.Child = call;
+            body.Children.Add(callout);
+
+            Border fig = MakeCard();
+            fig.Margin = new Thickness(0, 0, 0, 12);
+            StackPanel figStack = new StackPanel();
+            figStack.Children.Add(new HelpNetworkDiagram());
+            TextBlock caption = new TextBlock
+            {
+                Text = "Each line gives your laptop an address in that equipment's range.",
+                FontSize = 12,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            caption.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+            figStack.Children.Add(caption);
+            fig.Child = figStack;
+            body.Children.Add(fig);
+
+            Border streets = MakeCard();
+            streets.Margin = new Thickness(0, 0, 0, 12);
+            StackPanel st = new StackPanel();
+            st.Children.Add(MakeHeading("Same street, same range"));
+            st.Children.Add(MakeParagraph(
+                "Think of each subnet as a street. Devices talk directly only to neighbors on the same street. Equipment often lives on streets your laptop isn't on, so IPbind gives your laptop a house on each of those streets: the addresses in the list. Return to DHCP moves the laptop back to its normal home."));
+            streets.Child = st;
+            body.Children.Add(streets);
+
+            Border apply = MakeCard();
+            apply.Margin = new Thickness(0, 0, 0, 12);
+            StackPanel ap = new StackPanel();
+            ap.Children.Add(MakeHeading("What Apply Static IPs does"));
+            ap.Children.Add(MakeParagraph(
+                "Apply Static IPs adds every address in the list to the network adapter you selected, using Windows netsh. With Keep DHCP on, the default on Windows 10 version 1703 and later, those addresses sit alongside the address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace the adapter's DHCP address."));
+            ap.Children.Add(MakeParagraph(
+                "By default IPbind adds no default route, so internet traffic does not head toward the equipment network. If Gateway support is on, the gateway is added with route metric 9999, so it does not beat the laptop's normal internet route. DNS is adapter-wide: DNS servers entered in Settings apply to the whole selected adapter, including in Keep DHCP mode, until Return to DHCP."));
+            apply.Child = ap;
+            body.Children.Add(apply);
+
+            Border ret = MakeCard();
+            ret.Margin = new Thickness(0, 0, 0, 12);
+            StackPanel rp = new StackPanel();
+            rp.Children.Add(MakeHeading("What Return to DHCP does"));
+            rp.Children.Add(MakeParagraph(
+                "Return to DHCP removes the addresses IPbind added and puts the adapter back on DHCP, including DNS if IPbind changed it. Those addresses stay on the adapter until then, even after IPbind is closed. Return to DHCP before joining a live network, so the laptop does not carry bench addresses onto that network."));
+            ret.Child = rp;
+            body.Children.Add(ret);
+
+            Border not = MakeCard();
+            StackPanel np = new StackPanel();
+            np.Children.Add(MakeHeading("What IPbind does not do"));
+            np.Children.Add(MakeParagraph(
+                "IPbind does not upload the address list or adapter choices. The only internet traffic is the update check, which asks for the latest version number. IPbind does not install a background service."));
+            not.Child = np;
+            body.Children.Add(not);
+            return body;
         }
 
         UIElement BuildCidrContent()

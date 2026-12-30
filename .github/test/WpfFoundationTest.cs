@@ -67,6 +67,7 @@ namespace IPbindTest
             TestStage9ProdGaps();
             TestStage10ButtonsAndGold();
             TestStage10BetaIconGold();
+            TestHelpWhatSection();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -172,6 +173,76 @@ namespace IPbindTest
             IList<LastOctetBinaryRow> bin = CidrReference.BuildLastOctetBinaryTable();
             Assert(bin.Count == 9 && bin[0].Prefix == 24 && bin[0].BinaryMask == "00000000" && bin[8].Prefix == 32 && bin[8].BinaryMask == "11111111" && bin[8].DecimalMask == 255,
                 "Last-octet binary table /24 to /32 exact");
+        }
+
+
+        static void TestHelpWhatSection()
+        {
+            IList<HelpTopic> topics = HelpTopicRegistry.CreateAll();
+            Assert(topics.Count >= 2 && topics[0].Id == HelpTopicRegistry.WhatTopicId,
+                "What is this app actually doing? is the first Help topic");
+            Assert(topics[0].NavTitle == "What is this app actually doing?",
+                "First Help topic nav title is What is this app actually doing?");
+
+            string main = ReadRepoFile("wpf/Views/MainWindow.cs");
+            Assert(main.Contains("HelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.WhatTopicId);"),
+                "Footer Help opens the What is this app actually doing? topic");
+            Assert(main.Contains("OpenHelp(HelpTopicRegistry.CidrTopicId)"),
+                "CIDR link still opens the CIDR topic");
+
+            AppTheme[] themes = new AppTheme[] { AppTheme.Dark, AppTheme.Light };
+            int[] dpis = new int[] { 100, 150, 175 };
+            foreach (AppTheme theme in themes)
+            {
+                foreach (int dpi in dpis)
+                {
+                    HelpViewModel hvm = new HelpViewModel(HelpTopicRegistry.WhatTopicId);
+                    HelpView help = new HelpView(hvm);
+                    ThemeManager.ApplyTheme(help.Resources, theme);
+                    LayoutControl(help, 980, 644);
+                    HashSet<string> ids = CollectIds(help);
+                    string tag = theme + "@" + dpi + "%";
+                    Assert(ids.Contains("Help.WhatSection"), "What section present " + tag);
+                    Assert(ids.Contains("Help.WhatDiagram"), "What diagram AutomationId present " + tag);
+                    Assert(ids.Contains("Help.Topic.what") && ids.Contains("Help.Topic.cidr"),
+                        "Help navigation lists both topics " + tag);
+
+                    FrameworkElement diagram = FindByAutomationId(help, "Help.WhatDiagram");
+                    FrameworkElement section = FindByAutomationId(help, "Help.WhatSection");
+                    Assert(diagram != null && diagram.ActualWidth > 200 && diagram.ActualHeight > 120,
+                        "Diagram has a rendered size " + tag);
+                    if (diagram != null && section != null)
+                    {
+                        Assert(diagram.ActualWidth <= section.ActualWidth + 1.0,
+                            "Diagram fits the section width " + tag + " (" + diagram.ActualWidth.ToString("F1") + " <= " + section.ActualWidth.ToString("F1") + ")");
+                        Point at = diagram.TransformToAncestor(help).Transform(new Point(0, 0));
+                        Assert(at.X >= -0.5 && at.X + diagram.ActualWidth <= help.ActualWidth + 0.5,
+                            "Diagram is not clipped horizontally " + tag);
+                    }
+                    ScrollViewer sv = FindByAutomationId(help, AutomationIds.HelpContentScroll) as ScrollViewer;
+                    if (sv != null)
+                        Assert(sv.ExtentWidth <= sv.ViewportWidth + 1.0,
+                            "What section does not scroll sideways " + tag);
+
+                    TextBlock title = FindByAutomationId(help, AutomationIds.HelpTopicTitle) as TextBlock;
+                    Assert(title != null && title.Text == "What is this app actually doing?",
+                        "What topic is reachable and titled " + tag);
+                }
+            }
+        }
+
+        static FrameworkElement FindByAutomationId(DependencyObject root, string id)
+        {
+            if (root == null) return null;
+            FrameworkElement fe = root as FrameworkElement;
+            if (fe != null && AutomationProperties.GetAutomationId(fe) == id) return fe;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                FrameworkElement hit = FindByAutomationId(VisualTreeHelper.GetChild(root, i), id);
+                if (hit != null) return hit;
+            }
+            return null;
         }
 
         static void TestHelpAndPdfExport(string snapDir)
@@ -1972,6 +2043,14 @@ namespace IPbindTest
             RenderHelp(outDir, "help-cidr-dark-175.png", AppTheme.Dark, 175);
             RenderHelp(outDir, "help-cidr-dark-225.png", AppTheme.Dark, 225);
             RenderHelp(outDir, "help-cidr-light-100.png", AppTheme.Light, 100);
+            RenderHelpTopic(outDir, "help-what-dark-100.png", HelpTopicRegistry.WhatTopicId, AppTheme.Dark, 100);
+            RenderHelpTopic(outDir, "help-what-dark-150.png", HelpTopicRegistry.WhatTopicId, AppTheme.Dark, 150);
+            RenderHelpTopic(outDir, "help-what-dark-175.png", HelpTopicRegistry.WhatTopicId, AppTheme.Dark, 175);
+            RenderHelpTopic(outDir, "help-what-light-100.png", HelpTopicRegistry.WhatTopicId, AppTheme.Light, 100);
+            RenderHelpTopic(outDir, "help-what-light-150.png", HelpTopicRegistry.WhatTopicId, AppTheme.Light, 150);
+            RenderHelpTopic(outDir, "help-what-light-175.png", HelpTopicRegistry.WhatTopicId, AppTheme.Light, 175);
+            RenderFramed(outDir, "help-what-full-dark-100.png", "Help - " + BuildInfo.AppName, new HelpView(new HelpViewModel(HelpTopicRegistry.WhatTopicId)), 980, 1280, AppTheme.Dark, 100, true);
+            RenderFramed(outDir, "help-what-full-light-100.png", "Help - " + BuildInfo.AppName, new HelpView(new HelpViewModel(HelpTopicRegistry.WhatTopicId)), 980, 1280, AppTheme.Light, 100, true);
 
             // 5. Popups (DHCP reminder)
             RenderFramed(outDir, "popup-dhcp-reminder-dark-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Dark, 100, false);
@@ -2002,6 +2081,12 @@ namespace IPbindTest
         {
             AboutViewModel vm = new AboutViewModel(new FakeSettingsAppService(false));
             RenderFramed(outDir, name, "About " + BuildInfo.AppName, new AboutView(vm), AboutWindow.DefaultWidth, AboutWindow.DefaultHeight, theme, dpi, false);
+        }
+
+        static void RenderHelpTopic(string outDir, string name, string topicId, AppTheme theme, int dpi)
+        {
+            HelpViewModel vm = new HelpViewModel(topicId);
+            RenderFramed(outDir, name, "Help - " + BuildInfo.AppName, new HelpView(vm), 980, 680, theme, dpi, true);
         }
 
         static void RenderHelp(string outDir, string name, AppTheme theme, int dpi)
