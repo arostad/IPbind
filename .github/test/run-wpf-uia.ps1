@@ -6,6 +6,10 @@ param(
     [string]$TestAdapter = 'Test-LAN',
     [switch]$SkipTestLan,
     [switch]$CrossDpiOnly,
+    # Test-harness mutant: send the PDF path to the ComboBox wrapper instead of the filename Edit.
+    [switch]$PdfFilenameWrapper,
+    # Test-harness mutant: send the PDF path to the dialog window, not the filename Edit.
+    [switch]$PdfFilenameWrongTarget,
     [string]$DragShotPrefix = 'realdrag-after-'
 )
 
@@ -79,6 +83,63 @@ public static class WpfUiaNative {
         return byId != IntPtr.Zero ? byId : firstEdit;
     }
 
+    [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hWnd);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageGetText(IntPtr h, uint msg, IntPtr w, StringBuilder l);
+
+    public static string ClassOf(IntPtr h) {
+        if (h == IntPtr.Zero) return "";
+        var sb = new System.Text.StringBuilder(128);
+        GetClassName(h, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    public static string GetTextWm(IntPtr h) {
+        if (h == IntPtr.Zero) return "";
+        var sb = new System.Text.StringBuilder(2048);
+        SendMessageGetText(h, 0x000D, (IntPtr)sb.Capacity, sb);
+        return sb.ToString();
+    }
+
+    public static string ParentChain(IntPtr h) {
+        var parts = new List<string>();
+        IntPtr cur = h;
+        for (int i = 0; i < 6 && cur != IntPtr.Zero; i++) {
+            parts.Add(ClassOf(cur) + "#" + GetDlgCtrlID(cur) + "@" + cur.ToInt64());
+            cur = GetParent(cur);
+        }
+        return string.Join(" <- ", parts.ToArray());
+    }
+
+    // Real filename Edit under FileNameControlHost. Never returns a ComboBox/ComboBoxEx wrapper.
+    public static IntPtr FindFilenameEdit(IntPtr host) {
+        IntPtr found = IntPtr.Zero;
+        IntPtr anyEdit = IntPtr.Zero;
+        if (host == IntPtr.Zero) return IntPtr.Zero;
+        if (string.Equals(ClassOf(host), "Edit", StringComparison.OrdinalIgnoreCase)) return host;
+        EnumChildWindows(host, delegate(IntPtr h, IntPtr l) {
+            if (!string.Equals(ClassOf(h), "Edit", StringComparison.OrdinalIgnoreCase)) return true;
+            IntPtr parent = GetParent(h);
+            string pc = ClassOf(parent);
+            bool underCombo = pc.Equals("ComboBox", StringComparison.OrdinalIgnoreCase) || pc.Equals("ComboBoxEx32", StringComparison.OrdinalIgnoreCase);
+            int id = GetDlgCtrlID(h);
+            if (underCombo && (id == 1001 || id == 1148 || found == IntPtr.Zero)) { found = h; if (id == 1001 || id == 1148) return false; }
+            if (anyEdit == IntPtr.Zero) anyEdit = h;
+            return true;
+        }, IntPtr.Zero);
+        return found != IntPtr.Zero ? found : anyEdit;
+    }
+
+    public static IntPtr FindFilenameWrapper(IntPtr host, IntPtr edit) {
+        if (edit != IntPtr.Zero) {
+            IntPtr parent = GetParent(edit);
+            string pc = ClassOf(parent);
+            if (pc.Equals("ComboBox", StringComparison.OrdinalIgnoreCase) || pc.Equals("ComboBoxEx32", StringComparison.OrdinalIgnoreCase)) return parent;
+        }
+        if (host != IntPtr.Zero && !string.Equals(ClassOf(host), "Edit", StringComparison.OrdinalIgnoreCase)) return host;
+        return IntPtr.Zero;
+    }
+
     public static string DescribeChildren(IntPtr hDlg) {
         var list = new List<string>();
         EnumChildWindows(hDlg, delegate(IntPtr h, IntPtr l) {
@@ -87,7 +148,7 @@ public static class WpfUiaNative {
             var txt = new System.Text.StringBuilder(512);
             GetWindowText(h, txt, txt.Capacity);
             int id = GetDlgCtrlID(h);
-            list.Add(cls.ToString() + "#" + id + "='" + txt.ToString() + "'");
+            list.Add(cls.ToString() + "#" + id + "@" + h.ToInt64() + " parent=" + GetParent(h).ToInt64() + "='" + txt.ToString() + "'");
             return true;
         }, IntPtr.Zero);
         return string.Join(" | ", list.ToArray());
@@ -655,6 +716,7 @@ try {
     ShotWindow $helpWin 'real-help-cidr.png'
     if ($dpiPair -ne $null) { Test-WindowCrossDpi 'Help' $helpWin $dpiPair[0] $dpiPair[1] 'help' $false }
 
+    $pdfTestStart = Get-Date
     $pdfTarget = Join-Path $OutDir 'uia-cidr.pdf'
     if (Test-Path $pdfTarget) { Remove-Item $pdfTarget -Force }
     InvokeEl (FindById $helpWin 'Help.ExportPdfButton' 5)
@@ -663,84 +725,86 @@ try {
     if ($saveDlg -ne $null) {
         $hSaveDlg = [IntPtr]$saveDlg.Current.NativeWindowHandle
         Start-Sleep -Milliseconds 500
-        $hEdit = [WpfUiaNative]::FindSaveDialogEdit($hSaveDlg)
         $hSaveOk = [WpfUiaNative]::GetDlgItem($hSaveDlg, 1)
+        $hHost = [IntPtr]::Zero
+        $fnHost = $null
         try {
             $fnHost = $saveDlg.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, 'FileNameControlHost')))
-            if ($fnHost -ne $null) {
-                $hostHwnd = [IntPtr]$fnHost.Current.NativeWindowHandle
-                if ($hostHwnd -ne [IntPtr]::Zero) {
-                    $hosted = [WpfUiaNative]::FindSaveDialogEdit($hostHwnd)
-                    if ($hosted -ne [IntPtr]::Zero) {
-                        Log ("Export PDF filename edit from FileNameControlHost hwnd=" + $hosted.ToInt64() + " previous=" + $hEdit.ToInt64())
-                        $hEdit = $hosted
+            if ($fnHost -ne $null) { $hHost = [IntPtr]$fnHost.Current.NativeWindowHandle }
+        } catch { Log ("Export PDF filename host lookup failed: " + $_.Exception.Message) }
+        $hEdit = [WpfUiaNative]::FindFilenameEdit($hHost)
+        $hWrapper = [WpfUiaNative]::FindFilenameWrapper($hHost, $hEdit)
+        Log ("Export PDF FileNameControlHost hwnd=" + $hHost.ToInt64() + " class=" + [WpfUiaNative]::ClassOf($hHost) + " chain=" + [WpfUiaNative]::ParentChain($hHost))
+        Log ("Export PDF filename Edit hwnd=" + $hEdit.ToInt64() + " class=" + [WpfUiaNative]::ClassOf($hEdit) + " chain=" + [WpfUiaNative]::ParentChain($hEdit))
+        Log ("Export PDF filename wrapper hwnd=" + $hWrapper.ToInt64() + " class=" + [WpfUiaNative]::ClassOf($hWrapper))
+        Log ("Export PDF dialog children before edit: " + [WpfUiaNative]::DescribeChildren($hSaveDlg))
+        Log ("Export PDF target=" + $pdfTarget + " existsDir=" + (Test-Path $OutDir) + " targetExists=" + (Test-Path $pdfTarget))
+        $editClassOk = ($hEdit -ne [IntPtr]::Zero) -and ([WpfUiaNative]::ClassOf($hEdit) -eq 'Edit')
+        Check ($editClassOk -and $hSaveOk -ne [IntPtr]::Zero) "Export PDF filename Edit and Save controls found (edit class=$([WpfUiaNative]::ClassOf($hEdit)))"
+        $readBackOk = $false
+        if ($editClassOk -and $hSaveOk -ne [IntPtr]::Zero) {
+            for ($attempt = 1; $attempt -le 2; $attempt++) {
+                if (-not [WpfUiaNative]::IsWindowVisible($hSaveDlg)) {
+                    Log "Export PDF dialog already closed; stopping retry"
+                    break
+                }
+                $before = [WpfUiaNative]::GetTextWm($hEdit)
+                Log ("Export PDF attempt $attempt WM_GETTEXT before set: '" + $before + "'")
+                $hSet = $hEdit
+                if ($PdfFilenameWrongTarget) {
+                    $hSet = $hSaveDlg
+                    Log ("Export PDF wrong-target mutant: sending path to dialog hwnd=" + $hSet.ToInt64() + " class=" + [WpfUiaNative]::ClassOf($hSet))
+                }
+                if ($PdfFilenameWrapper) {
+                    if ($hWrapper -eq [IntPtr]::Zero -or [WpfUiaNative]::ClassOf($hWrapper) -eq 'Edit') {
+                        Log 'Export PDF wrapper mutant: no non-Edit wrapper found'
+                    } else {
+                        $hSet = $hWrapper
+                        Log ("Export PDF wrapper mutant: sending path to hwnd=" + $hSet.ToInt64() + " class=" + [WpfUiaNative]::ClassOf($hSet))
                     }
                 }
-            }
-        } catch { Log ("Export PDF filename host lookup failed: " + $_.Exception.Message) }
-        Log ("Export PDF dialog children before edit: " + [WpfUiaNative]::DescribeChildren($hSaveDlg))
-        try {
-            $uiaKids = $saveDlg.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-            $uiaBits = @()
-            foreach ($uk in $uiaKids) {
-                $val = ''
-                $vp0 = $null
-                if ($uk.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp0)) { $val = $vp0.Current.Value }
-                $uiaBits += ($uk.Current.ControlType.ProgrammaticName + '#' + $uk.Current.AutomationId + " name='" + $uk.Current.Name + "' value='" + $val + "' hwnd=" + $uk.Current.NativeWindowHandle)
-            }
-            Log ("Export PDF UIA descendants: " + ($uiaBits -join ' || '))
-        } catch { Log ("Export PDF UIA dump failed: " + $_.Exception.Message) }
-        Log ("Export PDF target=" + $pdfTarget + " existsDir=" + (Test-Path $OutDir) + " targetExists=" + (Test-Path $pdfTarget))
-        Log ("Export PDF windows: " + (([WpfUiaNative]::ListProcessWindows($proc.Id)) -join ' || '))
-        Check ($hEdit -ne [IntPtr]::Zero -and $hSaveOk -ne [IntPtr]::Zero) 'Export PDF Save dialog Edit and Save controls found on IPbind HWND'
-        if ($hEdit -ne [IntPtr]::Zero -and $hSaveOk -ne [IntPtr]::Zero) {
-            for ($attempt = 1; $attempt -le 2; $attempt++) {
-                [WpfUiaNative]::SendMessageStr($hEdit, 0x000C, [IntPtr]::Zero, $pdfTarget) | Out-Null
+                if ([WpfUiaNative]::ClassOf($hSet) -ne 'Edit' -and -not $PdfFilenameWrapper -and -not $PdfFilenameWrongTarget) {
+                    Check $false "Export PDF refused to send text to non-Edit hwnd class=$([WpfUiaNative]::ClassOf($hSet))"
+                    break
+                }
+                [WpfUiaNative]::SendMessageStr($hSet, 0x000C, [IntPtr]::Zero, $pdfTarget) | Out-Null
                 Start-Sleep -Milliseconds 250
-                $editNow = New-Object System.Text.StringBuilder 1024
-                [WpfUiaNative]::GetWindowText($hEdit, $editNow, $editNow.Capacity) | Out-Null
-                Log ("Export PDF attempt $attempt edit text after set: '" + $editNow.ToString() + "'")
-                try {
-                    $fnPane = $saveDlg.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, 'FileNameControlHost')))
-                    $fnName = if ($fnPane -ne $null) { $fnPane.Current.Name } else { '(no FileNameControlHost)' }
-                    $fnKids = @()
-                    if ($fnPane -ne $null) {
-                        foreach ($fk in $fnPane.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-                            $fnKids += ($fk.Current.ControlType.ProgrammaticName + '#' + $fk.Current.AutomationId + " name='" + $fk.Current.Name + "'")
-                        }
-                    }
-                    $pane1001 = @()
-                    foreach ($pk in $saveDlg.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1001')))) {
-                        $pane1001 += ($pk.Current.ControlType.ProgrammaticName + " name='" + $pk.Current.Name + "'")
-                    }
-                    Log ("Export PDF attempt $attempt filename host='$fnName' kids=" + ($fnKids -join ' | ') + " id1001=" + ($pane1001 -join ' | '))
-                } catch { Log ("Export PDF filename read failed: " + $_.Exception.Message) }
-                # BM_CLICK via SendMessage so the click is processed before we continue.
+                $back = [WpfUiaNative]::GetTextWm($hEdit)
+                Log ("Export PDF attempt $attempt WM_GETTEXT on filename Edit: '" + $back + "'")
+                if ($back -cne $pdfTarget) {
+                    Check $false "Export PDF filename read-back did not match target before Save (got '$back', want '$pdfTarget')"
+                    break
+                }
+                $readBackOk = $true
+                Log "Export PDF attempt $attempt filename read-back matched target"
                 [WpfUiaNative]::PostMessage($hSaveOk, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
                 Start-Sleep -Milliseconds 250
-                Log ("Export PDF attempt $attempt dialog visible after Save click: " + [WpfUiaNative]::IsWindowVisible($hSaveDlg) + "; windows: " + (([WpfUiaNative]::ListProcessWindows($proc.Id)) -join ' || '))
-                if (-not (Test-Path $pdfTarget)) {
-                    [WpfUiaNative]::PostMessage($hSaveDlg, 0x0111, [IntPtr]1, $hSaveOk) | Out-Null
-                }
                 if (-not (Test-Path $pdfTarget) -and [WpfUiaNative]::IsWindowVisible($hSaveDlg)) {
-                    # Commit the filename on the dialog itself. Not global input: posted to this HWND.
-                    [WpfUiaNative]::PostMessage($hSaveDlg, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero) | Out-Null
-                    [WpfUiaNative]::PostMessage($hSaveDlg, 0x0101, [IntPtr]0x0D, [IntPtr]::Zero) | Out-Null
+                    [WpfUiaNative]::PostMessage($hSaveDlg, 0x0111, [IntPtr]1, $hSaveOk) | Out-Null
                 }
                 $pdfDl = (Get-Date).AddSeconds(4)
                 while (-not (Test-Path $pdfTarget) -and (Get-Date) -lt $pdfDl) { Start-Sleep -Milliseconds 200 }
                 if (Test-Path $pdfTarget) { break }
+                if (-not [WpfUiaNative]::IsWindowVisible($hSaveDlg)) {
+                    Log "Export PDF dialog closed after attempt $attempt; stopping retry"
+                    break
+                }
             }
         }
         if (-not (Test-Path $pdfTarget)) {
-            Log ("Export PDF dialog children after save attempts: " + [WpfUiaNative]::DescribeChildren($hSaveDlg))
             Log ("Export PDF windows after save attempts: " + (([WpfUiaNative]::ListProcessWindows($proc.Id)) -join ' || '))
-            try { ShotWindow $saveDlg 'export-pdf-dialog-after-save.png' } catch { Log "WARN export dialog shot failed: $($_.Exception.Message)" }
-            $foundPdf = @(Get-ChildItem -Path $OutDir, (Split-Path $Exe), $env:USERPROFILE, (Join-Path $env:USERPROFILE 'Documents'), (Join-Path $env:USERPROFILE 'Desktop') -Filter *.pdf -Recurse -ErrorAction SilentlyContinue | Select-Object -First 20)
-            Log ("Export PDF files found nearby: " + (($foundPdf | ForEach-Object { $_.FullName + ' ' + $_.Length }) -join '; '))
-            [WpfUiaNative]::PostMessage($hSaveDlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-            Start-Sleep -Milliseconds 400
+            if ([WpfUiaNative]::IsWindowVisible($hSaveDlg)) {
+                try { ShotWindow $saveDlg 'export-pdf-dialog-after-save.png' } catch { Log "WARN export dialog shot failed: $($_.Exception.Message)" }
+                [WpfUiaNative]::PostMessage($hSaveDlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+                Start-Sleep -Milliseconds 400
+            }
         }
+    }
+    $docs = [Environment]::GetFolderPath('MyDocuments')
+    $stray = Join-Path $docs 'IPbind-CIDR-Reference.pdf'
+    if ((Test-Path -LiteralPath $stray) -and ((Get-Item -LiteralPath $stray).LastWriteTime -ge $pdfTestStart)) {
+        Log ("Export PDF stray default file removed: $stray " + (Get-Item -LiteralPath $stray).Length + ' bytes')
+        Remove-Item -LiteralPath $stray -Force
     }
     $stEl = FindById $helpWin 'Help.ExportStatus' 2
     $stName = if ($stEl -ne $null) { $stEl.Current.Name } else { '(no Help.ExportStatus)' }
