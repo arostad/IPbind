@@ -103,7 +103,7 @@ $mR3 = Mutate $src "installDirectory, out uninstallString))`n                ret
 foreach ($c in 'beta', 'prod') { Expect-Killed 'R3: other user (no HKCU key) triggers a repair' 'UpgradeUninstallerTest' $c $mR3 }
 
 # 3. UninstallerRefreshGateTest: the failure marker never read (L3).
-$m3 = Mutate $src 'if (File.Exists(failedFile)' 'if (false && File.Exists(failedFile)' 'marker-ignored'
+$m3 = Mutate $src 'if (SettingsStore.Exists(failedFile)' 'if (false && SettingsStore.Exists(failedFile)' 'marker-ignored'
 Expect-Killed 'refresh failure marker ignored' 'UninstallerRefreshGateTest' 'beta' $m3
 
 # 3b. 2.3.157 (gilfoyle M1): the 2.3.156 behavior, a stop-retrying marker on ANY
@@ -180,7 +180,7 @@ $m6d = Mutate $src 'undo.DnsChanged = SavedDnsRegister(info.Guid) != null;' '' '
 Expect-Killed 'X4: Return without a record leaves DNS changed' 'ApplyRecordTest' 'beta' $m6d
 $m6e = Mutate $src 'return (sawMode && sawDns) ? r : null;' 'return r;' 'x5-trust-cutoff'
 Expect-Killed 'X5: a cut-off record is trusted' 'ApplyRecordTest' 'beta' $m6e
-$m6f = Mutate $src 'if (path == null || File.Exists(path)) return;' 'if (path == null) return;' 't1-no-first-original-guard'
+$m6f = Mutate $src 'if (path == null || SettingsStore.Exists(path)) return;' 'if (path == null) return;' 't1-no-first-original-guard'
 Expect-Killed 'T1: the first saved DNS registration is overwritten by a second Apply' 'ApplyRecordTest' 'beta' $m6f
 
 # 3l. 2.3.163 (P1-P4, gilfoyle's design): each fix put back must fail ApplyRecordTest.
@@ -275,6 +275,15 @@ foreach ($c in 'beta', 'prod') { Expect-Killed 'ping skip removed' 'UpdatePingSk
 $mCrash = Mutate $src "        public static UpdateInfo Check()`n        {`n" "        public static UpdateInfo Check()`n        {`n            if (Environment.TickCount != 0 || true) throw new Exception(`"boom`");`n" 'crash-not-kill'
 Expect-NotAssertionKill 'crash-not-kill' 'UpdatePingSkipTest' 'beta' $mCrash
 
+# 4c. 2.3.167: a fallback portable reset must never delete the installed copy's settings.
+$mReset = Mutate $src '                        if (Directory.Exists(dir)) Directory.Delete(dir, true);' '                        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                        if (Directory.Exists(AppDataDir)) { foreach (string f in Directory.GetFiles(AppDataDir, "*.txt")) File.Delete(f); }' 'fallback-reset-deletes-installed'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'fallback reset deletes installed settings' 'SettingsStoreTest' $c $mReset }
+
+# 4d. 2.3.167b: the portable fallback must not write the installed copy's AppData files.
+$mMap = Mutate $src '                return Path.Combine(FallbackDir, Path.GetFileName(full));' '                return path;' 'fallback-writes-installed-files'
+foreach ($c in 'beta', 'prod') { Expect-Killed 'fallback writes installed settings files' 'SettingsStoreTest' $c $mMap }
+
 # 5. Prod privacy guard: a real prod build from a temp copy. The unmutated copy
 # must pass; each wording mutant must fail.
 if (-not $SkipGuard) {
@@ -300,12 +309,77 @@ if (-not $SkipGuard) {
     }
   }
   Guard-Case 'control (no mutation)' $src $null $true
-  Guard-Case 'About adds state to prod line' (Mutate $src 'It counts only the country the request came from' 'It counts only the country and state the request came from' 'about-state') $null $false
-  Guard-Case 'prod About uses the Beta line' (Mutate $src 'return PrivacyLine1 + "\r\n" + (isBeta ? PrivacyLine2Beta : PrivacyLine2);' 'return PrivacyLine1 + "\r\n" + PrivacyLine2Beta;' 'about-beta') $null $false
-  Guard-Case 'privacy.txt mentions province' $src { param($d) $p = Join-Path $d 'installer\privacy.txt'; [IO.File]::WriteAllText($p, ([IO.File]::ReadAllText($p) -replace 'keeps only the country\.', 'keeps only the country and province.')) } $false
+  Guard-Case 'About drops region from prod line' (Mutate $src 'It counts only the country and region the request came from' 'It counts only the country the request came from' 'about-drops-region') $null $false
+  Guard-Case 'prod About line names IPbind Beta' (Mutate $src 'const string PrivacyLine2 = "It counts only the country and region' 'const string PrivacyLine2 = "IPbind Beta counts only the country and region' 'about-beta') $null $false
+  Guard-Case 'privacy.txt drops region' $src { param($d) $p = Join-Path $d 'installer\privacy.txt'; [IO.File]::WriteAllText($p, ([IO.File]::ReadAllText($p) -replace 'keeps only the country and region\.', 'keeps only the country.')) } $false
   Guard-Case 'privacy.txt one word changed' $src { param($d) $p = Join-Path $d 'installer\privacy.txt'; [IO.File]::WriteAllText($p, ([IO.File]::ReadAllText($p) -replace 'rough usage', 'usage')) } $false
   Guard-Case 'prod installer shows privacy-beta.txt' $src { param($d) $p = Join-Path $d 'installer\IPbind.iss'; $t = [IO.File]::ReadAllText($p); [IO.File]::WriteAllText($p, ($t -replace '(?m)^InfoBeforeFile=privacy\.txt', 'InfoBeforeFile=privacy-beta.txt')) } $false
 }
+
+
+# 6. 2.3.167b WPF Beta mutants: WpfFoundationTest must kill each regression.
+function Test-WpfMutant([string]$name, [string]$relFile, [string]$find, [string]$replace) {
+  $d = Join-Path $work ('wpf-mut-' + ($name -replace '[^A-Za-z0-9]+', '-'))
+  New-Item -ItemType Directory -Force $d | Out-Null
+  Copy-Item -Recurse -Force (Join-Path $root 'wpf') (Join-Path $d 'wpf')
+  Copy-Item -Force (Join-Path $root 'IPbind.cs') (Join-Path $d 'IPbind.cs')
+  $target = Join-Path $d $relFile
+  $orig = [IO.File]::ReadAllText($target)
+  $mutText = Mutate $orig $find $replace $name
+  if ($mutText -eq $null) { return }
+  [IO.File]::WriteAllText($target, $mutText)
+  $bi = Join-Path $d 'TestBuildInfo.cs'
+  @"
+namespace IPbind {
+  internal static class BuildInfo {
+    public const string Version = "2.3.167";
+    public const string Channel = "beta";
+    public static readonly bool IsBeta = true;
+    public static readonly string DisplayVersion = "2.3.167b";
+    public const string AppName = "IPbind Beta";
+    public const string ReleaseTag = "beta";
+  }
+}
+"@ | Set-Content -Path $bi -Encoding UTF8
+  $wpfDir = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF'
+  $wpfFiles = Get-ChildItem (Join-Path $d 'wpf') -Filter '*.cs' -Recurse | Where-Object { $_.Name -ne 'WpfProgram.cs' } | Select-Object -ExpandProperty FullName
+  $srcArgs = @((Join-Path $d 'IPbind.cs'), $bi, (Join-Path $root '.github\test\WpfFoundationTest.cs')) + $wpfFiles
+  $exe = Join-Path $d 'WpfFoundationTest.exe'
+  $r1 = '/resource:' + (Join-Path $d 'wpf\Themes\ThemeDark.xaml') + ',IPbind.wpf.Themes.ThemeDark.xaml'
+  $r2 = '/resource:' + (Join-Path $d 'wpf\Themes\ThemeLight.xaml') + ',IPbind.wpf.Themes.ThemeLight.xaml'
+  $r3 = '/resource:' + (Join-Path $d 'wpf\Themes\Styles.xaml') + ',IPbind.wpf.Themes.Styles.xaml'
+  $r4 = '/resource:' + (Join-Path $root 'app.ico') + ',IPbind.app.ico'
+  $comp = & $csc /nologo /target:exe /platform:x64 /optimize- /main:IPbindTest.WpfFoundationTest /define:BETA /define:IPBIND_WPF /out:$exe $r1 $r2 $r3 $r4 /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll /r:System.Net.Http.dll /r:System.Xaml.dll /r:"$wpfDir\PresentationCore.dll" /r:"$wpfDir\PresentationFramework.dll" /r:"$wpfDir\WindowsBase.dll" $srcArgs 2>&1
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) { Write-Host "ERROR WPF mutant '$name' did not compile"; $script:bad++; return }
+  $out = & $exe 2>&1
+  $code = $LASTEXITCODE
+  $fails = @($out | Where-Object { "$_" -like 'FAIL *' })
+  if ($code -eq 1 -and $fails.Count -gt 0) {
+    Write-Host "PASS killed WPF mutant: $name ($($fails[0]))"
+  } else {
+    Write-Host "FAIL WPF mutant survived: $name (exit $code)"
+    $script:bad++
+  }
+}
+Test-WpfMutant 'WPF accent color changed' 'wpf\Themes\ThemeDark.xaml' '#195AA0' '#FF00FF'
+Test-WpfMutant 'WPF SettingsWindow height clips Gateway card' 'wpf\Views\SettingsView.cs' 'DefaultHeight = 530;' 'DefaultHeight = 490;'
+Test-WpfMutant 'WPF About deferred privacy prompt reverted' 'wpf\Views\AboutView.cs' 'chkLaunch.SetCurrentValue(CheckBox.IsCheckedProperty, vm.LaunchUpdateCheck);' 'vm.LaunchUpdateCheck = target;'
+Test-WpfMutant 'WPF status bar Apply text reverted to Ready' 'wpf\ViewModels\MainWindowViewModel.cs' 'OK - Static IPs applied' 'Ready.'
+Test-WpfMutant 'WPF C1 About update service unwired' 'wpf\Views\MainWindow.cs' 'updateService: updateSvc,' 'updateService: null,'
+Test-WpfMutant 'WPF C2 update-check writes 0 instead of manual' 'wpf\Services\ISettingsAppService.cs' 'value ? "auto" : "manual"' 'value ? "1" : "0"'
+Test-WpfMutant 'WPF H3 AdapterMemory MAC check bypassed' 'wpf\ViewModels\MainWindowViewModel.cs' 'AdapterMemory.Resolve(savedName, savedMac, visible, hidden, out reason)' 'AdapterMemory.Resolve(savedName, null, visible, hidden, out reason)'
+Test-WpfMutant 'WPF H4 Personalize registry path missing backslashes' 'wpf\Infrastructure\ThemeManager.cs' 'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'SoftwareMicrosoftWindowsCurrentVersionThemesPersonalize'
+Test-WpfMutant 'WPF M2 OpenStorageFolder unquoted path' 'wpf\Services\ISettingsAppService.cs' '"\"" + dir + "\""' 'dir'
+Test-WpfMutant 'WPF M3 title bar forces dark mode in Light theme' 'wpf\Infrastructure\ThemeManager.cs' 'theme == AppTheme.Dark ? 1 : 0' '1'
+
+# 7. H1 no-global-input guard mutant: injecting SetCursorPos into run-wpf-uia.ps1 must fail the guard.
+$h1Guard = Join-Path $root '.github\test\check-no-global-input.ps1'
+& powershell -NoProfile -File $h1Guard -ScriptPath (Join-Path $root '.github\test\run-wpf-uia.ps1') | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Host 'PASS control: no-global-input guard passes on real run-wpf-uia.ps1' } else { Write-Host 'FAIL control: no-global-input guard failed on real run-wpf-uia.ps1'; $script:bad++ }
+$h1Mut = Join-Path $work 'run-wpf-uia-mut.ps1'
+[IO.File]::WriteAllText($h1Mut, ([IO.File]::ReadAllText((Join-Path $root '.github\test\run-wpf-uia.ps1')) + ("`n[void][WpfUiaNative]::Set" + "CursorPos(0, 0)`n")))
+& powershell -NoProfile -File $h1Guard -ScriptPath $h1Mut | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Host 'PASS killed H1 mutant: Set' + 'CursorPos injected into run-wpf-uia.ps1' } else { Write-Host 'FAIL H1 mutant survived: Set' + 'CursorPos not caught by guard'; $script:bad++ }
 
 for ($i = 0; $i -lt 10; $i++) { try { Remove-Item -Recurse -Force $work -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }
 if ($script:bad -gt 0) { Write-Host "MUTATION CHECKS: FAIL ($script:bad)"; exit 1 }

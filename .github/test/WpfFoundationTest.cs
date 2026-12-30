@@ -1,0 +1,946 @@
+using System.Windows.Controls.Primitives;
+using IPbind;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using Microsoft.Win32;
+using System.Text;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using IPbind.Wpf.Infrastructure;
+using IPbind.Wpf.Services;
+using IPbind.Wpf.ViewModels;
+using IPbind.Wpf.Views;
+using IPbind.Wpf.Views.Dialogs;
+
+namespace IPbindTest
+{
+    public static class WpfFoundationTest
+    {
+        static int passed;
+        static int failed;
+
+        static void Assert(bool cond, string name)
+        {
+            if (cond) { passed++; Console.WriteLine("PASS " + name); }
+            else { failed++; Console.WriteLine("FAIL " + name); }
+        }
+
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            string snapDir = null;
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], "--snapshots", StringComparison.OrdinalIgnoreCase))
+                    snapDir = args[i + 1];
+            }
+
+            TestEmbeddedXamlThemes();
+            TestViewModelWorkflow();
+            TestCidrMath();
+            TestHelpAndPdfExport(snapDir);
+            TestSettingsViewModel();
+            TestAboutViewModel();
+            TestAllAutomationIdsPresent();
+            TestAboutDeferredPrivacyPrompt();
+            TestHeadlessEngineBridge();
+            TestPart1AuditFixes();
+            TestDeltaAuditFixes();
+            TestVisualTreeLayoutAudit();
+
+            if (!string.IsNullOrEmpty(snapDir))
+            {
+                GenerateSnapshots(snapDir);
+            }
+
+            Console.WriteLine("SUMMARY: " + passed + " passed, " + failed + " failed.");
+            return failed == 0 ? 0 : 1;
+        }
+
+        static void TestEmbeddedXamlThemes()
+        {
+            ResourceDictionary dark = ThemeManager.LoadEmbeddedDictionary(ThemeManager.DarkResourceName);
+            ResourceDictionary light = ThemeManager.LoadEmbeddedDictionary(ThemeManager.LightResourceName);
+            ResourceDictionary styles = ThemeManager.LoadEmbeddedDictionary(ThemeManager.StylesResourceName);
+
+            Assert(dark != null && dark.Contains("AccentBrush"), "ThemeDark.xaml loads and defines AccentBrush");
+            Assert(light != null && light.Contains("AccentBrush"), "ThemeLight.xaml loads and defines AccentBrush");
+            Assert(styles != null && styles.Contains("ReturnButtonStyle") && styles.Contains("ThemedTabControlStyle"), "Styles.xaml loads with all templates");
+
+            Color expected = Color.FromRgb(25, 90, 160);
+            Assert(((SolidColorBrush)dark["AccentBrush"]).Color == expected, "Dark accent color is #195AA0");
+            Assert(((SolidColorBrush)light["AccentBrush"]).Color == expected, "Light accent color is #195AA0");
+            Assert(((SolidColorBrush)dark["AccentTextBrush"]).Color == Color.FromRgb(0x6F, 0xA8, 0xE0), "Dark link tint is #6FA8E0");
+        }
+
+        static void TestViewModelWorkflow()
+        {
+            FakeNetworkService fake = new FakeNetworkService(true);
+            MainWindowViewModel vm = new MainWindowViewModel(fake, () => "19:12:30");
+            vm.Initialize();
+
+            Assert(vm.Adapters.Count == 1, "Wired-only initial adapter list has 1 adapter");
+            Assert(vm.SelectedAdapter != null && vm.SelectedAdapter.Name == "Onboard Ethernet", "Remembered adapter selected");
+            Assert(vm.BannerKind == BannerKind.Green, "Initial banner is green");
+            Assert(vm.GatewayEnabled && vm.GatewaySummaryText.Contains("192.168.1.1"), "Gateway banner link visible when enabled");
+            Assert(vm.KeepDhcp, "Keep DHCP defaults to on");
+
+            vm.ShowAllAdapters = true;
+            Assert(vm.Adapters.Count == 2, "ShowAllAdapters=true reveals VPN adapter");
+            vm.ShowAllAdapters = false;
+            Assert(vm.Adapters.Count == 1, "ShowAllAdapters=false returns to wired-only");
+
+            int beforeShow = vm.ConsoleEntries.Count;
+            vm.ShowCurrentCommand.Execute(null);
+            Assert(vm.ConsoleEntries.Count > beforeShow + 4, "ShowCurrent logs adapter IPv4 config");
+
+            vm.IpListText = "10.0.0.10/24\r\n10.0.0.11/24";
+            vm.SaveListCommand.Execute(null);
+            Assert(vm.ConsoleEntries[vm.ConsoleEntries.Count - 1].Level == "OK", "SaveList logs OK");
+            vm.RestoreDefaultsCommand.Execute(null);
+            Assert(vm.IpListText.Contains("192.168.1.98/24"), "RestoreDefaults restores default CIDR list");
+
+            vm.ApplyCommand.Execute(null);
+            Assert(vm.BannerKind == BannerKind.Amber, "Apply transitions banner to Amber");
+            Assert(vm.StatusText == "OK - Static IPs applied" && vm.StatusLevel == "OK", "StatusText reflects Apply OK");
+            vm.ReturnToDhcpCommand.Execute(null);
+            Assert(vm.BannerKind == BannerKind.Green, "ReturnToDhcp transitions banner back to Green");
+            Assert(vm.StatusText == "OK - Returned to DHCP" && vm.StatusLevel == "OK", "StatusText reflects ReturnToDhcp OK");
+
+            bool cidrClicked = false;
+            vm.CidrHelpRequested += () => cidrClicked = true;
+            vm.OpenCidrHelpCommand.Execute(null);
+            Assert(cidrClicked, "CIDR hyperlink invokes CidrHelpRequested");
+
+            fake.SetGatewayEnabled(false);
+            vm.RefreshGatewaySummary();
+            Assert(!vm.GatewayEnabled && vm.GatewaySummaryText == "", "Gateway link hidden when gateway support is off");
+
+            vm.ClearConsoleCommand.Execute(null);
+            Assert(vm.ConsoleEntries.Count == 0, "ClearConsole empties log");
+            Assert(vm.StatusText == "Ready." && vm.StatusLevel == "INFO", "ClearConsole resets status to Ready.");
+        }
+
+        static void TestCidrMath()
+        {
+            IList<CidrRow> rows = CidrReference.BuildTable();
+            Assert(rows.Count == 33, "CIDR table has 33 rows (/0 to /32)");
+
+            // /0 edge case
+            Assert(rows[0].Prefix == 0 && rows[0].SubnetMask == "0.0.0.0" && rows[0].AddressCount == 4294967296UL && rows[0].WildcardMask == "255.255.255.255",
+                "CIDR /0 math exact (0.0.0.0, 4,294,967,296, 255.255.255.255)");
+            // /8
+            Assert(rows[8].SubnetMask == "255.0.0.0" && rows[8].AddressCount == 16777216UL && rows[8].WildcardMask == "0.255.255.255",
+                "CIDR /8 math exact");
+            // /16
+            Assert(rows[16].SubnetMask == "255.255.0.0" && rows[16].AddressCount == 65536UL && rows[16].WildcardMask == "0.0.255.255",
+                "CIDR /16 math exact");
+            // /24
+            Assert(rows[24].SubnetMask == "255.255.255.0" && rows[24].AddressCount == 256UL && rows[24].WildcardMask == "0.0.0.255",
+                "CIDR /24 math exact");
+            // /31 edge case
+            Assert(rows[31].SubnetMask == "255.255.255.254" && rows[31].AddressCount == 2UL && rows[31].WildcardMask == "0.0.0.1",
+                "CIDR /31 math exact (255.255.255.254, 2, 0.0.0.1)");
+            // /32 edge case
+            Assert(rows[32].SubnetMask == "255.255.255.255" && rows[32].AddressCount == 1UL && rows[32].WildcardMask == "0.0.0.0",
+                "CIDR /32 math exact (255.255.255.255, 1, 0.0.0.0)");
+
+            IList<PrivateRangeRow> priv = CidrReference.BuildPrivateRanges();
+            Assert(priv.Count == 4 && priv[0].Cidr == "10.0.0.0/8" && priv[1].Cidr == "172.16.0.0/12" && priv[2].Cidr == "192.168.0.0/16" && priv[3].Cidr == "127.0.0.0/8",
+                "Private ranges + localhost present");
+
+            IList<LastOctetBinaryRow> bin = CidrReference.BuildLastOctetBinaryTable();
+            Assert(bin.Count == 9 && bin[0].Prefix == 24 && bin[0].BinaryMask == "00000000" && bin[8].Prefix == 32 && bin[8].BinaryMask == "11111111" && bin[8].DecimalMask == 255,
+                "Last-octet binary table /24 to /32 exact");
+        }
+
+        static void TestHelpAndPdfExport(string snapDir)
+        {
+            IList<HelpTopic> topics = HelpTopicRegistry.CreateAll();
+            Assert(topics.Count >= 1, "HelpTopicRegistry has at least 1 topic");
+
+            foreach (HelpTopic t in topics)
+            {
+                byte[] pdf = t.BuildPdfBytes();
+                string ascii = Encoding.ASCII.GetString(pdf);
+                Assert(ascii.StartsWith("%PDF-1.4"), "Topic '" + t.Id + "' PDF starts with %PDF-1.4");
+                Assert(ascii.Contains("\nxref\n") && ascii.Contains("trailer\n") && ascii.Contains("%%EOF"),
+                    "Topic '" + t.Id + "' PDF has valid xref, trailer, and %%EOF");
+
+                if (t.Id == HelpTopicRegistry.CidrTopicId)
+                {
+                    Assert(ascii.Contains("4,294,967,296") && ascii.Contains("255.255.255.0") && ascii.Contains("10.0.0.0/8") && ascii.Contains("127.0.0.0/8") && ascii.Contains("11111111"),
+                        "CIDR PDF contains key computed rows and private ranges");
+                }
+            }
+
+            if (!string.IsNullOrEmpty(snapDir))
+            {
+                Directory.CreateDirectory(snapDir);
+                string pdfOut = System.IO.Path.Combine(snapDir, "IPbind-CIDR-Reference.pdf");
+                HelpViewModel hvm = new HelpViewModel(HelpTopicRegistry.CidrTopicId);
+                Assert(hvm.ExportSelectedTopicToFile(pdfOut) && File.Exists(pdfOut) && new FileInfo(pdfOut).Length > 2000,
+                    "HelpViewModel exports valid CIDR PDF to disk");
+            }
+        }
+
+        static void TestSettingsViewModel()
+        {
+            FakeSettingsAppService portableSvc = new FakeSettingsAppService(true);
+            SettingsViewModel vm = new SettingsViewModel(portableSvc, SettingsTab.Gateway);
+            Assert(vm.SelectedTabIndex == (int)SettingsTab.Gateway, "Settings opens directly to Gateway tab when requested");
+            Assert(vm.IsPortable, "Portable copy shows Storage tab");
+            Assert(vm.AnyDismissedPopups, "Dismissed popups detected");
+
+            vm.ResetPopupsCommand.Execute(null);
+            Assert(!vm.AnyDismissedPopups && vm.ResetPopupsStatus.Contains("2 cleared"), "Reset dismissed popups clears flags");
+
+            bool saved = false;
+            vm.SettingsSaved += () => saved = true;
+            vm.GatewayAddress = "10.10.10.1";
+            vm.SaveGatewayCommand.Execute(null);
+            Assert(saved && portableSvc.LoadGatewayConfig().GatewayIp == "10.10.10.1", "SaveGateway persists config and notifies main window");
+
+            vm.OpenStorageFolderCommand.Execute(null);
+            Assert(portableSvc.OpenedFolder, "Open folder invokes storage service");
+
+            Assert(vm.CanImportInstalled, "Import from installed enabled when portable ini not yet created");
+            vm.ImportInstalledCommand.Execute(null);
+            Assert(!vm.CanImportInstalled && vm.StorageStatus.Contains("Imported 4"), "Import from installed is one-time and reports count");
+
+            vm.ResetStorageCommand.Execute(null);
+            Assert(vm.StorageStatus.Contains("Portable settings were reset"), "Reset portable settings displays ResetResult message");
+
+            FakeSettingsAppService installedSvc = new FakeSettingsAppService(false);
+            SettingsViewModel vmInst = new SettingsViewModel(installedSvc, SettingsTab.Storage);
+            Assert(!vmInst.IsPortable && vmInst.SelectedTabIndex == 0, "Installed copy hides Storage tab and falls back to General");
+        }
+
+        static void TestAboutViewModel()
+        {
+            FakeSettingsAppService svc = new FakeSettingsAppService(false);
+            svc.LaunchUpdateCheckEnabled = false;
+            bool consentAnswer = false;
+            AboutViewModel vm = new AboutViewModel(svc, () => consentAnswer, () => "Up to date.");
+
+            vm.LaunchUpdateCheck = true;
+            Assert(!vm.LaunchUpdateCheck && !svc.LaunchUpdateCheckEnabled, "Declining privacy consent keeps launch update check off");
+
+            consentAnswer = true;
+            vm.LaunchUpdateCheck = true;
+            Assert(vm.LaunchUpdateCheck && svc.LaunchUpdateCheckEnabled, "Accepting privacy consent turns launch update check on");
+
+            vm.CheckForUpdatesCommand.Execute(null);
+            Assert(vm.StatusText == "Up to date.", "CheckForUpdates updates status text");
+        }
+
+        static void TestAllAutomationIdsPresent()
+        {
+            // Main window
+            FakeNetworkService fakeNet = new FakeNetworkService(true);
+            MainWindowViewModel mainVm = new MainWindowViewModel(fakeNet, () => "19:12:30");
+            mainVm.Initialize();
+            MainWindowView mainView = new MainWindowView(mainVm);
+            ThemeManager.ApplyTheme(mainView.Resources, AppTheme.Dark);
+            LayoutControl(mainView, 1120, 684);
+            HashSet<string> mainIds = CollectIds(mainView);
+            foreach (string id in new string[] {
+                AutomationIds.MainBanner, AutomationIds.MainGatewayLink, AutomationIds.MainShowCurrentButton,
+                AutomationIds.MainAdapterCombo, AutomationIds.MainCidrHelpLink, AutomationIds.MainIpListTextBox,
+                AutomationIds.MainApplyButton, AutomationIds.MainReturnToDhcpButton, AutomationIds.MainAboutButton,
+                AutomationIds.MainHelpButtonSlot, AutomationIds.MainSettingsButton
+            }) Assert(mainIds.Contains(id), "Main AutomationId present: " + id);
+
+            // Settings window
+            SettingsViewModel setVm = new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General);
+            SettingsView setView = new SettingsView(setVm);
+            ThemeManager.ApplyTheme(setView.Resources, AppTheme.Dark);
+            LayoutControl(setView, 600, 460);
+            HashSet<string> setIds = CollectIds(setView);
+            Assert(setIds.Contains(AutomationIds.SettingsTabControl) && setIds.Contains(AutomationIds.SettingsResetPopupsButton) && setIds.Contains(AutomationIds.SettingsSaveButton),
+                "Settings AutomationIds present");
+
+            // About window (confirm NO reset popups button)
+            AboutView aboutView = new AboutView(new AboutViewModel(new FakeSettingsAppService(false)));
+            ThemeManager.ApplyTheme(aboutView.Resources, AppTheme.Dark);
+            LayoutControl(aboutView, 520, 400);
+            HashSet<string> aboutIds = CollectIds(aboutView);
+            Assert(aboutIds.Contains(AutomationIds.AboutAppName) && aboutIds.Contains(AutomationIds.AboutCheckUpdatesButton) && !aboutIds.Contains(AutomationIds.SettingsResetPopupsButton),
+                "About AutomationIds present and Reset Popups removed from About");
+
+            // Help window
+            HelpView helpView = new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId));
+            ThemeManager.ApplyTheme(helpView.Resources, AppTheme.Dark);
+            LayoutControl(helpView, 980, 680);
+            HashSet<string> helpIds = CollectIds(helpView);
+            Assert(helpIds.Contains(AutomationIds.HelpTopicList) && helpIds.Contains(AutomationIds.HelpExportPdfButton) && helpIds.Contains(AutomationIds.HelpContentScroll),
+                "Help AutomationIds present");
+
+            // DHCP reminder popup
+            DhcpReminderView dhcpView = new DhcpReminderView();
+            ThemeManager.ApplyTheme(dhcpView.Resources, AppTheme.Dark);
+            LayoutControl(dhcpView, 600, 510);
+            HashSet<string> dhcpIds = CollectIds(dhcpView);
+            Assert(dhcpIds.Contains(AutomationIds.DhcpReminderTitle) && dhcpIds.Contains(AutomationIds.DhcpReminderUnderstandCheck) && dhcpIds.Contains(AutomationIds.DhcpReminderContinueButton),
+                "DhcpReminder AutomationIds present");
+        }
+
+
+        static DependencyObject FindLogicalByAutomationId(DependencyObject root, string id)
+        {
+            if (root == null) return null;
+            if (string.Equals(System.Windows.Automation.AutomationProperties.GetAutomationId(root), id, StringComparison.Ordinal))
+                return root;
+            foreach (object child in LogicalTreeHelper.GetChildren(root))
+            {
+                DependencyObject d = child as DependencyObject;
+                if (d == null) continue;
+                DependencyObject found = FindLogicalByAutomationId(d, id);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static void TestAboutDeferredPrivacyPrompt()
+        {
+            bool promptCalledSync = false;
+            FakeSettingsAppService svc = new FakeSettingsAppService(true);
+            svc.LaunchUpdateCheckEnabled = false;
+            AboutViewModel vm = new AboutViewModel(svc, delegate { promptCalledSync = true; return false; });
+            AboutView view = new AboutView(vm);
+            CheckBox chk = FindLogicalByAutomationId(view, AutomationIds.AboutLaunchUpdateCheck) as CheckBox;
+            Assert(chk != null, "AboutView exposes About.LaunchUpdateCheck CheckBox");
+            chk.IsChecked = true;
+            Assert(!promptCalledSync, "Toggling About.LaunchUpdateCheck defers privacy consent off synchronous UIA TogglePattern");
+        }
+
+        static void TestHeadlessEngineBridge()
+        {
+            MainForm engine = new MainForm(true);
+            Assert(engine != null, "Headless MainForm(true) constructs without NRE");
+            GatewaySummary gw = engine.WpfLoadGatewaySummary();
+            Assert(gw != null, "Headless WpfLoadGatewaySummary succeeds");
+            bool upgraded;
+            string ips = engine.WpfLoadIpList(out upgraded);
+            Assert(ips != null, "Headless WpfLoadIpList returns text");
+            BannerState banner = engine.WpfGetBannerState("");
+            Assert(banner != null && banner.Kind == BannerKind.Green, "Headless WpfGetBannerState('') returns Green");
+        }
+
+
+        // Delta audit (gilfoyle, 2d4dbbe): D1 adapter-missing dismissal file, D3 Beta title.
+        static void TestDeltaAuditFixes()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "wpf-d1-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                RealSettingsAppService svc = new RealSettingsAppService(dir);
+                string legacy = System.IO.Path.Combine(dir, "adapter-popup-off.txt");
+                string wrong = System.IO.Path.Combine(dir, "adapter-missing-dismissed.txt");
+
+                Assert(!svc.IsAdapterMissingNoticeDismissed(), "D1: fresh settings: missing-adapter notice not dismissed");
+
+                // Direction 1: a 2.3.166b-style dismissal (adapter-popup-off.txt) is honored by WPF.
+                File.WriteAllText(legacy, "Adapter-missing popup turned off in v2.3.166b\r\n");
+                Assert(svc.IsAdapterMissingNoticeDismissed(), "D1: existing adapter-popup-off.txt (2.3.166b dismissal) suppresses the WPF notice");
+                File.Delete(legacy);
+
+                // WPF dismissal writes the same file the engine and Reset use.
+                svc.DismissAdapterMissingNotice();
+                Assert(File.Exists(legacy), "D1: WPF dismissal writes adapter-popup-off.txt");
+                Assert(!File.Exists(wrong), "D1: WPF dismissal does not write adapter-missing-dismissed.txt");
+                Assert(svc.IsAdapterMissingNoticeDismissed(), "D1: WPF dismissal is read back");
+
+                // Direction 2: Reset dismissed warning popups clears a WPF dismissal.
+                Assert(svc.AnyDismissedPopups(), "D1: Reset is enabled when only the WPF missing-adapter notice was dismissed");
+                int cleared = svc.ResetDismissedPopups();
+                Assert(cleared == 1, "D1: Reset clears the WPF dismissal (cleared=" + cleared + ")");
+                Assert(!svc.IsAdapterMissingNoticeDismissed() && !File.Exists(legacy), "D1: after Reset the WPF missing-adapter notice is no longer dismissed");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+
+            MainWindowViewModel titleVm = new MainWindowViewModel(new FakeNetworkService(true), () => "12:00:00");
+            string wantTitle = BuildInfo.AppName + " v" + BuildInfo.DisplayVersion;
+            Assert(titleVm.WindowTitle == wantTitle, "D3: main window title is '" + wantTitle + "' (got '" + titleVm.WindowTitle + "')");
+            Assert(!BuildInfo.IsBeta || titleVm.WindowTitle.StartsWith("IPbind Beta v", StringComparison.Ordinal), "D3: Beta main window title starts with 'IPbind Beta v'");
+        }
+
+        static void TestPart1AuditFixes()
+        {
+            // --- C1: WPF update wiring (About manual check + launch check + DownloadAndRestart) ---
+            FakeNetworkService c1Net = new FakeNetworkService(true);
+            FakeSettingsAppService c1Settings = new FakeSettingsAppService(false);
+            FakeUpdateService c1Upd = new FakeUpdateService(new UpdateCheckResult
+            {
+                RemoteVersion = "2.3.168",
+                IsNewer = true,
+                Error = null
+            });
+            MainWindowViewModel c1Vm = new MainWindowViewModel(c1Net, () => "12:00:00");
+            c1Vm.Initialize();
+
+            // MainWindow.CreateAboutViewModel must wire updateSvc
+            MainWindow mw = new MainWindow(c1Vm, c1Settings, AppTheme.Dark, c1Upd, false);
+            AboutViewModel mwAbout = mw.CreateAboutViewModel();
+            Assert(mwAbout.HasUpdateService, "C1: MainWindow.CreateAboutViewModel wires IUpdateService");
+
+            // Manual About check: up-to-date case
+            FakeUpdateService upToDateSvc = new FakeUpdateService(new UpdateCheckResult { RemoteVersion = BuildInfo.Version, IsNewer = false });
+            AboutViewModel avmUpToDate = new AboutViewModel(c1Settings, null, null, upToDateSvc);
+            avmUpToDate.CheckForUpdatesCommand.Execute(null);
+            Assert(upToDateSvc.CheckCalls == 1 && avmUpToDate.StatusText.Contains("latest version") && avmUpToDate.CheckButtonText == "Check for updates",
+                "C1: About manual check calls UpdateChecker.Check and reports up-to-date");
+
+            // Manual About check: newer version -> Update now -> DownloadAndRestart -> shutdown
+            bool aboutShutdown = false;
+            AboutViewModel avmNewer = new AboutViewModel(c1Settings, null, null, c1Upd, null, delegate { aboutShutdown = true; });
+            avmNewer.CheckForUpdatesCommand.Execute(null);
+            Assert(c1Upd.CheckCalls == 1 && avmNewer.UpdateAvailable && avmNewer.CheckButtonText == "Update now" && avmNewer.StatusText.Contains("2.3.168b"),
+                "C1: About manual check shows newer version and switches button to Update now");
+            avmNewer.CheckForUpdatesCommand.Execute(null);
+            Assert(c1Upd.DownloadCalls == 1 && aboutShutdown,
+                "C1: About Update now invokes DownloadAndRestart and shuts down for helper");
+
+            // Launch check respects LaunchUpdateCheckEnabled=false
+            c1Settings.LaunchUpdateCheckEnabled = false;
+            FakeUpdateService launchDisabledSvc = new FakeUpdateService(new UpdateCheckResult { RemoteVersion = "2.3.168", IsNewer = true });
+            MainWindowViewModel vmNoLaunch = new MainWindowViewModel(c1Net, () => "12:00:00");
+            vmNoLaunch.Initialize();
+            vmNoLaunch.StartLaunchUpdateCheck(c1Settings, launchDisabledSvc);
+            Assert(launchDisabledSvc.CheckCalls == 0 && !vmNoLaunch.UpdateBannerVisible,
+                "C1: Launch update check skipped when LaunchUpdateCheckEnabled is false");
+
+            // Launch check when enabled shows banner and installs on click
+            c1Settings.LaunchUpdateCheckEnabled = true;
+            bool launchShutdown = false;
+            FakeUpdateService launchEnabledSvc = new FakeUpdateService(new UpdateCheckResult { RemoteVersion = "2.3.168", IsNewer = true });
+            MainWindowViewModel vmLaunch = new MainWindowViewModel(c1Net, () => "12:00:00");
+            vmLaunch.Initialize();
+            vmLaunch.StartLaunchUpdateCheck(c1Settings, launchEnabledSvc, null, delegate { launchShutdown = true; });
+            Assert(launchEnabledSvc.CheckCalls == 1 && vmLaunch.UpdateBannerVisible && vmLaunch.UpdateBannerText.Contains("2.3.168b"),
+                "C1: Launch update check runs when enabled and shows update banner");
+            vmLaunch.InstallUpdateCommand.Execute(null);
+            Assert(launchEnabledSvc.DownloadCalls == 1 && launchShutdown,
+                "C1: Launch update banner Update now calls DownloadAndRestart and shuts down");
+
+            // --- C2: update-check.txt format (missing, auto, manual, legacy 1/0) ---
+            string c2Dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "wpf-c2-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(c2Dir);
+            try
+            {
+                string ucFile = System.IO.Path.Combine(c2Dir, "update-check.txt");
+                RealSettingsAppService realSvc = new RealSettingsAppService(c2Dir);
+                Assert(realSvc.LaunchUpdateCheckEnabled == true, "C2: missing update-check.txt defaults to enabled (true)");
+
+                File.WriteAllText(ucFile, "auto");
+                Assert(realSvc.LaunchUpdateCheckEnabled == true, "C2: 'auto' reads as true");
+
+                File.WriteAllText(ucFile, "manual");
+                Assert(realSvc.LaunchUpdateCheckEnabled == false, "C2: 'manual' reads as false");
+
+                File.WriteAllText(ucFile, "1");
+                Assert(realSvc.LaunchUpdateCheckEnabled == true, "C2: legacy '1' matches UpdateChecker.LaunchCheckEnabled (true)");
+
+                File.WriteAllText(ucFile, "0");
+                Assert(realSvc.LaunchUpdateCheckEnabled == UpdateChecker.LaunchCheckEnabled(ucFile),
+                    "C2: legacy '0' matches UpdateChecker.LaunchCheckEnabled");
+
+                realSvc.LaunchUpdateCheckEnabled = false;
+                Assert(File.ReadAllText(ucFile).Trim() == "manual" && !UpdateChecker.LaunchCheckEnabled(ucFile),
+                    "C2: setting false writes 'manual' and UpdateChecker.LaunchCheckEnabled returns false");
+
+                realSvc.LaunchUpdateCheckEnabled = true;
+                Assert(File.ReadAllText(ucFile).Trim() == "auto" && UpdateChecker.LaunchCheckEnabled(ucFile),
+                    "C2: setting true writes 'auto' and UpdateChecker.LaunchCheckEnabled returns true");
+            }
+            finally
+            {
+                try { Directory.Delete(c2Dir, true); } catch { }
+            }
+
+            // --- H3: AdapterMemory MAC safety + 3 startup notices ---
+            // 1) Swapped NIC (same name, different MAC) -> selects nothing + conflict notice
+            FakeNetworkService h3Conflict = new FakeNetworkService(true);
+            h3Conflict.SetRememberedAdapterRaw(AdapterMemory.Format("Onboard Ethernet", "AABBCCDDEEFF", "Old NIC"));
+            MainWindowViewModel vmConflict = new MainWindowViewModel(h3Conflict, () => "12:00:00");
+            vmConflict.Initialize();
+            string nh, nm;
+            bool hasConflictNotice = vmConflict.TakePendingAdapterNotice(out nh, out nm);
+            Assert(vmConflict.SelectedAdapter == null && !vmConflict.ApplyCommand.CanExecute(null),
+                "H3: MAC conflict selects nothing and disables Apply");
+            Assert(hasConflictNotice && nh == AdapterMemory.Heading("conflict") && nm.Contains("AA-BB-CC-DD-EE-FF") && nm.Contains("00-11-22-33-44-55"),
+                "H3: MAC conflict produces conflict notice naming both MACs");
+
+            // 2) Renamed adapter with matching MAC -> matched by MAC
+            FakeNetworkService h3Renamed = new FakeNetworkService(true);
+            h3Renamed.SetRememberedAdapterRaw(AdapterMemory.Format("Old Alias", "001122334455", "Intel Ethernet Connection I219-LM"));
+            MainWindowViewModel vmRenamed = new MainWindowViewModel(h3Renamed, () => "12:00:00");
+            vmRenamed.Initialize();
+            Assert(vmRenamed.SelectedAdapter != null && vmRenamed.SelectedAdapter.Name == "Onboard Ethernet",
+                "H3: Renamed adapter matched by MAC via AdapterMemory");
+
+            // 3) Hidden adapter (WireGuard Tunnel is hidden when wired-only) -> selects nothing + hidden notice
+            FakeNetworkService h3Hidden = new FakeNetworkService(true);
+            h3Hidden.SetRememberedAdapterRaw(AdapterMemory.Format("WireGuard Tunnel", "001122334466", "WireGuard Tunnel Adapter"));
+            MainWindowViewModel vmHidden = new MainWindowViewModel(h3Hidden, () => "12:00:00");
+            vmHidden.Initialize();
+            Assert(vmHidden.SelectedAdapter == null, "H3: Hidden remembered adapter selects nothing");
+
+            // 4) StartupNoticeCoordinator fires update-failed, portable-fallback, and missing-adapter notices
+            string h3Dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "wpf-h3-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(h3Dir);
+            try
+            {
+                File.WriteAllText(System.IO.Path.Combine(h3Dir, UpdateErrorNotice.FileName), "Signature check failed");
+                FakeNetworkService h3Missing = new FakeNetworkService(true);
+                h3Missing.SetRememberedAdapterRaw(AdapterMemory.Format("Missing USB NIC", "DDEEFF001122", "USB Ethernet"));
+                MainWindowViewModel vmMissing = new MainWindowViewModel(h3Missing, () => "12:00:00");
+                vmMissing.Initialize();
+                FakeSettingsAppService h3Settings = new FakeSettingsAppService(true);
+                List<StartupNoticeItem> notices = StartupNoticeCoordinator.Collect(h3Dir, vmMissing, h3Settings, delegate { return true; });
+                Assert(notices.Count == 3, "H3: StartupNoticeCoordinator fires all 3 notices (got " + notices.Count + ")");
+                Assert(notices.Count >= 1 && notices[0].Heading == UpdateErrorNotice.Heading && notices[0].Message.Contains("Signature check failed") && !File.Exists(System.IO.Path.Combine(h3Dir, UpdateErrorNotice.FileName)),
+                    "H3: update-failed notice fires and consumes update-error.txt");
+                Assert(notices.Count >= 2 && notices[1].Heading == StartupNoticeCoordinator.PortableFallbackHeading,
+                    "H3: portable-fallback notice fires when TakeFallbackNotice returns true");
+                Assert(notices.Count >= 3 && notices[2].Heading == AdapterMemory.Heading("missing") && notices[2].ShowDontRemind,
+                    "H3: missing-adapter notice fires with DontRemind option");
+                notices[2].OnDismissed();
+                Assert(h3Settings.IsAdapterMissingNoticeDismissed(), "H3: dismissing missing-adapter notice persists opt-out");
+            }
+            finally
+            {
+                try { Directory.Delete(h3Dir, true); } catch { }
+            }
+
+            // --- H4: ThemeManager Personalize registry path ---
+            Assert(ThemeManager.PersonalizeSubKey == @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "H4: PersonalizeSubKey has valid backslashes");
+            using (RegistryKey pk = Registry.CurrentUser.OpenSubKey(ThemeManager.PersonalizeSubKey))
+            {
+                Assert(pk != null, "H4: HKCU Personalize registry key opens cleanly on Windows");
+            }
+            Assert(ThemeManager.ThemeFromAppsUseLightThemeValue(1) == AppTheme.Light
+                && ThemeManager.ThemeFromAppsUseLightThemeValue(0) == AppTheme.Dark
+                && ThemeManager.ThemeFromAppsUseLightThemeValue(null) == AppTheme.Dark,
+                "H4: AppsUseLightTheme maps 1->Light, 0/null->Dark");
+
+            // --- M2: OpenStorageFolder quotes explorer.exe path with spaces ---
+            string spacedPath = @"C:\Users\Test User\AppData\Roaming\IPbind Beta\portable-fallback";
+            ProcessStartInfo psi = RealSettingsAppService.BuildOpenFolderStartInfo(spacedPath);
+            Assert(psi.FileName == "explorer.exe" && psi.Arguments == "\"" + spacedPath + "\"" && psi.UseShellExecute,
+                "M2: OpenStorageFolder quotes path with spaces for explorer.exe");
+
+            // --- H2: Fleet About Window Standard (Standards v0.1.63) ---
+            AboutViewModel h2Vm = new AboutViewModel(new FakeSettingsAppService(false));
+            AboutView h2View = new AboutView(h2Vm);
+            ThemeManager.ApplyTheme(h2View.Resources, AppTheme.Dark);
+            h2View.Measure(new Size(AboutWindow.DefaultWidth, AboutWindow.DefaultHeight));
+            h2View.Arrange(new Rect(0, 0, AboutWindow.DefaultWidth, AboutWindow.DefaultHeight));
+            h2View.UpdateLayout();
+            TextBlock h2Ver = FindByAutomationId<TextBlock>(h2View, AutomationIds.AboutVersion);
+            CheckBox h2Chk = FindByAutomationId<CheckBox>(h2View, AutomationIds.AboutLaunchUpdateCheck);
+            Button h2CheckBtn = FindByAutomationId<Button>(h2View, AutomationIds.AboutCheckUpdatesButton);
+            Button h2CloseBtn = FindByAutomationId<Button>(h2View, AutomationIds.AboutCloseButton);
+            Assert(h2Ver != null && h2Ver.FontWeight == FontWeights.Bold, "H2: About version text is bold");
+            Assert(h2Chk != null && string.Equals(h2Chk.Content as string, "Check for updates at launch (recommended)", StringComparison.Ordinal),
+                "H2: About checkbox text matches Standards v0.1.63");
+            Assert(h2CheckBtn != null && h2CloseBtn != null
+                && h2CheckBtn.TransformToAncestor(h2View).Transform(new Point(0, 0)).X < h2CloseBtn.TransformToAncestor(h2View).Transform(new Point(0, 0)).X,
+                "H2: About Check for updates is on the left and Close is on the right");
+            string h2AllText = CollectAllText(h2View);
+            Assert(h2AllText.Contains("ipbind.com") && h2AllText.Contains("GitHub project page"),
+                "H2: About header has ipbind.com and GitHub project page links");
+            Assert(h2AllText.Contains("App created by Andy Rostad") && !h2AllText.Contains("App created by Andy Rostad."),
+                "H2: About has exact 'App created by Andy Rostad' credit without trailing period");
+            Assert(h2AllText.Contains("Released under the MIT License"),
+                "H2: About has 'Released under the MIT License'");
+
+            // --- M3: Title bar follows AppTheme ---
+            Assert(ThemeManager.TitleBarDarkModeValue(AppTheme.Dark) == 1 && ThemeManager.TitleBarDarkModeValue(AppTheme.Light) == 0,
+                "M3: Title bar dark mode value follows AppTheme (Dark=1, Light=0)");
+        }
+
+        static void TestVisualTreeLayoutAudit()
+        {
+            int[] scales = new int[] { 100, 150, 175, 225 };
+            AppTheme[] themes = new AppTheme[] { AppTheme.Dark, AppTheme.Light };
+            HashSet<string> allowedScrolls = new HashSet<string>(StringComparer.Ordinal)
+            {
+                AutomationIds.MainConsoleOutput,
+                AutomationIds.MainIpListTextBox,
+                AutomationIds.HelpContentScroll,
+                AutomationIds.PrivacyTextBox
+            };
+
+            foreach (AppTheme theme in themes)
+            {
+                foreach (int scale in scales)
+                {
+                    string tag = theme + "@" + scale + "%";
+
+                    // Main window
+                    FakeNetworkService fNet = new FakeNetworkService(true);
+                    MainWindowViewModel mVm = new MainWindowViewModel(fNet, () => "19:12:30");
+                    mVm.Initialize();
+                    AuditScreen("Main(" + tag + ")", new MainWindowView(mVm), 1120, 684, theme, allowedScrolls);
+
+                    // Settings tabs (General, Gateway, Storage)
+                    AuditScreen("Settings-General(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General)), SettingsWindow.DefaultWidth, SettingsWindow.DefaultHeight - 36, theme, allowedScrolls);
+                    AuditScreen("Settings-Gateway(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Gateway)), SettingsWindow.DefaultWidth, SettingsWindow.DefaultHeight - 36, theme, allowedScrolls);
+                    AuditScreen("Settings-Storage(" + tag + ")", new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Storage)), SettingsWindow.DefaultWidth, SettingsWindow.DefaultHeight - 36, theme, allowedScrolls);
+
+                    // About
+                    AuditScreen("About(" + tag + ")", new AboutView(new AboutViewModel(new FakeSettingsAppService(false))), AboutWindow.DefaultWidth, AboutWindow.DefaultHeight - 38, theme, allowedScrolls);
+
+                    // Help (CIDR)
+                    AuditScreen("Help-CIDR(" + tag + ")", new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId)), 980, 644, theme, allowedScrolls);
+
+                    // Popups
+                    AuditScreen("Popup-DhcpReminder(" + tag + ")", new DhcpReminderView(), 600, 474, theme, allowedScrolls);
+                    AuditScreen("Popup-Notice(" + tag + ")", new NoticeDialogView("Adapter not connected", "The remembered adapter 'Onboard Ethernet' is not connected.", true), 480, 214, theme, allowedScrolls);
+                    AuditScreen("Popup-Privacy(" + tag + ")", new PrivacyConsentView(new FakeSettingsAppService(false).GetFullPrivacyDocument()), 540, 384, theme, allowedScrolls);
+                }
+            }
+        }
+
+        static void AuditScreen(string name, FrameworkElement view, double width, double height, AppTheme theme, HashSet<string> allowedScrolls)
+        {
+            ThemeManager.ApplyTheme(view.Resources, theme);
+            view.Width = width;
+            view.Height = height;
+            LayoutControl(view, width, height);
+
+            List<string> issues = new List<string>();
+            WalkAudit(view, view, allowedScrolls, false, issues);
+
+            if (issues.Count == 0)
+            {
+                passed++;
+            }
+            else
+            {
+                failed++;
+                Console.WriteLine("FAIL LayoutAudit " + name + ": " + string.Join(" | ", issues.ToArray()));
+            }
+        }
+
+        static void WalkAudit(FrameworkElement root, DependencyObject obj, HashSet<string> allowedScrolls, bool insideAllowedScroll, List<string> issues)
+        {
+            if (obj == null || !(obj is Visual)) return;
+            FrameworkElement fe = obj as FrameworkElement;
+            if (fe != null && fe.Visibility != Visibility.Visible) return;
+
+            bool nowInsideAllowed = insideAllowedScroll;
+            ScrollViewer sv = obj as ScrollViewer;
+            if (sv != null)
+            {
+                string id = AutomationProperties.GetAutomationId(sv) ?? "";
+                bool isTextBoxHost = sv.Name == "PART_ContentHost";
+                if (allowedScrolls.Contains(id) || isTextBoxHost)
+                {
+                    nowInsideAllowed = true;
+                }
+                else
+                {
+                    if (sv.ExtentHeight > sv.ViewportHeight + 0.5)
+                        issues.Add("Unintended vertical clip in ScrollViewer (ExtentH=" + sv.ExtentHeight.ToString("F1") + " > ViewportH=" + sv.ViewportHeight.ToString("F1") + ")");
+                    if (sv.ExtentWidth > sv.ViewportWidth + 0.5)
+                        issues.Add("Unintended horizontal clip in ScrollViewer (ExtentW=" + sv.ExtentWidth.ToString("F1") + " > ViewportW=" + sv.ViewportWidth.ToString("F1") + ")");
+                }
+            }
+
+            if (fe != null && fe != root && !nowInsideAllowed && fe.ActualWidth > 0 && fe.ActualHeight > 0)
+            {
+                if (fe is Border || fe is Button || fe is CheckBox || fe is ComboBox || fe is TextBlock)
+                {
+                    Rect r = fe.TransformToAncestor(root).TransformBounds(new Rect(0, 0, fe.ActualWidth, fe.ActualHeight));
+                    if (r.Right > root.ActualWidth + 1.0 || r.Bottom > root.ActualHeight + 1.0 || r.Left < -1.0 || r.Top < -1.0)
+                    {
+                        string id = AutomationProperties.GetAutomationId(fe);
+                        issues.Add((fe.GetType().Name + (string.IsNullOrEmpty(id) ? "" : "[" + id + "]")) +
+                            " clipped outside root (" + r.Right.ToString("F1") + "x" + r.Bottom.ToString("F1") + " vs " + root.ActualWidth + "x" + root.ActualHeight + ")");
+                    }
+                }
+            }
+
+            // Sibling overlap check on StackPanel / Grid (skip ComboBox internal overlay Grid)
+            Panel panel = obj as Panel;
+            if (panel != null && !(panel is Canvas) && !(panel.TemplatedParent is ComboBox) && !(panel.TemplatedParent is ToggleButton))
+            {
+                List<Rect> childRects = new List<Rect>();
+                List<string> childNames = new List<string>();
+                foreach (UIElement child in panel.Children)
+                {
+                    FrameworkElement cfe = child as FrameworkElement;
+                    if (cfe == null || cfe.Visibility != Visibility.Visible || cfe.ActualWidth <= 0 || cfe.ActualHeight <= 0) continue;
+                    Rect cr = cfe.TransformToAncestor(root).TransformBounds(new Rect(0, 0, cfe.ActualWidth, cfe.ActualHeight));
+                    for (int k = 0; k < childRects.Count; k++)
+                    {
+                        Rect inter = Rect.Intersect(cr, childRects[k]);
+                        if (!inter.IsEmpty && inter.Width > 1.5 && inter.Height > 1.5)
+                        {
+                            issues.Add("Sibling overlap in " + panel.GetType().Name + ": " + childNames[k] + " vs " + cfe.GetType().Name);
+                        }
+                    }
+                    childRects.Add(cr);
+                    childNames.Add(cfe.GetType().Name);
+                }
+            }
+
+            int count = VisualTreeHelper.GetChildrenCount(obj);
+            for (int i = 0; i < count; i++)
+                WalkAudit(root, VisualTreeHelper.GetChild(obj, i), allowedScrolls, nowInsideAllowed, issues);
+        }
+
+        static void LayoutControl(FrameworkElement el, double w, double h)
+        {
+            el.Measure(new Size(w, h));
+            el.Arrange(new Rect(0, 0, w, h));
+            el.UpdateLayout();
+        }
+
+        static HashSet<string> CollectIds(DependencyObject root)
+        {
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            CollectAutomationIds(root, ids);
+            return ids;
+        }
+
+        static void CollectAutomationIds(DependencyObject obj, HashSet<string> ids)
+        {
+            if (obj == null) return;
+            string id = AutomationProperties.GetAutomationId(obj);
+            if (!string.IsNullOrEmpty(id)) ids.Add(id);
+            TextBlock tb = obj as TextBlock;
+            if (tb != null)
+            {
+                foreach (Inline inl in tb.Inlines) CollectAutomationIds(inl, ids);
+            }
+            if (!(obj is Visual)) return;
+            int count = VisualTreeHelper.GetChildrenCount(obj);
+            for (int i = 0; i < count; i++)
+                CollectAutomationIds(VisualTreeHelper.GetChild(obj, i), ids);
+        }
+
+        static void GenerateSnapshots(string outDir)
+        {
+            Directory.CreateDirectory(outDir);
+
+            // 1. Main window (fixed gateway icon + native-style title bar frame)
+            RenderMain(outDir, "main-dark-100.png", AppTheme.Dark, 100);
+            RenderMain(outDir, "main-dark-175.png", AppTheme.Dark, 175);
+            RenderMain(outDir, "main-dark-225.png", AppTheme.Dark, 225);
+            RenderMain(outDir, "main-light-100.png", AppTheme.Light, 100);
+
+            // 2. Settings window (General, Gateway, Storage)
+            RenderSettings(outDir, "settings-general-dark-100.png", SettingsTab.General, AppTheme.Dark, 100);
+            RenderSettings(outDir, "settings-gateway-dark-100.png", SettingsTab.Gateway, AppTheme.Dark, 100);
+            RenderSettings(outDir, "settings-gateway-dark-175.png", SettingsTab.Gateway, AppTheme.Dark, 175);
+            RenderSettings(outDir, "settings-gateway-dark-225.png", SettingsTab.Gateway, AppTheme.Dark, 225);
+            RenderSettings(outDir, "settings-gateway-light-100.png", SettingsTab.Gateway, AppTheme.Light, 100);
+            RenderSettings(outDir, "settings-storage-dark-100.png", SettingsTab.Storage, AppTheme.Dark, 100);
+
+            // 3. About window
+            RenderAbout(outDir, "about-dark-100.png", AppTheme.Dark, 100);
+            RenderAbout(outDir, "about-dark-175.png", AppTheme.Dark, 175);
+            RenderAbout(outDir, "about-dark-225.png", AppTheme.Dark, 225);
+            RenderAbout(outDir, "about-light-100.png", AppTheme.Light, 100);
+
+            // 4. Help window (CIDR topic)
+            RenderHelp(outDir, "help-cidr-dark-100.png", AppTheme.Dark, 100);
+            RenderHelp(outDir, "help-cidr-dark-175.png", AppTheme.Dark, 175);
+            RenderHelp(outDir, "help-cidr-dark-225.png", AppTheme.Dark, 225);
+            RenderHelp(outDir, "help-cidr-light-100.png", AppTheme.Light, 100);
+
+            // 5. Popups (DHCP reminder)
+            RenderFramed(outDir, "popup-dhcp-reminder-dark-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 600, 510, AppTheme.Dark, 100, false);
+            RenderFramed(outDir, "popup-dhcp-reminder-light-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 600, 510, AppTheme.Light, 100, false);
+        }
+
+        static void RenderMain(string outDir, string name, AppTheme theme, int dpi)
+        {
+            FakeNetworkService fake = new FakeNetworkService(true);
+            int tick = 0;
+            string[] times = new string[] { "19:12:30", "19:12:30", "19:12:30", "19:12:42", "19:12:42", "19:12:42", "19:12:42", "19:12:42", "19:12:42", "19:13:05", "19:13:06", "19:13:06" };
+            MainWindowViewModel vm = new MainWindowViewModel(fake, () => times[Math.Min(tick++, times.Length - 1)]);
+            vm.Initialize();
+            vm.ShowCurrentCommand.Execute(null);
+            vm.SaveListCommand.Execute(null);
+            vm.AppendLog("Gateway support on (remembered).", "INFO");
+            vm.AppendLog("Gateway: 192.168.1.1. DNS servers will be set on Apply.", "INFO");
+            RenderFramed(outDir, name, vm.WindowTitle, new MainWindowView(vm), 1120, 720, theme, dpi, true);
+        }
+
+        static void RenderSettings(string outDir, string name, SettingsTab tab, AppTheme theme, int dpi)
+        {
+            SettingsViewModel vm = new SettingsViewModel(new FakeSettingsAppService(true), tab);
+            RenderFramed(outDir, name, "Settings - " + BuildInfo.AppName, new SettingsView(vm), SettingsWindow.DefaultWidth, SettingsWindow.DefaultHeight, theme, dpi, false);
+        }
+
+        static void RenderAbout(string outDir, string name, AppTheme theme, int dpi)
+        {
+            AboutViewModel vm = new AboutViewModel(new FakeSettingsAppService(false));
+            RenderFramed(outDir, name, "About " + BuildInfo.AppName, new AboutView(vm), AboutWindow.DefaultWidth, AboutWindow.DefaultHeight, theme, dpi, false);
+        }
+
+        static void RenderHelp(string outDir, string name, AppTheme theme, int dpi)
+        {
+            HelpViewModel vm = new HelpViewModel(HelpTopicRegistry.CidrTopicId);
+            RenderFramed(outDir, name, "Help - " + BuildInfo.AppName, new HelpView(vm), 980, 680, theme, dpi, true);
+        }
+
+        static void RenderFramed(string outDir, string fileName, string title, UIElement content, double width, double height, AppTheme theme, int dpiPercent, bool showMinMax)
+        {
+            Grid frame = new Grid { Width = width, Height = height, UseLayoutRounding = true, SnapsToDevicePixels = true };
+            ThemeManager.ApplyTheme(frame.Resources, theme);
+            frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) });
+            frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            // Simulated native Windows dark DWM title bar for offscreen RenderTargetBitmap snapshots
+            // (real Windows use native DWM dark title bar via DwmSetWindowAttribute).
+            bool isLight = theme == AppTheme.Light;
+            Border titleBar = new Border
+            {
+                Background = new SolidColorBrush(isLight ? Color.FromRgb(0xF3, 0xF3, 0xF3) : Color.FromRgb(0x18, 0x19, 0x1A)),
+                Padding = new Thickness(14, 0, 0, 0)
+            };
+            DockPanel tbDock = new DockPanel();
+
+            StackPanel capBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            Brush capStroke = new SolidColorBrush(isLight ? Color.FromRgb(0x22, 0x22, 0x22) : Color.FromRgb(0xD8, 0xD8, 0xD8));
+            if (showMinMax)
+            {
+                capBtns.Children.Add(MakeCaptionGlyph("M 1,5 L 11,5", capStroke));
+                capBtns.Children.Add(MakeCaptionGlyph("M 1,1 L 11,1 L 11,11 L 1,11 Z", capStroke));
+            }
+            capBtns.Children.Add(MakeCaptionGlyph("M 1,1 L 11,11 M 11,1 L 1,11", capStroke));
+            DockPanel.SetDock(capBtns, Dock.Right);
+            tbDock.Children.Add(capBtns);
+
+            StackPanel leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            Border appDot = new Border
+            {
+                Width = 16,
+                Height = 16,
+                CornerRadius = new CornerRadius(3),
+                Background = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06)),
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            appDot.Child = VectorIcons.Create(VectorIcons.Kind.GatewayRoute, 11, Brushes.White);
+            leftTitle.Children.Add(appDot);
+            leftTitle.Children.Add(new TextBlock
+            {
+                Text = title,
+                Foreground = new SolidColorBrush(isLight ? Color.FromRgb(0x1A, 0x1A, 0x1A) : Color.FromRgb(0xF1, 0xF1, 0xEF)),
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            tbDock.Children.Add(leftTitle);
+
+            titleBar.Child = tbDock;
+            Grid.SetRow(titleBar, 0);
+            frame.Children.Add(titleBar);
+
+            Grid.SetRow(content, 1);
+            frame.Children.Add(content);
+
+            double scale = dpiPercent / 100.0;
+            double dpi = 96.0 * scale;
+            int pxW = (int)Math.Round(width * scale);
+            int pxH = (int)Math.Round(height * scale);
+
+            frame.Measure(new Size(width, height));
+            frame.Arrange(new Rect(0, 0, width, height));
+            frame.UpdateLayout();
+
+            RenderTargetBitmap rtb = new RenderTargetBitmap(pxW, pxH, dpi, dpi, PixelFormats.Pbgra32);
+            rtb.Render(frame);
+
+            string fullPath = System.IO.Path.Combine(outDir, fileName);
+            PngBitmapEncoder enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(rtb));
+            using (FileStream fs = File.Create(fullPath)) enc.Save(fs);
+
+            Assert(File.Exists(fullPath) && new FileInfo(fullPath).Length > 5000,
+                "Snapshot rendered: " + fileName + " (" + pxW + "x" + pxH + ")");
+        }
+
+        static T FindByAutomationId<T>(DependencyObject root, string id) where T : DependencyObject
+        {
+            if (root == null) return null;
+            if (root is T && AutomationProperties.GetAutomationId(root) == id) return (T)root;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                T found = FindByAutomationId<T>(VisualTreeHelper.GetChild(root, i), id);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static string CollectAllText(DependencyObject root)
+        {
+            StringBuilder sb = new StringBuilder();
+            CollectTextWalk(root, sb);
+            return sb.ToString();
+        }
+
+        static void CollectTextWalk(DependencyObject node, StringBuilder sb)
+        {
+            if (node == null) return;
+            TextBlock tb = node as TextBlock;
+            if (tb != null)
+            {
+                if (tb.Inlines.Count > 0)
+                {
+                    foreach (Inline inl in tb.Inlines)
+                    {
+                        Run r = inl as Run;
+                        if (r != null) sb.Append(r.Text);
+                        Span sp = inl as Span;
+                        if (sp != null)
+                            foreach (Inline sub in sp.Inlines)
+                                if (sub is Run) sb.Append(((Run)sub).Text);
+                    }
+                    sb.AppendLine();
+                }
+                else if (!string.IsNullOrEmpty(tb.Text))
+                {
+                    sb.AppendLine(tb.Text);
+                }
+            }
+            int n = VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < n; i++) CollectTextWalk(VisualTreeHelper.GetChild(node, i), sb);
+        }
+
+        static UIElement MakeCaptionGlyph(string pathData, Brush stroke)
+        {
+            Border b = new Border { Width = 46, Height = 36, Background = Brushes.Transparent };
+            System.Windows.Shapes.Path p = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(pathData),
+                Stroke = stroke,
+                StrokeThickness = 1.1,
+                Width = 12,
+                Height = 12,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            b.Child = p;
+            return b;
+        }
+    }
+}

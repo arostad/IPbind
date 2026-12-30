@@ -36,12 +36,12 @@ param(
 )
 
 # ==============================================================
-$Version = '2.3.166'     # <-- BUMP THIS each change (see scheme above)
+$Version = '2.3.167'     # <-- BUMP THIS each change (see scheme above)
 # ==============================================================
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $src  = Join-Path $here 'IPbind.cs'
-$man  = Join-Path $here 'app.manifest'
+$man  = Join-Path $here ($(if ($Channel -eq 'beta' -and (Test-Path (Join-Path $here 'app-beta.manifest'))) { 'app-beta.manifest' } else { 'app.manifest' }))
 $ico  = Join-Path $here ($(if ($Channel -eq 'beta') { 'app-beta.ico' } else { 'app.ico' }))
 $ver  = Join-Path $here 'Version.cs'
 $out  = Join-Path $here 'IPbind.exe'
@@ -128,10 +128,35 @@ if (Test-Path $ico) { $cscArgs = @("/win32icon:$ico", "/resource:$ico,IPbind.app
 else { Write-Warning 'app.ico not found in this folder - the exe (and its window/taskbar icon) will use the default icon.' }
 # Embedded so About's consent dialog shows exactly the installer's privacy page.
 # 2.3.153: the Beta has its own privacy page (its own ping Worker, which also
-# counts the state or province). Prod keeps installer\privacy.txt.
+# counts the region). Prod keeps installer\privacy.txt.
 $privacy = Join-Path $here ($(if ($Channel -eq 'beta') { 'installer\privacy-beta.txt' } else { 'installer\privacy.txt' }))
 if (-not (Test-Path $privacy)) { Write-Error "Missing $privacy"; return }
 $cscArgs = @("/resource:$privacy,IPbind.privacy.txt") + $cscArgs
+
+# Beta channel (2.3.167b+): compile the WPF UI alongside IPbind.cs into one exe.
+# Prod stays WinForms until Andy promotes WPF.
+if ($Channel -eq 'beta') {
+    $wpfDir = Join-Path (Split-Path -Parent $csc) 'WPF'
+    $wpfSources = Get-ChildItem (Join-Path $here 'wpf') -Recurse -Filter '*.cs' | Sort-Object FullName | Select-Object -ExpandProperty FullName
+    if (-not $wpfSources -or $wpfSources.Count -eq 0) { Write-Error 'Missing wpf\*.cs sources for beta build'; return }
+    $xamlResources = @(
+        @{ Path = (Join-Path $here 'wpf\Themes\ThemeDark.xaml');  Name = 'IPbind.wpf.Themes.ThemeDark.xaml' }
+        @{ Path = (Join-Path $here 'wpf\Themes\ThemeLight.xaml'); Name = 'IPbind.wpf.Themes.ThemeLight.xaml' }
+        @{ Path = (Join-Path $here 'wpf\Themes\Styles.xaml');     Name = 'IPbind.wpf.Themes.Styles.xaml' }
+    )
+    foreach ($xr in $xamlResources) {
+        if (-not (Test-Path $xr.Path)) { Write-Error "Missing $($xr.Path)"; return }
+        $cscArgs = @("/resource:$($xr.Path),$($xr.Name)") + $cscArgs
+    }
+    $cscArgs += @(
+        '/define:IPBIND_WPF'
+        '/main:IPbind.Wpf.WpfProgram'
+        "/r:$wpfDir\PresentationFramework.dll"
+        "/r:$wpfDir\PresentationCore.dll"
+        "/r:$wpfDir\WindowsBase.dll"
+        '/r:System.Xaml.dll'
+    ) + $wpfSources
+}
 
 Write-Host 'Compiling ...' -ForegroundColor Cyan
 & $csc @cscArgs

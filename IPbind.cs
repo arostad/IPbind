@@ -353,12 +353,12 @@ namespace IPbind
             if (!Enabled || !started) return;
             try
             {
-                if (!File.Exists(path))
+                if (!SettingsStore.Exists(path))
                 {
                     Write("INFO", "settings " + action + " missing " + path);
                     return;
                 }
-                string body = File.ReadAllText(path);
+                string body = SettingsStore.ReadAllText(path);
                 if (body.Length > 8000) body = body.Substring(0, 8000) + "\r\n...[truncated]";
                 Write("INFO", "settings " + action + " " + path + " (" + body.Length + " chars)\r\n" + body);
             }
@@ -1280,7 +1280,7 @@ namespace IPbind
         const string VersionUrl = ReleaseBaseUrl + "version.txt";
         // 2.3.153 Beta: beta/version.txt carries the b ("2.3.153b") and only the
         // b-named installer is published. Prod's version.txt stays numeric.
-        // Beta's privacy ping (country + state/province); prod never calls it.
+        // Beta's privacy ping (country + region); prod never calls it.
         const string BetaWorkerVersionUrl =
             "https://ipbind-beta-update-pings.dataspike.workers.dev/version.txt";
         const string ExeUrl = ReleaseBaseUrl + "IPbind.exe";
@@ -1362,8 +1362,8 @@ namespace IPbind
             return TryReadVersion(VersionUrl, out remoteText, out remote, out error);
         }
 
-        // The privacy ping Worker for this channel (prod: country; Beta since
-        // 2.3.153: country + state/province). GitHub is the fallback.
+        // The privacy ping Worker for this channel (Beta since 2.3.153 and prod
+        // since 2.3.166: country + region). GitHub is the fallback.
         public static string PingVersionUrl
         {
             get { return BuildInfo.IsBeta ? BetaWorkerVersionUrl : WorkerVersionUrl; }
@@ -2333,7 +2333,17 @@ namespace IPbind
 
             if (!string.IsNullOrEmpty(target) && File.Exists(target))
             {
-                try { StartApplication(target, helperPath); } catch { }
+                // paul blart High (prod PR #81): this runs after a refused update too, and the
+                // helper is elevated, so only restart a target that is itself validly signed by
+                // Andrew Rostad. The unsigned-test escape applies only to an unsigned test build.
+                // A target rejected by CheckHelperArguments is covered as well: an installed or
+                // portable IPbind is signed, and an unsigned target is never started.
+                try
+                {
+                    if (UnsignedTestSkipAllowed() || SignatureProblem(target) == null)
+                        StartApplication(target, helperPath);
+                }
+                catch { }
             }
             return true;
         }
@@ -2574,8 +2584,8 @@ namespace IPbind
             failures = 1;
             try
             {
-                if (!File.Exists(retryFile)) return false;
-                string[] parts = File.ReadAllText(retryFile).Trim().Split('|');
+                if (!SettingsStore.Exists(retryFile)) return false;
+                string[] parts = SettingsStore.ReadAllText(retryFile).Trim().Split('|');
                 if ((parts.Length != 2 && parts.Length != 3)
                     || !string.Equals(parts[0], BuildInfo.Version, StringComparison.Ordinal))
                     return false;
@@ -2599,8 +2609,8 @@ namespace IPbind
         {
             try
             {
-                if (!File.Exists(updateCheckFile)) return true;
-                string mode = File.ReadAllText(updateCheckFile).Trim();
+                if (!SettingsStore.Exists(updateCheckFile)) return true;
+                string mode = SettingsStore.ReadAllText(updateCheckFile).Trim();
                 return !string.Equals(mode, "manual", StringComparison.OrdinalIgnoreCase);
             }
             catch { return true; }
@@ -2750,8 +2760,8 @@ namespace IPbind
             string retryFile = Path.Combine(settings, RefreshRetryFileName);
             try
             {
-                if (File.Exists(failedFile)
-                    && string.Equals(File.ReadAllText(failedFile).Trim(), BuildInfo.Version, StringComparison.Ordinal))
+                if (SettingsStore.Exists(failedFile)
+                    && string.Equals(SettingsStore.ReadAllText(failedFile).Trim(), BuildInfo.Version, StringComparison.Ordinal))
                 {
                     DebugLog.Info("uninstaller refresh skipped: the installer for " + BuildInfo.Version + " was not found");
                     return false;
@@ -2793,16 +2803,16 @@ namespace IPbind
                 DebugLog.Warn("uninstaller refresh failed, starting normally: " + MostSpecificMessage(ex));
                 try
                 {
-                    Directory.CreateDirectory(settings);
+                    SettingsStore.EnsureDirectory(settings);
                     if (IsNotFoundFailure(ex))
-                        File.WriteAllText(failedFile, BuildInfo.Version);
+                        SettingsStore.WriteAllText(failedFile, BuildInfo.Version);
                     else
                     {
                         DateTime previousWhen;
                         int failures;
                         if (!TryReadRefreshRetry(retryFile, out previousWhen, out failures))
                             failures = 0;
-                        File.WriteAllText(retryFile, BuildInfo.Version + "|"
+                        SettingsStore.WriteAllText(retryFile, BuildInfo.Version + "|"
                             + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)
                             + "|" + (failures + 1).ToString(CultureInfo.InvariantCulture));
                     }
@@ -4308,7 +4318,7 @@ namespace IPbind
             if (files == null) return false;
             foreach (string f in files)
             {
-                try { if (!string.IsNullOrEmpty(f) && File.Exists(f)) return true; }
+                try { if (!string.IsNullOrEmpty(f) && SettingsStore.Exists(f)) return true; }
                 catch { }
             }
             return false;
@@ -4321,7 +4331,7 @@ namespace IPbind
             if (files == null) return 0;
             foreach (string f in files)
             {
-                if (!string.IsNullOrEmpty(f) && File.Exists(f)) { File.Delete(f); n++; }
+                if (!string.IsNullOrEmpty(f) && SettingsStore.Exists(f)) { SettingsStore.Delete(f); n++; }
             }
             return n;
         }
@@ -4365,16 +4375,16 @@ namespace IPbind
         UpdateInfo availableUpdate;
 
         // PROD WORDING IS BASELINE-LOCKED: PrivacyLine1 + "\r\n" + PrivacyLine2 must
-        // stay exactly as in prod 2.3.148 (.github/test/prod-privacy-baseline/
+        // stay exactly as in the locked baseline (.github/test/prod-privacy-baseline/
         // about.txt). build.yml's "Prod privacy guard" fails a prod build that
-        // differs or mentions state/province/region. Beta-only wording lives in
-        // PrivacyLine2Beta and is used only when isBeta is true.
+        // differs. Since prod 2.3.166 the prod Worker counts country and
+        // region, so PrivacyLine2 names both, the same as PrivacyLine2Beta.
         const string PrivacyLine1 = "Each update check sends one anonymous request to the IPbind update server.";
-        const string PrivacyLine2 = "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
-        // 2.3.156 Beta only: one paragraph that names country and state/province
-        // from the start (the Beta Worker keeps both). Replaces 2.3.153's
+        const string PrivacyLine2 = "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
+        // 2.3.156 Beta: one paragraph that names country and region
+        // from the start (the Beta Worker keeps both). Prod uses the same words since 2.3.166. Replaces 2.3.153's
         // separate "The Beta also counts..." sentence.
-        public const string PrivacyLine2Beta = "It counts only the country and state or province the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
+        public const string PrivacyLine2Beta = "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
         public const string ResetPopupsCaption = "Reset dismissed warning popups";
         public const string ResetPopupsDone = "Warning popups will show again.";
 
@@ -5057,9 +5067,9 @@ namespace IPbind
         {
             try
             {
-                if (!File.Exists(updateCheckFile)) return true;
+                if (!SettingsStore.Exists(updateCheckFile)) return true;
                 return !string.Equals(
-                    File.ReadAllText(updateCheckFile).Trim(), "manual", StringComparison.OrdinalIgnoreCase);
+                    SettingsStore.ReadAllText(updateCheckFile).Trim(), "manual", StringComparison.OrdinalIgnoreCase);
             }
             catch { return true; }
         }
@@ -5069,8 +5079,8 @@ namespace IPbind
             try
             {
                 string dir = Path.GetDirectoryName(updateCheckFile);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.WriteAllText(updateCheckFile, mode);
+                if (!string.IsNullOrEmpty(dir)) SettingsStore.EnsureDirectory(dir);
+                SettingsStore.WriteAllText(updateCheckFile, mode);
                 return true;
             }
             catch (Exception ex)
@@ -6641,6 +6651,17 @@ namespace IPbind
 
     static class AutoHideScrollBars
     {
+        // Test seam (UiShot scrollhide): when set, the hover checks read this screen
+        // point instead of the real cursor, so tests never move the mouse.
+        internal static Point? TestCursorOverride = null;
+
+        internal static Point CursorScreenPoint()
+        {
+            Point? t = TestCursorOverride;
+            if (t.HasValue) return t.Value;
+            return Cursor.Position;
+        }
+
         public static readonly TimeSpan CheckEvery = TimeSpan.FromMilliseconds(250);
         static readonly List<IAutoHideArea> areas = new List<IAutoHideArea>();
         static System.Windows.Forms.Timer timer;
@@ -6681,7 +6702,7 @@ namespace IPbind
         {
             DateTime now = DateTime.Now;
             Point cursor;
-            try { cursor = Cursor.Position; }
+            try { cursor = CursorScreenPoint(); }
             catch { return; }
             for (int i = 0; i < areas.Count; i++)
             {
@@ -6735,7 +6756,7 @@ namespace IPbind
             {
                 if (m.Msg != WM_MOUSEWHEEL) return false;
                 Point cursor;
-                try { cursor = Cursor.Position; }
+                try { cursor = CursorScreenPoint(); }
                 catch { return false; }
                 for (int i = 0; i < areas.Count; i++)
                 {
@@ -7142,7 +7163,7 @@ namespace IPbind
                 Rectangle thumb = ThumbRect();
                 if (thumb.IsEmpty) return;
                 Color fill = ThumbColor(false);
-                if (dragging || (box.State.PointerOver && thumb.Contains(PointToClient(Cursor.Position))))
+                if (dragging || (box.State.PointerOver && thumb.Contains(PointToClient(AutoHideScrollBars.CursorScreenPoint()))))
                     fill = ThumbColor(true);
                 using (SolidBrush br = new SolidBrush(fill))
                 using (GraphicsPath path = Rounded(thumb, Math.Max(2, thumb.Width / 2)))
@@ -7527,7 +7548,7 @@ namespace IPbind
         }
     }
 
-    class MainForm : Form
+    partial class MainForm : Form
     {
         static readonly string[] DefaultIPs = new string[] {
             "10.10.10.98/24",   "10.255.128.98/24", "10.255.255.98/24",
@@ -7647,7 +7668,7 @@ namespace IPbind
         // ---------------- helpers ----------------
         void EnsureAppDir()
         {
-            if (!Directory.Exists(AppDir)) Directory.CreateDirectory(AppDir);
+            if (!Directory.Exists(AppDir)) SettingsStore.EnsureDirectory(AppDir);
         }
 
         void Log(string msg) { Log(msg, "INFO"); }
@@ -7655,6 +7676,9 @@ namespace IPbind
         {
             string fileLevel = level == "ERR" ? "ERROR" : (string.IsNullOrEmpty(level) ? "INFO" : level);
             DebugLog.Write(fileLevel, msg);
+#if IPBIND_WPF
+            if (WpfLogSink != null) { WpfLogSink(msg, level); return; }
+#endif
             if (console.InvokeRequired)
             {
                 console.BeginInvoke((Action<string, string>)LogConsole, msg, level);
@@ -7768,7 +7792,7 @@ namespace IPbind
         {
             EnsureAppDir();
             string[] lines = SortIpList(CanonicalList());
-            File.WriteAllLines(StoreFile, lines); DebugLog.LogSettingsFile(StoreFile, "save-iplist");
+            SettingsStore.WriteAllLines(StoreFile, lines); DebugLog.LogSettingsFile(StoreFile, "save-iplist");
             txtIPs.Lines = lines;
             if (!quiet) Log("Saved " + lines.Length + " address(es) to disk.", "OK");
         }
@@ -7824,11 +7848,11 @@ namespace IPbind
 
         void LoadList()
         {
-            if (File.Exists(StoreFile))
+            if (SettingsStore.Exists(StoreFile))
             {
                 List<string> lines = new List<string>();
                 DebugLog.LogSettingsFile(StoreFile, "load-iplist");
-                foreach (string l in File.ReadAllLines(StoreFile))
+                foreach (string l in SettingsStore.ReadAllLines(StoreFile))
                 {
                     string t = (l ?? "").Trim();
                     if (t.Length > 0) lines.Add(t);
@@ -7875,8 +7899,8 @@ namespace IPbind
             Log("Restored defaults (added " + added + " missing; kept custom entries).", "OK");
         }
 
-        void SaveAdapter(string name, string mac, string desc) { EnsureAppDir(); File.WriteAllText(AdapterFile, AdapterMemory.Format(name, mac, desc)); DebugLog.LogSettingsFile(AdapterFile, "save-adapter"); }
-        string GetSavedAdapterText() { return File.Exists(AdapterFile) ? File.ReadAllText(AdapterFile) : null; }
+        void SaveAdapter(string name, string mac, string desc) { EnsureAppDir(); SettingsStore.WriteAllText(AdapterFile, AdapterMemory.Format(name, mac, desc)); DebugLog.LogSettingsFile(AdapterFile, "save-adapter"); }
+        string GetSavedAdapterText() { return SettingsStore.Exists(AdapterFile) ? SettingsStore.ReadAllText(AdapterFile) : null; }
 
         static string SafeMac(NetworkInterface ni)
         {
@@ -7906,10 +7930,10 @@ namespace IPbind
                 gwChoice = "";
                 try
                 {
-                    if (File.Exists(GatewayFile))
+                    if (SettingsStore.Exists(GatewayFile))
                     {
                         DebugLog.LogSettingsFile(GatewayFile, "load-gateway");
-                        foreach (string raw in File.ReadAllLines(GatewayFile))
+                        foreach (string raw in SettingsStore.ReadAllLines(GatewayFile))
                         {
                             string l = (raw ?? "").Trim();
                             int eq = l.IndexOf('=');
@@ -7946,7 +7970,7 @@ namespace IPbind
             try
             {
                 EnsureAppDir();
-                File.WriteAllLines(GatewayFile, new string[] {
+                SettingsStore.WriteAllLines(GatewayFile, new string[] {
                     "enabled=" + (chkGateway.Checked ? "1" : "0"),
                     "ip=" + gwChoice,
                     "gateway=" + txtGateway.Text.Trim(),
@@ -8287,7 +8311,7 @@ namespace IPbind
             pendingMissingAdapter = null;
             pendingMissingHeading = null;
             if (message == null) return;
-            try { if (File.Exists(AdapterPopupOffFile)) return; } catch { }
+            try { if (SettingsStore.Exists(AdapterPopupOffFile)) return; } catch { }
             bool dontRemind;
             if (AdapterMissingPrompt != null) dontRemind = AdapterMissingPrompt(message);
             else
@@ -8300,7 +8324,7 @@ namespace IPbind
             try
             {
                 EnsureAppDir();
-                File.WriteAllText(AdapterPopupOffFile, "Adapter-missing popup turned off in v" + BuildInfo.DisplayVersion + "\r\n");
+                SettingsStore.WriteAllText(AdapterPopupOffFile, "Adapter-missing popup turned off in v" + BuildInfo.DisplayVersion + "\r\n");
                 DebugLog.LogSettingsFile(AdapterPopupOffFile, "save-adapter-popup-off");
             }
             catch (Exception ex)
@@ -8610,10 +8634,10 @@ namespace IPbind
         {
             try
             {
-                if (File.Exists(KeepDhcpFile))
+                if (SettingsStore.Exists(KeepDhcpFile))
                 {
                     DebugLog.LogSettingsFile(KeepDhcpFile, "load-keepdhcp");
-                    keepDhcpPref = File.ReadAllText(KeepDhcpFile).Trim() != "0";
+                    keepDhcpPref = SettingsStore.ReadAllText(KeepDhcpFile).Trim() != "0";
                 }
             }
             catch { keepDhcpPref = true; }
@@ -8624,7 +8648,7 @@ namespace IPbind
 
         void SaveKeepDhcpPref()
         {
-            try { EnsureAppDir(); File.WriteAllText(KeepDhcpFile, keepDhcpPref ? "1" : "0"); DebugLog.LogSettingsFile(KeepDhcpFile, "save-keepdhcp"); }
+            try { EnsureAppDir(); SettingsStore.WriteAllText(KeepDhcpFile, keepDhcpPref ? "1" : "0"); DebugLog.LogSettingsFile(KeepDhcpFile, "save-keepdhcp"); }
             catch { }
         }
 
@@ -8641,7 +8665,7 @@ namespace IPbind
                 chkKeepDhcp.Checked = supported && keepDhcpPref;
             }
             finally { settingKeepDhcp = false; }
-            keepDhcpTip.SetToolTip(chkKeepDhcp, supported ? KeepDhcpTipOn : KeepDhcpTipOff);
+            if (keepDhcpTip != null) keepDhcpTip.SetToolTip(chkKeepDhcp, supported ? KeepDhcpTipOn : KeepDhcpTipOff);
             if (!supported && alias != null && coexistNoteFor != alias)
             {
                 coexistNoteFor = alias;
@@ -8671,12 +8695,12 @@ namespace IPbind
         KeepRecord LoadRecord(string guid)
         {
             string path = RecordPath(guid);
-            if (path == null || !File.Exists(path)) return null;
+            if (path == null || !SettingsStore.Exists(path)) return null;
             try
             {
                 KeepRecord r = new KeepRecord();
                 bool sawMode = false, sawDns = false;
-                foreach (string raw in File.ReadAllLines(path))
+                foreach (string raw in SettingsStore.ReadAllLines(path))
                 {
                     string l = (raw ?? "").Trim();
                     int eq = l.IndexOf('=');
@@ -8723,9 +8747,9 @@ namespace IPbind
                 lines.Add("dns=" + (r.DnsChanged ? "1" : "0"));
                 // 2.3.162 (X5): write a temp file, then move it into place, so a crash or power
                 // loss never leaves a half-written record.
-                File.WriteAllLines(path + ".tmp", lines.ToArray());
-                if (File.Exists(path)) File.Replace(path + ".tmp", path, null);
-                else File.Move(path + ".tmp", path);
+                SettingsStore.WriteAllLines(path + ".tmp", lines.ToArray());
+                if (SettingsStore.Exists(path)) SettingsStore.Replace(path + ".tmp", path, null);
+                else SettingsStore.Move(path + ".tmp", path);
                 return true;
             }
             catch (Exception ex)
@@ -8739,7 +8763,7 @@ namespace IPbind
         {
             string path = RecordPath(guid);
             if (path == null) return;
-            try { if (File.Exists(path)) File.Delete(path); } catch { }
+            try { if (SettingsStore.Exists(path)) SettingsStore.Delete(path); } catch { }
         }
 
         // Targeted undo. Route first, by next hop only: never "gateway=all".
@@ -8874,15 +8898,15 @@ namespace IPbind
         void RememberDnsRegister(string guid)
         {
             string path = DnsRegisterPath(guid);
-            if (path == null || File.Exists(path)) return;
+            if (path == null || SettingsStore.Exists(path)) return;
             string mode = ReadDnsRegister(guid);
             if (mode == null) return;
             try
             {
                 EnsureAppDir();
-                File.WriteAllText(path + ".tmp", mode);   // 2.3.162 (X5): temp file, then move
-                if (File.Exists(path)) File.Replace(path + ".tmp", path, null);
-                else File.Move(path + ".tmp", path);
+                SettingsStore.WriteAllText(path + ".tmp", mode);   // 2.3.162 (X5): temp file, then move
+                if (SettingsStore.Exists(path)) SettingsStore.Replace(path + ".tmp", path, null);
+                else SettingsStore.Move(path + ".tmp", path);
             }
             catch { }
         }
@@ -8892,9 +8916,9 @@ namespace IPbind
             string path = DnsRegisterPath(guid);
             try
             {
-                if (path != null && File.Exists(path))
+                if (path != null && SettingsStore.Exists(path))
                 {
-                    string v = File.ReadAllText(path).Trim().ToLowerInvariant();
+                    string v = SettingsStore.ReadAllText(path).Trim().ToLowerInvariant();
                     if (v == "none" || v == "primary" || v == "both") return v;
                 }
             }
@@ -8905,7 +8929,7 @@ namespace IPbind
         void ForgetDnsRegister(string guid)
         {
             string path = DnsRegisterPath(guid);
-            try { if (path != null && File.Exists(path)) File.Delete(path); } catch { }
+            try { if (path != null && SettingsStore.Exists(path)) SettingsStore.Delete(path); } catch { }
         }
 
         static bool InSubnet(uint addr, uint ip, int prefix)
@@ -10038,7 +10062,7 @@ namespace IPbind
         bool ShowDhcpReminderIfNeeded()
         {
             if (IsDisposed) return false;
-            try { if (File.Exists(DhcpReminderFile)) return true; } catch { }
+            try { if (SettingsStore.Exists(DhcpReminderFile)) return true; } catch { }
             bool proceed, remember;
             using (DhcpReminderForm reminder = new DhcpReminderForm(this, dark, sc))
             {
@@ -10056,7 +10080,7 @@ namespace IPbind
             try
             {
                 EnsureAppDir();
-                File.WriteAllText(DhcpReminderFile, "Return to DHCP reminder dismissed in v" + BuildInfo.DisplayVersion + "\r\n"); DebugLog.LogSettingsFile(DhcpReminderFile, "save-reminder");
+                SettingsStore.WriteAllText(DhcpReminderFile, "Return to DHCP reminder dismissed in v" + BuildInfo.DisplayVersion + "\r\n"); DebugLog.LogSettingsFile(DhcpReminderFile, "save-reminder");
             }
             catch (Exception ex)
             {
@@ -10580,6 +10604,540 @@ namespace IPbind
                 lblIPs.NoteColor = dark ? SubCol : Color.FromArgb(90, 90, 90);
             AlignGatewayPair(btnRefresh);
             this.ResumeLayout(true);
+        }
+    }
+    internal static class SettingsStore
+    {
+        public const string Header = "; IPbind portable settings (2.3.167). Keep this file next to the exe.";
+
+        // Test seams.
+        internal static string ExePathOverride { get; set; }
+        internal static string AppDataDirOverride { get; set; }
+        internal static bool? InstalledOverride { get; set; }
+
+        static readonly object gate = new object();
+        static bool decided;
+        static bool portable;
+        static bool iniActive;
+        static bool fellBack;
+        static string iniPath;
+
+        public static string ExePath
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(ExePathOverride)) return ExePathOverride;
+                return System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+            }
+        }
+
+        public static string AppDataDir
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(AppDataDirOverride)) return AppDataDirOverride;
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    BuildInfo.AppName);
+            }
+        }
+
+        // The installed copy: unins000.exe next to the exe, and this channel's
+        // HKCU uninstall entry points at that folder. Anything else is portable.
+        public static bool IsInstalledCopy(string exePath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(exePath)) return false;
+                string dir = Path.GetDirectoryName(Path.GetFullPath(exePath));
+                if (string.IsNullOrEmpty(dir) || !File.Exists(Path.Combine(dir, "unins000.exe")))
+                    return false;
+                string uninstall;
+                return InstalledVersionSync.TryReadUninstallString(dir, out uninstall);
+            }
+            catch { return false; }
+        }
+
+        public static string IniPathFor(string exePath)
+        {
+            string full = Path.GetFullPath(exePath);
+            string dir = Path.GetDirectoryName(full);
+            string name = Path.GetFileNameWithoutExtension(full);
+            return Path.Combine(dir, name + ".settings.ini");
+        }
+
+        static void Decide()
+        {
+            lock (gate)
+            {
+                if (decided) return;
+                decided = true;
+                bool installed = InstalledOverride.HasValue
+                    ? InstalledOverride.Value
+                    : IsInstalledCopy(ExePath);
+                portable = !installed;
+                iniActive = false;
+                fellBack = false;
+                iniPath = null;
+                if (!portable) return;
+                try { iniPath = IniPathFor(ExePath); }
+                catch { fellBack = true; return; }
+                if (FolderWritable(Path.GetDirectoryName(iniPath))) iniActive = true;
+                else fellBack = true;
+            }
+        }
+
+        // Forget the decision (tests change the seams between cases).
+        internal static void ResetDecision()
+        {
+            lock (gate) { decided = false; }
+        }
+
+        public static bool IsPortable { get { Decide(); return portable; } }
+        // Portable and the ini next to the exe is in use.
+        public static bool IniActive { get { Decide(); return iniActive; } }
+        // Portable but the exe folder is not writable: settings go to the
+        // isolated fallback folder inside AppData, never the installed copy's files.
+        public static bool FellBackToAppData { get { Decide(); return fellBack; } }
+        public static string IniPath { get { Decide(); return iniPath; } }
+
+        public static bool FolderWritable(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
+            string probe = Path.Combine(dir, ".ipbind-write-" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+                return true;
+            }
+            catch { return false; }
+            finally { try { if (File.Exists(probe)) File.Delete(probe); } catch { } }
+        }
+
+        static string NormDir(string dir)
+        {
+            return Path.GetFullPath(dir).TrimEnd('\\', '/');
+        }
+
+        // The ini key for a path, or null when the path is not a settings file
+        // directly inside %APPDATA%\<AppName>.
+        static string KeyFor(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            Decide();
+            if (!iniActive) return null;
+            try
+            {
+                string full = Path.GetFullPath(path);
+                string dir = Path.GetDirectoryName(full);
+                if (dir == null) return null;
+                if (!string.Equals(NormDir(dir), NormDir(AppDataDir), StringComparison.OrdinalIgnoreCase))
+                    return null;
+                return Path.GetFileName(full).ToLowerInvariant();
+            }
+            catch { return null; }
+        }
+
+        // ---- ini reading and writing ----
+
+        static Dictionary<string, string> ReadIni(string path)
+        {
+            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!File.Exists(path)) return map;
+            string text = File.ReadAllText(path, Encoding.UTF8);
+            string current = null;
+            StringBuilder body = null;
+            bool first = true;
+            string[] rawLines = text.Replace("\r\n", "\n").Split('\n');
+            // A file that ends with a newline splits into a trailing empty piece
+            // that is not a line; without this the last section gained a blank line.
+            int rawCount = rawLines.Length;
+            if (rawCount > 0 && rawLines[rawCount - 1].Length == 0) rawCount--;
+            for (int ri = 0; ri < rawCount; ri++)
+            {
+                string line = rawLines[ri];
+                if (first)
+                {
+                    first = false;
+                    if (line.Length > 0 && line[0] == '\uFEFF') line = line.Substring(1);
+                }
+                if (line.Length >= 2 && line[0] == '[' && line[line.Length - 1] == ']')
+                {
+                    if (current != null) map[current] = body.ToString();
+                    current = line.Substring(1, line.Length - 2).Trim().ToLowerInvariant();
+                    body = new StringBuilder();
+                    continue;
+                }
+                if (current == null) continue; // header or stray line
+                if (line.StartsWith(" ", StringComparison.Ordinal)) line = line.Substring(1);
+                else if (line.Length == 0) { /* tolerate a bare empty line */ }
+                body.Append(line).Append("\r\n");
+            }
+            if (current != null) map[current] = body.ToString();
+            return map;
+        }
+
+        static string Serialize(Dictionary<string, string> map)
+        {
+            List<string> keys = new List<string>(map.Keys);
+            keys.Sort(StringComparer.OrdinalIgnoreCase);
+            StringBuilder sb = new StringBuilder();
+            sb.Append(Header).Append("\r\n");
+            foreach (string k in keys)
+            {
+                sb.Append('[').Append(k).Append("]\r\n");
+                string body = map[k] ?? "";
+                string norm = body.Replace("\r\n", "\n").Replace('\r', '\n');
+                if (norm.Length == 0) continue;
+                string[] lines = norm.Split('\n');
+                int count = lines.Length;
+                if (count > 0 && lines[count - 1].Length == 0) count--; // trailing newline
+                for (int i = 0; i < count; i++)
+                    sb.Append(' ').Append(lines[i]).Append("\r\n");
+            }
+            return sb.ToString();
+        }
+
+        // Atomic: write a temp file beside the ini, then replace/move it into place.
+        static void WriteIni(string path, Dictionary<string, string> map)
+        {
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, Serialize(map), new UTF8Encoding(false));
+                if (File.Exists(path))
+                {
+                    try { File.Replace(tmp, path, null); }
+                    catch (IOException)
+                    {
+                        File.Copy(tmp, path, true);
+                        File.Delete(tmp);
+                    }
+                }
+                else File.Move(tmp, path);
+            }
+            finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+        }
+
+        static void Put(string key, string contents)
+        {
+            lock (gate)
+            {
+                Dictionary<string, string> map = ReadIni(iniPath);
+                map[key] = contents ?? "";
+                WriteIni(iniPath, map);
+            }
+        }
+
+        static void Remove(string key)
+        {
+            lock (gate)
+            {
+                if (!File.Exists(iniPath)) return;
+                Dictionary<string, string> map = ReadIni(iniPath);
+                if (!map.ContainsKey(key)) return;
+                map.Remove(key);
+                WriteIni(iniPath, map);
+            }
+        }
+
+        static string Lines(string[] lines)
+        {
+            if (lines == null || lines.Length == 0) return "";
+            return string.Join("\r\n", lines) + "\r\n";
+        }
+
+        static string[] SplitLines(string text)
+        {
+            List<string> result = new List<string>();
+            if (string.IsNullOrEmpty(text)) return result.ToArray();
+            string norm = text.Replace("\r\n", "\n").Replace('\r', '\n');
+            string[] parts = norm.Split('\n');
+            int count = parts.Length;
+            if (count > 0 && parts[count - 1].Length == 0) count--;
+            for (int i = 0; i < count; i++) result.Add(parts[i]);
+            return result.ToArray();
+        }
+
+        // ---- portable fallback isolation (2.3.167b) ----
+
+        // Folder name under %APPDATA%\<AppName> that holds the portable copy's
+        // settings when it cannot write next to its exe.
+        public const string FallbackFolderName = "portable-fallback";
+
+        public static string FallbackDir
+        {
+            get { return Path.Combine(AppDataDir, FallbackFolderName); }
+        }
+
+        // Where this copy keeps its settings, for the Settings window to show:
+        // the ini next to the exe, the isolated fallback folder, or AppData.
+        public static string StorageLocation
+        {
+            get
+            {
+                Decide();
+                if (iniActive) return iniPath;
+                if (fellBack) return FallbackDir;
+                return AppDataDir;
+            }
+        }
+
+        // In fallback mode a settings path directly inside %APPDATA%\<AppName>
+        // is redirected to the same file name in the isolated fallback folder.
+        // Every other path, and every path of the installed copy or the ini
+        // mode, is returned unchanged.
+        static string MapPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return path;
+            Decide();
+            if (!fellBack) return path;
+            try
+            {
+                string full = Path.GetFullPath(path);
+                string dir = Path.GetDirectoryName(full);
+                if (dir == null) return path;
+                if (!string.Equals(NormDir(dir), NormDir(AppDataDir), StringComparison.OrdinalIgnoreCase))
+                    return path;
+                return Path.Combine(FallbackDir, Path.GetFileName(full));
+            }
+            catch { return path; }
+        }
+
+        // ---- the File-shaped helpers the app calls ----
+
+        public static bool Exists(string path)
+        {
+            string key = KeyFor(path);
+            if (key == null) return File.Exists(MapPath(path));
+            lock (gate) { return ReadIni(iniPath).ContainsKey(key); }
+        }
+
+        public static string ReadAllText(string path)
+        {
+            string key = KeyFor(path);
+            if (key == null) return File.ReadAllText(MapPath(path));
+            lock (gate)
+            {
+                Dictionary<string, string> map = ReadIni(iniPath);
+                string v;
+                if (!map.TryGetValue(key, out v)) throw new FileNotFoundException("Setting not found", path);
+                return v;
+            }
+        }
+
+        public static string[] ReadAllLines(string path)
+        {
+            return SplitLines(ReadAllText(path));
+        }
+
+        public static void WriteAllText(string path, string contents)
+        {
+            string key = KeyFor(path);
+            if (key == null) { WriteFile(MapPath(path), contents, null); return; }
+            Put(key, contents);
+        }
+
+        public static void WriteAllLines(string path, string[] lines)
+        {
+            string key = KeyFor(path);
+            if (key == null) { WriteFile(MapPath(path), null, lines); return; }
+            Put(key, Lines(lines));
+        }
+
+        public static void Delete(string path)
+        {
+            string key = KeyFor(path);
+            if (key == null) { File.Delete(MapPath(path)); return; }
+            Remove(key);
+        }
+
+        // Writes a real settings file. In fallback mode the isolated folder is
+        // created on demand; other modes write exactly as before.
+        static void WriteFile(string real, string text, string[] lines)
+        {
+            Decide();
+            if (fellBack)
+            {
+                string dir = Path.GetDirectoryName(real);
+                if (dir != null && string.Equals(NormDir(dir), NormDir(FallbackDir), StringComparison.OrdinalIgnoreCase))
+                    Directory.CreateDirectory(dir);
+            }
+            if (lines != null) File.WriteAllLines(real, lines);
+            else File.WriteAllText(real, text);
+        }
+
+        static void Rename(string src, string dst, bool replace)
+        {
+            string ks = KeyFor(src);
+            string kd = KeyFor(dst);
+            if (ks == null && kd == null)
+            {
+                string rs = MapPath(src);
+                string rd = MapPath(dst);
+                Decide();
+                if (fellBack) Directory.CreateDirectory(FallbackDir);
+                if (replace) File.Replace(rs, rd, null);
+                else File.Move(rs, rd);
+                return;
+            }
+            if (ks == null || kd == null)
+                throw new IOException("Cannot move a setting between the ini and a file.");
+            lock (gate)
+            {
+                Dictionary<string, string> map = ReadIni(iniPath);
+                string v;
+                if (!map.TryGetValue(ks, out v)) throw new FileNotFoundException("Setting not found", src);
+                map.Remove(ks);
+                map[kd] = v;
+                WriteIni(iniPath, map);
+            }
+        }
+
+        public static void Move(string src, string dst) { Rename(src, dst, false); }
+        public static void Replace(string src, string dst, string backup) { Rename(src, dst, true); }
+
+        // The folder a settings file lives in. With the ini in use nothing is
+        // created under %APPDATA%.
+        public static void EnsureDirectory(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return;
+            Decide();
+            if (iniActive)
+            {
+                try
+                {
+                    if (string.Equals(NormDir(dir), NormDir(AppDataDir), StringComparison.OrdinalIgnoreCase))
+                        return;
+                }
+                catch { }
+            }
+            if (fellBack)
+            {
+                try
+                {
+                    if (string.Equals(NormDir(dir), NormDir(AppDataDir), StringComparison.OrdinalIgnoreCase))
+                    {
+                        Directory.CreateDirectory(FallbackDir);
+                        return;
+                    }
+                }
+                catch { }
+            }
+            Directory.CreateDirectory(dir);
+        }
+
+        // ---- Settings window helpers (portable copy) ----
+
+        public static bool IniExists()
+        {
+            Decide();
+            return iniPath != null && File.Exists(iniPath);
+        }
+
+        // Names of the installed copy's settings files in %APPDATA%\<AppName>.
+        public static string[] InstalledSettingsFiles()
+        {
+            string dir = AppDataDir;
+            if (!Directory.Exists(dir)) return new string[0];
+            List<string> found = new List<string>();
+            foreach (string f in Directory.GetFiles(dir, "*.txt"))
+                found.Add(Path.GetFileName(f));
+            found.Sort(StringComparer.OrdinalIgnoreCase);
+            return found.ToArray();
+        }
+
+        public static bool CanImport()
+        {
+            Decide();
+            return iniActive && !File.Exists(iniPath) && InstalledSettingsFiles().Length > 0;
+        }
+
+        // Copies the installed copy's settings files into the ini. Returns the count.
+        public static int ImportInstalled()
+        {
+            Decide();
+            if (!iniActive) return 0;
+            int n = 0;
+            lock (gate)
+            {
+                Dictionary<string, string> map = ReadIni(iniPath);
+                foreach (string name in InstalledSettingsFiles())
+                {
+                    string src = Path.Combine(AppDataDir, name);
+                    map[name.ToLowerInvariant()] = File.ReadAllText(src);
+                    n++;
+                }
+                WriteIni(iniPath, map);
+            }
+            return n;
+        }
+
+        // Result the Settings window shows after Reset.
+        public sealed class ResetResult
+        {
+            public readonly bool Success;
+            public readonly string Message;
+            internal ResetResult(bool success, string message)
+            {
+                Success = success;
+                Message = message;
+            }
+        }
+
+        // Reset settings: removes only the portable ini. In fallback mode it
+        // clears only the isolated fallback folder, never the installed copy's
+        // files in %APPDATA%\<AppName>.
+        public static ResetResult ResetPortableSettings()
+        {
+            Decide();
+            lock (gate)
+            {
+                if (iniActive)
+                {
+                    if (File.Exists(iniPath)) File.Delete(iniPath);
+                    return new ResetResult(true, "Portable settings were reset.");
+                }
+                if (fellBack)
+                {
+                    string dir = FallbackDir;
+                    try
+                    {
+                        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                    }
+                    catch (Exception ex)
+                    {
+                        return new ResetResult(false,
+                            "Settings were not reset. The portable fallback folder " + dir +
+                            " could not be cleared: " + ex.Message);
+                    }
+                    return new ResetResult(true,
+                        "Portable settings were reset. Only the portable fallback folder " + dir +
+                        " was cleared. The installed app's settings were not changed.");
+                }
+                return new ResetResult(false,
+                    "Settings were not reset. This reset is only for the portable copy of IPbind.");
+            }
+        }
+
+        // One-time notice when the portable copy had to fall back. The flag
+        // lives in the isolated fallback folder, because the exe folder is not
+        // writable and the AppData folder itself belongs to the installed copy.
+        public const string FallbackNoticeFile = "portable-fallback-notice.txt";
+
+        public static bool TakeFallbackNotice()
+        {
+            Decide();
+            if (!fellBack) return false;
+            try
+            {
+                string flag = Path.Combine(FallbackDir, FallbackNoticeFile);
+                if (File.Exists(flag)) return false;
+                Directory.CreateDirectory(FallbackDir);
+                File.WriteAllText(flag, "Shown in v" + BuildInfo.DisplayVersion + "\r\n");
+                return true;
+            }
+            catch { return true; }
         }
     }
 }

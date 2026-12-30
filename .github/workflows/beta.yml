@@ -421,11 +421,11 @@ jobs:
           - Since 2.3.152b: separate messages for an adapter that isn't connected, one whose MAC is shared by two adapters, one hidden because the list shows only wired adapters (tick Show all adapters), and one whose name now belongs to a different adapter. In that last case IPbind looks for the adapter by its MAC. If it can't find exactly one match, it selects nothing and the warning names both MACs. The warning and popup now also appear when no wired adapter is listed at all.
           - New in 2.3.153b: About has a "Reset dismissed warning popups" button in place of the popup check box. It brings back every warning you turned off (the "Before you start" Return to DHCP reminder and the missing-adapter popup), and it's grayed out when nothing is turned off.
           - New in 2.3.153b: after an in-app update, IPbind Beta restarts by itself again. Before, the update installed but the app stayed closed.
-          - New in 2.3.153b: the Beta has its own update-check counter. Like prod's, it keeps no IP address or identifier; it also counts the state or province the request came from.
+          - New in 2.3.153b: the Beta has its own update-check counter. Like prod's, it keeps no IP address or identifier; it also counts the region the request came from.
           - The version reads ${VERSION}b in the release title, the installer name, version.txt and the program's product version. Only the b installer is published.
           - New in 2.3.154b: fixed a crash at launch ("SetCompatibleTextRenderingDefault must be called before...") that could happen when the first-launch uninstaller refresh failed to download. IPbind Beta now logs a warning and starts normally.
           - New in 2.3.155b: test runs of IPbind no longer count as update checks (an internal switch skips the counter); real installs are counted as before.
-          - New in 2.3.156b: the Beta privacy text (installer page and About) now says in one place that the counter keeps the country and the state or province.
+          - New in 2.3.156b: the Beta privacy text (installer page and About) now says in one place that the counter keeps the country and region.
           - New in 2.3.156b: with "Check for updates at launch" turned off, IPbind Beta no longer downloads the one-time uninstaller repair on its own, so it makes no network calls unless you ask. If that repair download fails, it isn't retried at every launch.
           - New in 2.3.157b: if that one-time uninstaller repair download fails because of a connection problem (offline, a proxy or captive portal, a GitHub outage, a timeout), IPbind Beta tries it again at a later launch (at most about once an hour) instead of giving up for good. It stops for a version only when GitHub no longer has that version's installer (HTTP 404).
           - New in 2.3.157b: the Beta privacy text (installer page) now mentions that one-time repair download; before, it said downloads happen only after you choose to update.
@@ -461,7 +461,13 @@ jobs:
           - New in 2.3.164b: tests and build process only, no change to what the app does: new automatic checks force an update to fail and require the old app to come back (with deliberately broken installers that must be caught).
           - New in 2.3.165b: when an update fails and your current version is kept, you are now told why. During an update from an older Beta, the new installer shows a message that IPbind couldn't install the update and kept your current version, that another program, often antivirus, may have blocked the file, and where its log is. From this version on, IPbind itself shows the reason once when it restarts after a failed update, and the installer stays quiet so you see one message, not two. If the installer can't even put the previous version back, it now tells you where the saved copy is and to reinstall from ipbind.com.
           - New in 2.3.165b: tests only, no change to what the app does: the failed-update checks now also require that message (and its absence when the app will show the reason), force a failed put-back and require the saved-copy message, plant a failed-update note and require IPbind to show it once and remove it, and deliberately broken copies without each of these must be caught.
-          - New in ${VERSION}b: the update-failed notice now opens in front of other windows.
+          - New in 2.3.166b: the update-failed notice now opens in front of other windows.
+          - New in ${VERSION}b: Beta now uses a new WPF interface (Layout C) with crisp vector icons, a single accent color (#195AA0), and dark and light themes that follow your Windows setting. Production remains the WinForms app.
+          - New in ${VERSION}b: added a Settings window with General (reset dismissed warning popups), Gateway (optional gateway and DNS), and Storage (for portable copies).
+          - New in ${VERSION}b: portable copies now store settings in a .settings.ini file beside the executable, falling back to an isolated %APPDATA%\IPbind Beta\portable-fallback folder with a one-time notice if the executable's folder is read-only.
+          - New in ${VERSION}b: added a built-in Help window with a CIDR Notation & Subnet Reference topic and offline PDF export.
+          - New in ${VERSION}b: wired launch and manual in-app update checks in the WPF UI (keeping the standard auto/manual update-check.txt setting), MAC-verified remembered-adapter matching, and startup notices.
+          - New in ${VERSION}b: fixed mixed-DPI window scaling and clipping when moving windows between monitors with different display scaling.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 

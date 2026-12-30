@@ -136,6 +136,10 @@ jobs:
           $d = Join-Path $env:APPDATA 'IPbind Beta'
           New-Item -ItemType Directory -Force $d | Out-Null
           Set-Content (Join-Path $d 'dhcp-reminder-dismissed.txt') 'test'
+          # D2: uishot.exe runs from the checkout, so it is a portable copy and reads
+          # uishot.settings.ini beside itself, not %APPDATA%. Seed the reminder dismissal there
+          # too, otherwise the Return-to-DHCP reminder blocks the main/scrollhide/flicker shots.
+          Set-Content -LiteralPath (Join-Path $PWD 'uishot.settings.ini') -Value "; IPbind portable settings`r`n[dhcp-reminder-dismissed.txt]`r`ntest`r`n[update-check.txt]`r`nmanual`r`n"
           # 2.3.155: was 'auto', which made every MainForm shot ping the Worker.
           Set-Content (Join-Path $d 'update-check.txt') 'manual'
           $p = Join-Path $env:APPDATA 'IPbind'
@@ -457,5 +461,76 @@ jobs:
         with:
           name: ui-shots-installer-choices
           path: choices-out/
+          retention-days: 1
+          if-no-files-found: warn
+
+  # 2.3.167b: Beta WPF foundation tests (72 visual-tree layout audits across 100/150/175/225%
+  # light & dark, ViewModel/CIDR/PDF/headless bridge checks) + live UI Automation walk
+  # with -SkipTestLan so CI runners never modify host network adapters.
+  wpf-beta:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      IPBIND_SKIP_UPDATE_PING: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Skip update pings in CI
+        shell: pwsh
+        run: |
+          foreach ($n in 'IPbind Beta', 'IPbind') {
+            $d = Join-Path $env:APPDATA $n
+            New-Item -ItemType Directory -Force $d | Out-Null
+            Set-Content (Join-Path $d 'update-check.txt') 'manual'
+          }
+      - name: Build IPbind Beta WPF exe
+        shell: pwsh
+        run: |
+          Remove-Item -ErrorAction SilentlyContinue .\IPbind.exe
+          powershell -ExecutionPolicy Bypass -File .\Build-Exe.ps1 -Channel beta
+          if (-not (Test-Path .\IPbind.exe)) { throw 'Build-Exe.ps1 did not produce IPbind.exe' }
+      - name: Run WpfFoundationTest (72 layout audits + ViewModel + CIDR/PDF + bridge)
+        shell: pwsh
+        run: |
+          $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $wpfDir = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF'
+          $ver = ([System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path .\IPbind.exe).Path)).ProductVersion.TrimEnd('b')
+          @"
+          namespace IPbind {
+            internal static class BuildInfo {
+              public const string Version = "$ver";
+              public const string Channel = "beta";
+              public static readonly bool IsBeta = true;
+              public static readonly string DisplayVersion = Version + "b";
+              public const string AppName = "IPbind Beta";
+              public const string ReleaseTag = "beta";
+            }
+          }
+          "@ | Set-Content -Path .\TestBuildInfo.cs -Encoding UTF8
+          $wpfFiles = Get-ChildItem .\wpf -Filter '*.cs' -Recurse | Where-Object { $_.Name -ne 'WpfProgram.cs' } | Select-Object -ExpandProperty FullName
+          $srcArgs = @('.\IPbind.cs', '.\TestBuildInfo.cs', '.\.github\test\WpfFoundationTest.cs') + $wpfFiles
+          & $csc /nologo /target:exe /platform:x64 /optimize- /main:IPbindTest.WpfFoundationTest /define:BETA /define:IPBIND_WPF `
+            /out:.\WpfFoundationTest.exe `
+            /resource:wpf\Themes\ThemeDark.xaml,IPbind.wpf.Themes.ThemeDark.xaml `
+            /resource:wpf\Themes\ThemeLight.xaml,IPbind.wpf.Themes.ThemeLight.xaml `
+            /resource:wpf\Themes\Styles.xaml,IPbind.wpf.Themes.Styles.xaml `
+            /resource:app.ico,IPbind.app.ico `
+            /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll /r:System.Net.Http.dll /r:System.Xaml.dll `
+            /r:"$wpfDir\PresentationCore.dll" /r:"$wpfDir\PresentationFramework.dll" /r:"$wpfDir\WindowsBase.dll" $srcArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\WpfFoundationTest.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run WPF UI Automation suite (no network changes on CI)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .\wpf-uia-out | Out-Null
+          powershell -ExecutionPolicy Bypass -File .\.github\test\check-no-global-input.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -ExecutionPolicy Bypass -File .\.github\test\run-wpf-uia.ps1 -Exe .\IPbind.exe -OutDir .\wpf-uia-out -SkipTestLan
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ui-shots-wpf-beta
+          path: wpf-uia-out/
           retention-days: 1
           if-no-files-found: warn

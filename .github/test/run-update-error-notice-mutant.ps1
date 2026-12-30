@@ -16,11 +16,27 @@ $work = New-IPbindScratchDir -Name 'notice-mutant'
 foreach ($f in 'Build-Exe.ps1', 'app.manifest', 'app.ico', 'app-beta.ico') { Copy-Item (Join-Path $root $f) $work }
 New-Item -ItemType Directory -Force (Join-Path $work 'installer') | Out-Null
 Copy-Item (Join-Path $root 'installer\privacy*.txt') (Join-Path $work 'installer')
-$src = [IO.File]::ReadAllText((Join-Path $root 'IPbind.cs'))
-$find = 'ShowUpdateFailedNoticeIfNeeded();'
-$n = ([regex]::Matches($src, [regex]::Escape($find))).Count
-if ($n -ne 1) { throw "mutant no-app-read: expected exactly one '$find' in IPbind.cs, found $n" }
-[IO.File]::WriteAllText((Join-Path $work 'IPbind.cs'), $src.Replace($find, '/* mutant: no app-side read */'))
+# Beta 2.3.167b is the WPF app: Build-Exe.ps1 -Channel beta needs the wpf sources/themes and app-beta.manifest.
+if (Test-Path (Join-Path $root 'wpf')) { Copy-Item -Recurse (Join-Path $root 'wpf') (Join-Path $work 'wpf') }
+if (Test-Path (Join-Path $root 'app-beta.manifest')) { Copy-Item (Join-Path $root 'app-beta.manifest') $work }
+# The Beta WPF app reads update-error.txt in StartupNoticeCoordinator; the WinForms
+# path (prod) reads it in ShowUpdateFailedNoticeIfNeeded. Mutate whichever the channel uses.
+$coord = Join-Path $root 'wpf\Services\StartupNoticeCoordinator.cs'
+if ($Channel -eq 'beta' -and (Test-Path $coord)) {
+  $src = [IO.File]::ReadAllText($coord)
+  $find = 'UpdateErrorNotice.Take(exeDirectory)'
+  $n = ([regex]::Matches($src, [regex]::Escape($find))).Count
+  if ($n -ne 1) { throw "mutant no-app-read: expected exactly one '$find' in StartupNoticeCoordinator.cs, found $n" }
+  $dst = Join-Path $work 'wpf\Services\StartupNoticeCoordinator.cs'
+  [IO.File]::WriteAllText($dst, $src.Replace($find, '(string)null /* mutant: no app-side read */'))
+  Copy-Item (Join-Path $root 'IPbind.cs') (Join-Path $work 'IPbind.cs')
+} else {
+  $src = [IO.File]::ReadAllText((Join-Path $root 'IPbind.cs'))
+  $find = 'ShowUpdateFailedNoticeIfNeeded();'
+  $n = ([regex]::Matches($src, [regex]::Escape($find))).Count
+  if ($n -ne 1) { throw "mutant no-app-read: expected exactly one '$find' in IPbind.cs, found $n" }
+  [IO.File]::WriteAllText((Join-Path $work 'IPbind.cs'), $src.Replace($find, '/* mutant: no app-side read */'))
+}
 & powershell -NoProfile -File (Join-Path $work 'Build-Exe.ps1') -Channel $Channel
 $mutant = Join-Path $work 'IPbind.exe'
 if (-not (Test-Path $mutant)) { throw 'mutant no-app-read: build failed' }

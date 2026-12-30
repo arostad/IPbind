@@ -244,6 +244,70 @@ namespace IPbindTest
                     new string[] { "--apply-update", pendingExe, target, Sha256(pendingExe), "999999" });
                 Expect(Sha256(target) == targetHash, "e2e exe update, tampered pending with a matching hash: the target is unchanged");
                 Expect(!File.Exists(pendingExe), "e2e exe update, tampered pending: the staged file was deleted");
+
+                // paul blart High (prod PR #81): a REFUSED update must not launch the target.
+                // The helper used to start target whenever it existed, even after the update
+                // was refused, so a caller could get an unsigned exe started by the elevated helper.
+                // The stand-in target (this unsigned test exe) writes relaunched.txt next to
+                // itself when it is started with --cleanup-update-helper.
+                string rlDir = Path.Combine(work, "refused-relaunch");
+                Directory.CreateDirectory(rlDir);
+                string rlMarker = Path.Combine(rlDir, "relaunched.txt");
+                string rlErr = Path.Combine(rlDir, "update-error.txt");
+                IPbind.UpdateChecker.HelperPathForChecks = Path.Combine(rlDir, ".IPbind-update-helper-" + Hex32() + ".exe");
+                Environment.SetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE", null);
+                // (1) exe update: unsigned pending, unsigned target named like the installed exe.
+                string rlTarget = Path.Combine(rlDir, ExpectedExeName());
+                CopyRetry(self, rlTarget);
+                string rlPending = Path.Combine(rlDir, "IPbind.exe." + Hex32() + ".new");
+                File.Copy(self, rlPending, true);
+                IPbind.UpdateChecker.TryRunApplyUpdate(
+                    new string[] { "--apply-update", rlPending, rlTarget, Sha256(rlPending), "999999" });
+                for (int i = 0; i < 30 && !File.Exists(rlMarker); i++) Thread.Sleep(100);
+                Thread.Sleep(500);
+                Expect(File.Exists(rlErr) && File.ReadAllText(rlErr).IndexOf("refused", StringComparison.OrdinalIgnoreCase) >= 0,
+                    "e2e refused exe update (unsigned target, flag off): update-error.txt says it was refused"
+                    + (File.Exists(rlErr) ? " (" + File.ReadAllText(rlErr).Trim() + ")" : " (no file)"));
+                Expect(!File.Exists(rlMarker), "e2e refused exe update (unsigned target, flag off): the unsigned target was NOT launched");
+                // (2) exe update whose target name is refused by CheckHelperArguments (evil.exe), flag off.
+                try { File.Delete(rlMarker); File.Delete(rlErr); } catch { }
+                string rlEvil = Path.Combine(rlDir, "evil.exe");
+                CopyRetry(self, rlEvil);
+                string rlPending2 = Path.Combine(rlDir, "IPbind.exe." + Hex32() + ".new");
+                File.Copy(self, rlPending2, true);
+                IPbind.UpdateChecker.TryRunApplyUpdate(
+                    new string[] { "--apply-update", rlPending2, rlEvil, Sha256(rlPending2), "999999" });
+                for (int i = 0; i < 30 && !File.Exists(rlMarker); i++) Thread.Sleep(100);
+                Thread.Sleep(500);
+                Expect(File.Exists(rlErr), "e2e refused exe update to evil.exe (flag off): update-error.txt was written");
+                Expect(!File.Exists(rlMarker), "e2e refused exe update to evil.exe (flag off): the unsigned target was NOT launched");
+                // (3) installer update refused (unsigned pending installer), unsigned installed exe present.
+                try { File.Delete(rlMarker); File.Delete(rlErr); } catch { }
+                string rlPending3 = Path.Combine(rlDir, "IPbind-Installer-v2.3.163b-beta.exe." + Hex32() + ".new");
+                File.Copy(self, rlPending3, true);
+                IPbind.UpdateChecker.TryRunApplyUpdate(
+                    new string[] { "--apply-installer-update", rlPending3, rlDir, Sha256(rlPending3), "999999" });
+                for (int i = 0; i < 30 && !File.Exists(rlMarker); i++) Thread.Sleep(100);
+                Thread.Sleep(500);
+                Expect(File.Exists(rlErr) && File.ReadAllText(rlErr).IndexOf("refused", StringComparison.OrdinalIgnoreCase) >= 0,
+                    "e2e refused installer update (unsigned installed exe, flag off): update-error.txt says it was refused"
+                    + (File.Exists(rlErr) ? " (" + File.ReadAllText(rlErr).Trim() + ")" : " (no file)"));
+                Expect(!File.Exists(rlMarker), "e2e refused installer update (unsigned installed exe, flag off): the unsigned target was NOT launched");
+                // Control: with the unsigned-test flag on (unsigned test build), a refused update still
+                // restarts the unsigned target, so unsigned local test builds keep working.
+                try { File.Delete(rlMarker); File.Delete(rlErr); } catch { }
+                // A well-named staged file in the wrong folder is refused even with the flag on.
+                string rlPending4 = Path.Combine(work, "IPbind.exe." + Hex32() + ".new");
+                File.Copy(self, rlPending4, true);
+                Environment.SetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE", "1");
+                IPbind.UpdateChecker.TryRunApplyUpdate(
+                    new string[] { "--apply-update", rlPending4, rlTarget, Sha256(rlPending4), "999999" });
+                Environment.SetEnvironmentVariable("IPBIND_TEST_ALLOW_UNSIGNED_UPDATE", null);
+                for (int i = 0; i < 50 && !File.Exists(rlMarker); i++) Thread.Sleep(100);
+                Expect(File.Exists(rlErr), "e2e refused exe update (test flag on): the staged file in the wrong folder was refused");
+                Expect(File.Exists(rlMarker), "e2e refused exe update (test flag on, unsigned test build): the unsigned target was restarted (control)");
+                for (int i = 0; i < 40; i++) { try { File.Delete(rlTarget); break; } catch { Thread.Sleep(250); } }
+                IPbind.UpdateChecker.HelperPathForChecks = helper;
                 // Exe update, test flag ON, but the target is not an IPbind exe name: refused, nothing replaced.
                 string evil = Path.Combine(inst, "evil.exe");
                 CopyRetry(self, evil);

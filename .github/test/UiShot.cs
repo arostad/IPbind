@@ -572,12 +572,12 @@ namespace IPbindTest
                 string[] privLines = (priv.Text ?? "").Replace("\r\n", "\n").Split('\n');
                 lines.Add("privacy lines=" + privLines.Length + " text=" + (priv.Text ?? "").Replace("\r\n", " | ") + " bounds=" + priv.Bounds);
                 // 2.3.156: two lines in both channels. The Beta's second line names
-                // country and state or province from the start; prod stays country-only.
+                // country and region from the start; prod says the same since 2.3.166.
                 if (privLines.Length != 2
                     || privLines[0] != "Each update check sends one anonymous request to the IPbind update server."
                     || privLines[1] != (IPbind.BuildInfo.IsBeta
-                        ? "It counts only the country and state or province the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used."
-                        : "It counts only the country the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used."))
+                        ? "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used."
+                        : "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. Your IP address is never stored, and no identifiers, cookies, or telemetry are used."))
                     lines.Add("PRIVACY WORDING");
                 Size privNeed = TextRenderer.MeasureText(priv.Text ?? "", priv.Font, new Size(priv.Width, int.MaxValue),
                     TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
@@ -739,7 +739,7 @@ namespace IPbindTest
             while (DateTime.UtcNow < until)
             {
                 Point p = FlickerPoint(step++, formR, boxR);
-                try { Cursor.Position = p; } catch { }
+                IPbind.AutoHideScrollBars.TestCursorOverride = p;
                 Point client = main.PointToClient(p);
                 int lp = (client.Y << 16) | (client.X & 0xFFFF);
                 SendMessage(main.Handle, WM_MOUSEMOVE, IntPtr.Zero, new IntPtr(lp));
@@ -755,7 +755,7 @@ namespace IPbindTest
             int during = box.DebugPaintCount - start;
             // Park the cursor still, keep the combo focused, and watch for a loop.
             Point park = new Point(formR.X + formR.Width / 2, formR.Y + formR.Height / 2);
-            try { Cursor.Position = park; } catch { }
+            IPbind.AutoHideScrollBars.TestCursorOverride = park;
             Pump(200);
             int idleStart = box.DebugPaintCount;
             DateTime idleUntil = DateTime.UtcNow.AddSeconds(2);
@@ -898,7 +898,7 @@ namespace IPbindTest
         {
             int problems = 0;
             if (box.MaxFirstLine() <= 0) return 0;
-            try { Cursor.Position = away; } catch { }
+            IPbind.AutoHideScrollBars.TestCursorOverride = away;
             Pump(5800);
             lines.Add(name + " after 5.8s away shown=" + box.BarShown + " pointer=" + box.State.PointerOver);
             if (box.BarShown) { lines.Add("SCROLLHIDE STILL SHOWN after idle " + name); problems++; }
@@ -916,7 +916,7 @@ namespace IPbindTest
             Rectangle bar = box.OverlayScreenRect;
             if (bar.IsEmpty) { lines.Add("SCROLLHIDE no overlay " + name); return problems + 1; }
             Point onBar = new Point(bar.X + Math.Max(1, bar.Width / 2), bar.Y + bar.Height / 2);
-            try { Cursor.Position = onBar; } catch { }
+            IPbind.AutoHideScrollBars.TestCursorOverride = onBar;
             Pump(800);
             lines.Add(name + " on bar shown=" + box.BarShown + " rect=" + bar);
             if (!box.BarShown) { lines.Add("SCROLLHIDE NOT SHOWN on hover " + name); problems++; }
@@ -938,7 +938,7 @@ namespace IPbindTest
                 if (!box.BarShown) { lines.Add("SCROLLHIDE HID ON HOVERED APPEND " + name); problems++; }
             }
 
-            try { Cursor.Position = away; } catch { }
+            IPbind.AutoHideScrollBars.TestCursorOverride = away;
             Pump(400);
             if (log != null)
             {
@@ -952,7 +952,7 @@ namespace IPbindTest
             // Wheel over the area should show the bar.
             Rectangle area = box.RectangleToScreen(box.ClientRectangle);
             Point mid = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
-            try { Cursor.Position = mid; } catch { }
+            IPbind.AutoHideScrollBars.TestCursorOverride = mid;
             Pump(400);
             box.HandleWheel(-120 << 16);
             Pump(300);
@@ -961,19 +961,21 @@ namespace IPbindTest
 
             if (full)
             {
-                try { Cursor.Position = away; } catch { }
+                IPbind.AutoHideScrollBars.TestCursorOverride = away;
                 Pump(400);
                 box.ScrollToFirst(Math.Max(1, box.MaxFirstLine() / 3));
                 Pump(200);
                 int keyBefore = box.FirstVisibleLine();
                 box.Focus(); Pump(200);
-                SendKeys.SendWait("{PGDN}");
+                // D4: keys go to the box's own HWND (no global keyboard input).
+                SendMessage(box.Handle, 0x0100, (IntPtr)0x22, IntPtr.Zero); // WM_KEYDOWN VK_NEXT
+                SendMessage(box.Handle, 0x0101, (IntPtr)0x22, IntPtr.Zero); // WM_KEYUP VK_NEXT
                 Pump(400);
                 lines.Add(name + " after pgdn shown=" + box.BarShown + " first=" + box.FirstVisibleLine() + " (was " + keyBefore + ")");
                 if (!box.BarShown) { lines.Add("SCROLLHIDE KEYBOARD DID NOT SHOW " + name); problems++; }
                 if (box.FirstVisibleLine() == keyBefore) { lines.Add("SCROLLHIDE KEYBOARD DID NOT MOVE " + name); problems++; }
 
-                try { Cursor.Position = onBar; } catch { }
+                IPbind.AutoHideScrollBars.TestCursorOverride = onBar;
                 Pump(400);
                 box.ScrollToFirst(Math.Max(1, box.MaxFirstLine() / 3));
                 Pump(400);
@@ -984,13 +986,18 @@ namespace IPbindTest
                     int before = box.FirstVisibleLine();
                     Point dragFrom = new Point(thumb.X + thumb.Width / 2, thumb.Y + thumb.Height / 2);
                     Point dragTo = new Point(dragFrom.X, Math.Min(area.Bottom - 4, dragFrom.Y + Math.Max(30, area.Height / 3)));
-                    try { Cursor.Position = dragFrom; } catch { }
+                    IPbind.AutoHideScrollBars.TestCursorOverride = dragFrom;
                     Pump(200);
-                    MouseEvent(2); // left down
+                    // D4: drag the thumb with mouse messages on the overlay bar's own HWND.
+                    IntPtr ov = OverlayHandle(box);
+                    Point cFrom = OverlayClient(box, ov, dragFrom);
+                    Point cTo = OverlayClient(box, ov, dragTo);
+                    SendMessage(ov, 0x0201, (IntPtr)1, MakeLParam(cFrom)); // WM_LBUTTONDOWN MK_LBUTTON
                     Pump(80);
-                    try { Cursor.Position = dragTo; } catch { }
+                    SendMessage(ov, 0x0200, (IntPtr)1, MakeLParam(cTo)); // WM_MOUSEMOVE MK_LBUTTON
                     Pump(200);
-                    MouseEvent(4); // left up
+                    SendMessage(ov, 0x0202, IntPtr.Zero, MakeLParam(cTo)); // WM_LBUTTONUP
+                    Pump(300);
                     Pump(300);
                     int after = box.FirstVisibleLine();
                     lines.Add(name + " drag first " + before + " -> " + after + " shown=" + box.BarShown);
@@ -1000,7 +1007,7 @@ namespace IPbindTest
                 else lines.Add("SCROLLHIDE no thumb to drag " + name);
             }
 
-            try { Cursor.Position = away; } catch { }
+            IPbind.AutoHideScrollBars.TestCursorOverride = away;
             Pump(5800);
             int paints0 = box.DebugPaintCount;
             Pump(2000);
@@ -1013,9 +1020,24 @@ namespace IPbindTest
 
         [DllImport("user32.dll", EntryPoint = "SendMessage", CharSet = CharSet.Auto)]
         static extern IntPtr SendMessageRect(IntPtr hWnd, int msg, IntPtr wParam, ref RECT lParam);
-        [DllImport("user32.dll")]
-        static extern void mouse_event(int flags, int dx, int dy, int data, IntPtr extra);
-        static void MouseEvent(int flags) { mouse_event(flags, 0, 0, 0, IntPtr.Zero); }
+        static IntPtr MakeLParam(Point p) { return (IntPtr)(((p.Y & 0xFFFF) << 16) | (p.X & 0xFFFF)); }
+
+        // The overlay scrollbar HWND of an auto-hide area (console or IP list).
+        static IntPtr OverlayHandle(object box)
+        {
+            object core = box;
+            System.Reflection.FieldInfo cf = box.GetType().GetField("core", F);
+            if (cf != null) core = cf.GetValue(box);
+            System.Reflection.FieldInfo of = core.GetType().GetField("overlay", F);
+            System.Windows.Forms.Control ov = (System.Windows.Forms.Control)of.GetValue(core);
+            return ov.Handle;
+        }
+
+        static Point OverlayClient(object box, IntPtr overlay, Point screen)
+        {
+            System.Windows.Forms.Control ov = System.Windows.Forms.Control.FromHandle(overlay);
+            return ov.PointToClient(screen);
+        }
 
 
         // The auto-hide overlay is meant to sit in the text box's reserved right margin.

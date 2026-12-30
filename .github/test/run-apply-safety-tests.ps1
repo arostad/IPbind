@@ -168,7 +168,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Upgrade-uninstaller unit tests failed' }
 # 2.3.161: Apply / Return to DHCP against a fake adapter: the Keep DHCP record always
 # matches what IPbind added, DNS registration is restored, a stale record gives no
 # netsh errors, and the inside-DHCP-network / in-use paths (simulated lease and ARP).
-foreach ($t in 'TitleBarTest', 'ApplyListTest', 'AdapterMemoryTest', 'ApplyRecordTest') {
+# 2.3.167: Settings window + portable settings ini.
+foreach ($t in 'TitleBarTest', 'ApplyListTest', 'AdapterMemoryTest', 'ApplyRecordTest', 'SettingsStoreTest') {
   $out = "$($t.ToLower())s.exe"
   & $csc /nologo /warnaserror+ /target:exe "/out:$out" "/main:IPbindTest.$t" `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
@@ -232,3 +233,7 @@ $srcText = Get-Content -Raw .\IPbind.cs
 $bare = [regex]::Matches($srcText, '(RunProc|ProcessStartInfo|Process\.Start)\(\s*"(netsh|ipconfig)(\.exe)?"')
 if ($bare.Count -gt 0) { throw "IPbind.cs starts netsh/ipconfig by bare name: $(($bare | ForEach-Object { $_.Value }) -join ', ')" }
 Write-Host 'PASS netsh/ipconfig are started by full System32 path'
+
+# 2.3.167b (Standards v0.1.64 / gilfoyle H1): UIA tests must not use global input APIs.
+& (Join-Path $PSScriptRoot 'check-no-global-input.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'check-no-global-input.ps1 failed' }
