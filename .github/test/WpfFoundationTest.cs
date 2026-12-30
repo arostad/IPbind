@@ -65,6 +65,8 @@ namespace IPbindTest
             TestStage7ProdGaps();
             TestStage8IconsAndFooters();
             TestStage9ProdGaps();
+            TestStage10ButtonsAndGold();
+            TestStage10BetaIconGold();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -697,6 +699,206 @@ namespace IPbindTest
 
 
 
+
+        static void TestStage10ButtonsAndGold()
+        {
+            Color gold = Color.FromRgb(0xEF, 0xB1, 0x00);
+            // Prod 2.3.166 UiCopy constants and the colours WinForms derives for FlatStyle.Flat buttons.
+            Color apply = Color.FromRgb(46, 125, 50);        // #2E7D32
+            Color applyHover = Color.FromRgb(0x37, 0x96, 0x3C);
+            Color applyPressed = Color.FromRgb(0x75, 0xBC, 0x79);
+            Color applyDisabledText = Color.FromRgb(0x10, 0x29, 0x11);
+            Color ret = Color.FromRgb(25, 90, 160);           // #195AA0
+            Color retHover = Color.FromRgb(0x1E, 0x6C, 0xC0);
+            Color retPressed = Color.FromRgb(0x68, 0x99, 0xD1);
+            Color retDisabledText = Color.FromRgb(0x09, 0x1E, 0x35);
+
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                string tag = theme.ToString();
+                DhcpReminderView warn = new DhcpReminderView();
+                ThemeManager.ApplyTheme(warn.Resources, theme);
+                LayoutControl(warn, 640, 700);
+
+                // 1. Gold
+                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush", "LogWarnBrush" })
+                {
+                    object o = warn.TryFindResource(key);
+                    Assert(BrushColor(o as Brush) == gold, "Gold token " + key + " is #EFB100 (" + tag + "): " + BrushColor(o as Brush));
+                }
+                TextBlock eyebrow = null;
+                List<DependencyObject> wt = new List<DependencyObject>();
+                S9Walk(warn, wt);
+                foreach (DependencyObject d in wt) { TextBlock tb = d as TextBlock; if (tb != null && tb.Text == "BEFORE YOU START") eyebrow = tb; }
+                Assert(eyebrow != null && BrushColor(eyebrow.Foreground) == gold, "BEFORE YOU START eyebrow is #EFB100 (" + tag + "): " + BrushColor(eyebrow == null ? null : eyebrow.Foreground));
+                List<Shape> tri = new List<Shape>();
+                foreach (DependencyObject d in wt) { Shape s = d as Shape; if (s != null) tri.Add(s); }
+                int goldShapes = 0, otherAmber = 0;
+                foreach (Shape s in tri)
+                {
+                    Color f = BrushColor(s.Fill), st = BrushColor(s.Stroke);
+                    if (f == gold || st == gold) goldShapes++;
+                    if ((f.A > 0 && f != gold && IsAmberish(f)) || (st.A > 0 && st != gold && IsAmberish(st))) otherAmber++;
+                }
+                Assert(goldShapes >= 4 && otherAmber == 0, "Warning triangle and risk icons are #EFB100 (" + tag + "): gold shapes=" + goldShapes + " other amber=" + otherAmber);
+
+                MainWindowViewModel mainVm = new MainWindowViewModel(new FakeNetworkService(true), () => "19:12:30");
+                mainVm.Initialize();
+                MainWindowView main = new MainWindowView(mainVm);
+                ThemeManager.ApplyTheme(main.Resources, theme);
+                LayoutControl(main, 1120, 782);
+                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush", "LogWarnBrush" })
+                    Assert(BrushColor(main.TryFindResource(key) as Brush) == gold, "Main gold token " + key + " is #EFB100 (" + tag + "): " + BrushColor(main.TryFindResource(key) as Brush));
+
+                // 2. Apply / Return colours, borders, glyphs, size, type
+                Button applyBtn = FindByAutomationId<Button>(main, AutomationIds.MainApplyButton);
+                Button retBtn = FindByAutomationId<Button>(main, AutomationIds.MainReturnToDhcpButton);
+                S10Action(applyBtn, "Apply", apply, applyHover, applyPressed, applyDisabledText, tag);
+                S10Action(retBtn, "Return", ret, retHover, retPressed, retDisabledText, tag);
+                Assert(applyBtn != null && applyBtn.Content is string && (string)applyBtn.Content == "Apply Static IPs", "Apply has no glyph prefix, as in prod (" + tag + "): " + (applyBtn == null ? "null" : applyBtn.Content.GetType().Name));
+                Assert(retBtn != null && retBtn.Content is string && (string)retBtn.Content == "Return to DHCP", "Return has no glyph prefix, as in prod (" + tag + "): " + (retBtn == null ? "null" : retBtn.Content.GetType().Name));
+                Assert(applyBtn != null && Math.Abs(applyBtn.Height - 58) < 0.1 && Math.Abs(applyBtn.FontSize - 16) < 0.1 && applyBtn.FontWeight == FontWeights.Bold, "Apply keeps 58 DIP and 16 Bold (" + tag + ")");
+                Assert(retBtn != null && Math.Abs(retBtn.Height - 58) < 0.1 && Math.Abs(retBtn.FontSize - 16) < 0.1 && retBtn.FontWeight == FontWeights.Bold, "Return keeps 58 DIP and 16 Bold (" + tag + ")");
+
+                // 3. Replica identical to main Return
+                Border replica = null;
+                foreach (DependencyObject d in wt)
+                {
+                    Border b = d as Border;
+                    TextBlock t = b == null ? null : b.Child as TextBlock;
+                    if (t != null && t.Text == "Return to DHCP") replica = b;
+                }
+                TextBlock rt = replica == null ? null : replica.Child as TextBlock;
+                Assert(replica != null && BrushColor(replica.Background) == ret, "Replica fill equals main Return #195AA0 (" + tag + "): " + BrushColor(replica == null ? null : replica.Background));
+                Assert(replica != null && S9Radius(replica.CornerRadius, 0), "Replica corners are square like main Return (" + tag + "): " + (replica == null ? "null" : replica.CornerRadius.ToString()));
+                Assert(replica != null && replica.BorderThickness.Left == 0 && replica.BorderThickness.Top == 0, "Replica has no border, like prod Return (" + tag + ")");
+                Assert(rt != null && retBtn != null && Math.Abs(rt.FontSize - retBtn.FontSize) < 0.1 && rt.FontWeight == retBtn.FontWeight && BrushColor(rt.Foreground) == Colors.White, "Replica type equals main Return 16 Bold white (" + tag + "): " + (rt == null ? "null" : rt.FontSize + " " + rt.FontWeight));
+                Assert(replica != null && replica.Child is TextBlock, "Replica has no glyph, like main Return (" + tag + ")");
+
+                // 4. Dialog footer buttons share the main secondary style family
+                Button saveList = FindByAutomationId<Button>(main, AutomationIds.MainSaveListButton);
+                NoticeDialogView notice = new NoticeDialogView("Adapter not connected", "The adapter is not connected.", true);
+                PrivacyConsentView privacy = new PrivacyConsentView("Privacy");
+                AboutView about = new AboutView(new AboutViewModel(new FakeSettingsAppService(false)));
+                SettingsView settings = new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General));
+                HelpView help = new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId));
+                FrameworkElement[] roots = new FrameworkElement[] { warn, warn, notice, privacy, privacy, about, about, settings, settings, help };
+                string[] ids = new string[] { AutomationIds.DhcpReminderContinueButton, AutomationIds.DhcpReminderExitButton, AutomationIds.NoticeOkButton, AutomationIds.PrivacyAgreeButton, AutomationIds.PrivacyCancelButton, AutomationIds.AboutCheckUpdatesButton, AutomationIds.AboutCloseButton, AutomationIds.SettingsSaveButton, AutomationIds.SettingsCloseButton, AutomationIds.HelpCloseButton };
+                for (int i = 0; i < roots.Length; i++)
+                {
+                    ThemeManager.ApplyTheme(roots[i].Resources, theme);
+                    LayoutControl(roots[i], roots[i] == help ? 980 : roots[i] == notice ? 520 : 640, 700);
+                    Button b = FindByAutomationId<Button>(roots[i], ids[i]);
+                    Border bd = b == null ? null : FindTemplateBorder(b);
+                    Border sb = saveList == null ? null : FindTemplateBorder(saveList);
+                    bool same = b != null && saveList != null && bd != null && sb != null
+                        && BrushColor(b.Background) == BrushColor(saveList.Background)
+                        && BrushColor(b.BorderBrush) == BrushColor(saveList.BorderBrush)
+                        && b.BorderThickness == saveList.BorderThickness
+                        && bd.CornerRadius == sb.CornerRadius
+                        && Math.Abs(b.FontSize - saveList.FontSize) < 0.1
+                        && b.FontWeight == saveList.FontWeight
+                        && S10TriggerBrush(b, "IsMouseOver") == S10TriggerBrush(saveList, "IsMouseOver")
+                        && S10TriggerBrush(b, "IsPressed") == S10TriggerBrush(saveList, "IsPressed");
+                    Assert(same, "Dialog footer button " + ids[i] + " shares main secondary style (" + tag + "): fill=" + BrushColor(b == null ? null : b.Background) + " vs " + BrushColor(saveList == null ? null : saveList.Background) + " border=" + BrushColor(b == null ? null : b.BorderBrush) + " vs " + BrushColor(saveList == null ? null : saveList.BorderBrush) + " font=" + (b == null ? 0 : b.FontSize) + "/" + (b == null ? "" : b.FontWeight.ToString()) + " vs " + (saveList == null ? 0 : saveList.FontSize));
+                }
+
+                // 5. Every button radius 0
+                FrameworkElement[] all = new FrameworkElement[] { warn, notice, privacy, about, settings, help, main };
+                foreach (FrameworkElement root in all)
+                {
+                    List<DependencyObject> tree = new List<DependencyObject>();
+                    S9Walk(root, tree);
+                    int n = 0, bad = 0;
+                    foreach (DependencyObject d in tree)
+                    {
+                        Button b = d as Button;
+                        if (b == null) continue;
+                        Border bd = FindTemplateBorder(b);
+                        if (bd == null) continue;
+                        n++;
+                        if (!S9Radius(bd.CornerRadius, 0)) bad++;
+                    }
+                    Assert(n > 0 && bad == 0, "All buttons have radius 0 (" + root.GetType().Name + ", " + tag + "): buttons=" + n + " rounded=" + bad);
+                }
+                object tok = main.TryFindResource("ButtonCornerRadius");
+                Assert(tok is CornerRadius && S9Radius((CornerRadius)tok, 0), "Design token ButtonCornerRadius is 0 (" + tag + ")");
+                Assert(BrushColor(main.TryFindResource("ApplyBgBrush") as Brush) == apply && BrushColor(main.TryFindResource("ReturnBgBrush") as Brush) == ret, "Apply/Return tokens equal prod constants (" + tag + ")");
+            }
+        }
+
+        static bool IsAmberish(Color c)
+        {
+            return c.R > 120 && c.G > 70 && c.B < 140 && c.R >= c.G && c.G > c.B + 20;
+        }
+
+        static Color S10TriggerBrush(Button b, string property)
+        {
+            if (b == null || b.Template == null) return Colors.Transparent;
+            foreach (Trigger t in b.Template.Triggers)
+            {
+                if (t.Property == null || t.Property.Name != property) continue;
+                foreach (SetterBase sb in t.Setters)
+                {
+                    Setter s = sb as Setter;
+                    if (s == null || s.Property != Border.BackgroundProperty) continue;
+                    Brush direct = s.Value as Brush;
+                    if (direct != null) return BrushColor(direct);
+                    DynamicResourceExtension dyn = s.Value as DynamicResourceExtension;
+                    if (dyn != null) return BrushColor(b.TryFindResource(dyn.ResourceKey) as Brush);
+                }
+            }
+            return Colors.Transparent;
+        }
+
+        static void S10Action(Button b, string name, Color normal, Color hover, Color pressed, Color disabledText, string tag)
+        {
+            Border bd = b == null ? null : FindTemplateBorder(b);
+            Assert(b != null && BrushColor(b.Background) == normal, name + " normal fill equals prod " + normal + " (" + tag + "): " + BrushColor(b == null ? null : b.Background));
+            Assert(b != null && S10TriggerBrush(b, "IsMouseOver") == hover, name + " hover fill equals prod flat hover " + hover + " (" + tag + "): " + S10TriggerBrush(b, "IsMouseOver"));
+            Assert(b != null && S10TriggerBrush(b, "IsPressed") == pressed, name + " pressed fill equals prod flat pressed " + pressed + " (" + tag + "): " + S10TriggerBrush(b, "IsPressed"));
+            Assert(bd != null && bd.BorderThickness.Left == 0 && bd.BorderThickness.Top == 0, name + " has prod BorderSize 0 (" + tag + "): " + (bd == null ? "null" : bd.BorderThickness.ToString()));
+            if (b != null)
+            {
+                b.IsEnabled = false;
+                b.ApplyTemplate();
+                LayoutControl(b, b.ActualWidth > 0 ? b.ActualWidth : 200, 58);
+                bd = FindTemplateBorder(b);
+                Color fill = BrushColor(bd == null ? null : bd.Background);
+                Assert(Math.Abs(b.Opacity - 1) < 0.01 && fill == normal && BrushColor(b.Foreground) == disabledText,
+                    name + " disabled keeps prod fill and uses prod disabled text " + disabledText + " (" + tag + "): opacity=" + b.Opacity + " fill=" + fill + " text=" + BrushColor(b.Foreground));
+                b.IsEnabled = true;
+            }
+        }
+
+
+        static void TestStage10BetaIconGold()
+        {
+            string path = System.IO.Path.Combine(Environment.CurrentDirectory, "app-beta.ico");
+            if (!File.Exists(path)) path = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app-beta.ico");
+            Assert(File.Exists(path), "Beta icon app-beta.ico found for gold check: " + path);
+            if (!File.Exists(path)) return;
+            int gold = 0, oldAmber = 0;
+            using (FileStream fs = File.OpenRead(path))
+            {
+                IconBitmapDecoder dec = new IconBitmapDecoder(fs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                foreach (BitmapFrame frame in dec.Frames)
+                {
+                    FormatConvertedBitmap conv = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+                    int stride = conv.PixelWidth * 4;
+                    byte[] px = new byte[stride * conv.PixelHeight];
+                    conv.CopyPixels(px, stride, 0);
+                    for (int i = 0; i < px.Length; i += 4)
+                    {
+                        if (px[i + 3] < 250) continue;
+                        if (px[i + 2] == 0xEF && px[i + 1] == 0xB1 && px[i] == 0x00) gold++;
+                        if (px[i + 2] == 0xFF && px[i + 1] == 0xC8 && px[i] == 0x3D) oldAmber++;
+                    }
+                }
+            }
+            Assert(gold > 0 && oldAmber == 0, "Beta icon glyph is #EFB100: gold=" + gold + " old #FFC83D=" + oldAmber);
+        }
+
         static void TestStage9ProdGaps()
         {
             foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
@@ -865,7 +1067,7 @@ namespace IPbindTest
             foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
             {
                 string tag = theme.ToString();
-                Color amber = theme == AppTheme.Dark ? Color.FromRgb(0xFF, 0xC8, 0x3D) : Color.FromRgb(156, 92, 0);
+                Color amber = Color.FromRgb(0xEF, 0xB1, 0x00); // Andy: every gold/amber element is #EFB100
                 DhcpReminderView view = new DhcpReminderView();
                 ThemeManager.ApplyTheme(view.Resources, theme);
                 LayoutControl(view, 640, 700);
@@ -939,8 +1141,8 @@ namespace IPbindTest
                 CheckBox chk = FindByAutomationId<CheckBox>(notice, AutomationIds.NoticeDontRemindCheck);
                 Assert(ok != null && Math.Abs(ok.ActualWidth - 150) < 0.6 && Math.Abs(ok.ActualHeight - 40) < 0.6,
                     "Notice OK is prod 150x40 (" + tag + "): " + (ok == null ? "null" : ok.ActualWidth + "x" + ok.ActualHeight));
-                Assert(ok != null && BrushColor(ok.Background) == Color.FromRgb(25, 90, 160) && Math.Abs(ok.FontSize - 14) < 0.1 && ok.FontWeight == FontWeights.SemiBold,
-                    "Notice OK keeps #195AA0 and prod 14 semibold (" + tag + ")");
+                Assert(ok != null && Math.Abs(ok.FontSize - 13.5) < 0.1 && ok.FontWeight == FontWeights.Normal,
+                    "Notice OK uses the shared secondary button type, 13.5 regular (" + tag + ")");
                 if (footer != null && ok != null)
                 {
                     Point p = ok.TranslatePoint(new Point(0, 0), footer);
@@ -1002,7 +1204,7 @@ namespace IPbindTest
         static void S8Button(FrameworkElement root, string id, double width, double exact, double height)
         {
             Button b = FindByAutomationId<Button>(root, id);
-            bool ok = b != null && Math.Abs(b.ActualHeight - height) < 0.6 && Math.Abs(b.FontSize - 14) < 0.1
+            bool ok = b != null && Math.Abs(b.ActualHeight - height) < 0.6 && Math.Abs(b.FontSize - 13.5) < 0.1
                 && (exact > 0 ? Math.Abs(b.ActualWidth - exact) < 0.6 : b.ActualWidth >= width - 0.6 && Math.Abs(b.MinWidth - width) < 0.6);
             Assert(ok, "Dialog footer button " + id + " uses prod size tokens: " + (b == null ? "null" : b.ActualWidth + "x" + b.ActualHeight + " font=" + b.FontSize + " min=" + b.MinWidth));
         }
@@ -1059,7 +1261,7 @@ namespace IPbindTest
             Assert(cont != null && !cont.IsEnabled, "Continue is disabled for disabled-look check");
             Border bd = cont == null ? null : FindTemplateBorder(cont);
             Color bg = BrushColor(bd == null ? null : bd.Background);
-            Assert(bd != null && bd.Opacity > 0.99 && cont.Opacity > 0.99, "Disabled primary button is not faded by opacity");
+            Assert(cont != null && Math.Abs(cont.Opacity - 0.45) < 0.01, "Disabled Continue uses the shared secondary disabled look (opacity 0.45): " + (cont == null ? "null" : cont.Opacity.ToString()));
             Assert(IsGray(bg), "Disabled primary button uses prod gray fill, got " + bg);
 
             CheckBox ack = FindByAutomationId<CheckBox>(view, AutomationIds.DhcpReminderUnderstandCheck);
@@ -1450,10 +1652,10 @@ namespace IPbindTest
 
                 Button checkBtn = FindByAutomationId<Button>(av, AutomationIds.AboutCheckUpdatesButton);
                 Button closeBtn = FindByAutomationId<Button>(av, AutomationIds.AboutCloseButton);
-                Assert(checkBtn != null && checkBtn.FontSize >= 14.0 && checkBtn.ActualHeight >= 32.0 && checkBtn.MinWidth >= 96.0,
-                    "DesignSpec About Check button >=14 DIP font, >=32 H, >=96 MinW (" + tname + "): font=" + (checkBtn != null ? checkBtn.FontSize.ToString() : "null") + " h=" + (checkBtn != null ? checkBtn.ActualHeight.ToString() : "null") + " minW=" + (checkBtn != null ? checkBtn.MinWidth.ToString() : "null"));
-                Assert(closeBtn != null && closeBtn.FontSize >= 14.0 && closeBtn.ActualHeight >= 32.0 && closeBtn.MinWidth >= 96.0 && closeBtn.FontWeight == FontWeights.SemiBold,
-                    "DesignSpec About Close button >=14 DIP SemiBold, >=32 H, >=96 MinW (" + tname + "): font=" + (closeBtn != null ? closeBtn.FontSize.ToString() : "null") + " h=" + (closeBtn != null ? closeBtn.ActualHeight.ToString() : "null") + " minW=" + (closeBtn != null ? closeBtn.MinWidth.ToString() : "null"));
+                Assert(checkBtn != null && Math.Abs(checkBtn.FontSize - 13.5) < 0.1 && checkBtn.ActualHeight >= 32.0 && checkBtn.MinWidth >= 96.0,
+                    "DesignSpec About Check button shared secondary 13.5 DIP font, >=32 H, >=96 MinW (" + tname + "): font=" + (checkBtn != null ? checkBtn.FontSize.ToString() : "null") + " h=" + (checkBtn != null ? checkBtn.ActualHeight.ToString() : "null") + " minW=" + (checkBtn != null ? checkBtn.MinWidth.ToString() : "null"));
+                Assert(closeBtn != null && Math.Abs(closeBtn.FontSize - 13.5) < 0.1 && closeBtn.ActualHeight >= 32.0 && closeBtn.MinWidth >= 96.0 && closeBtn.FontWeight == FontWeights.Normal,
+                    "DesignSpec About Close button shared secondary 13.5 DIP, >=32 H, >=96 MinW (" + tname + "): font=" + (closeBtn != null ? closeBtn.FontSize.ToString() : "null") + " h=" + (closeBtn != null ? closeBtn.ActualHeight.ToString() : "null") + " minW=" + (closeBtn != null ? closeBtn.MinWidth.ToString() : "null"));
             }
 
             int[] dpis = new int[] { 100, 150, 175 };

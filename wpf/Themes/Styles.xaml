@@ -75,7 +75,7 @@
 
   <!-- Dialog Secondary Button (matches prod About/dialog button scale) -->
   <Style x:Key="DialogSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
-    <Setter Property="FontSize" Value="{StaticResource DialogButtonFontSize}" />
+    <Setter Property="FontSize" Value="{StaticResource BodyFontSize}" />
     <Setter Property="Height" Value="{StaticResource DialogButtonHeight}" />
     <Setter Property="MinWidth" Value="{StaticResource DialogButtonMinWidth}" />
     <Setter Property="Padding" Value="16,0" />
@@ -121,7 +121,7 @@
     <Setter Property="Foreground" Value="#FFFFFF" />
     <Setter Property="Background" Value="{DynamicResource ApplyBgBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource ApplyBorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Height" Value="{StaticResource ActionButtonHeight}" />
     <Setter Property="Padding" Value="12,0" />
     <Setter Property="Cursor" Value="Hand" />
@@ -131,7 +131,7 @@
         <ControlTemplate TargetType="Button">
           <Border x:Name="Bd" Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="1" CornerRadius="0" SnapsToDevicePixels="True">
+                  BorderThickness="0" CornerRadius="0" SnapsToDevicePixels="True">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
           </Border>
           <ControlTemplate.Triggers>
@@ -142,7 +142,7 @@
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ApplyPressedBgBrush}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter Property="Opacity" Value="0.45" />
+              <Setter Property="Foreground" Value="{DynamicResource ApplyDisabledFgBrush}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -159,7 +159,7 @@
         <ControlTemplate TargetType="Button">
           <Border x:Name="Bd" Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="1" CornerRadius="0" SnapsToDevicePixels="True">
+                  BorderThickness="0" CornerRadius="0" SnapsToDevicePixels="True">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
           </Border>
           <ControlTemplate.Triggers>
@@ -170,7 +170,7 @@
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ReturnPressedBgBrush}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter Property="Opacity" Value="0.45" />
+              <Setter Property="Foreground" Value="{DynamicResource ReturnDisabledFgBrush}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -429,14 +429,12 @@
   </Style>
 
   <!-- Warning and notice dialogs: prod 150 x 40 footer buttons -->
-  <Style x:Key="LargeDialogPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource PrimaryButtonStyle}">
+  <Style x:Key="LargeDialogPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
     <Setter Property="Width" Value="{StaticResource LargeDialogButtonWidth}" />
     <Setter Property="Height" Value="{StaticResource LargeDialogButtonHeight}" />
-    <Setter Property="FontSize" Value="{StaticResource DialogButtonFontSize}" />
-    <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Padding" Value="0" />
   </Style>
-  <Style x:Key="LargeDialogSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource DialogSecondaryButtonStyle}">
+  <Style x:Key="LargeDialogSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
     <Setter Property="Width" Value="{StaticResource LargeDialogButtonWidth}" />
     <Setter Property="Height" Value="{StaticResource LargeDialogButtonHeight}" />
     <Setter Property="FontWeight" Value="Normal" />

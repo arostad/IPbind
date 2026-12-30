@@ -444,7 +444,7 @@ namespace IPbind.Wpf.Views
             {
                 Command = vm.ApplyCommand,
                 Margin = new Thickness(0, 8, 0, 8),
-                Content = MakeIconLabel(VectorIcons.Kind.Play, 16, null, "Apply Static IPs", 8, Brushes.White)
+                Content = "Apply Static IPs"
             };
             applyBtn.SetResourceReference(StyleProperty, "ApplyButtonStyle");
             AutomationProperties.SetAutomationId(applyBtn, AutomationIds.MainApplyButton);
@@ -454,7 +454,7 @@ namespace IPbind.Wpf.Views
             Button returnBtn = new Button
             {
                 Command = vm.ReturnToDhcpCommand,
-                Content = MakeIconLabel(VectorIcons.Kind.Undo, 16, null, "Return to DHCP", 8, Brushes.White)
+                Content = "Return to DHCP"
             };
             returnBtn.SetResourceReference(StyleProperty, "ReturnButtonStyle");
             AutomationProperties.SetAutomationId(returnBtn, AutomationIds.MainReturnToDhcpButton);

@@ -61,7 +61,7 @@ namespace IPbind.Wpf.Views
                 Command = vm.SaveGatewayCommand,
                 Margin = new Thickness(0, 0, 8, 0)
             };
-            saveBtn.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
+            saveBtn.SetResourceReference(StyleProperty, "DialogSecondaryButtonStyle");
             AutomationProperties.SetAutomationId(saveBtn, AutomationIds.SettingsSaveButton);
 
             Button closeBtn = new Button { Content = "Close" };

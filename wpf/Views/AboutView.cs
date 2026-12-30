@@ -70,7 +70,7 @@ namespace IPbind.Wpf.Views
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right
             };
-            closeBtn.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
+            closeBtn.SetResourceReference(StyleProperty, "DialogSecondaryButtonStyle");
             closeBtn.Click += delegate { if (CloseRequested != null) CloseRequested(); };
             AutomationProperties.SetAutomationId(closeBtn, AutomationIds.AboutCloseButton);
             DockPanel.SetDock(closeBtn, Dock.Right);

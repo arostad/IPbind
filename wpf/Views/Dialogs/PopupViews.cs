@@ -85,7 +85,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 IsEnabled = false,
                 Margin = new Thickness(0, 0, 10, 0)
             };
-            btnContinue.SetResourceReference(StyleProperty, "LargeDialogPrimaryButtonStyle");
+            btnContinue.SetResourceReference(StyleProperty, "LargeDialogSecondaryButtonStyle");
             btnContinue.Click += delegate { if (Completed != null) Completed(true); };
             AutomationProperties.SetAutomationId(btnContinue, AutomationIds.DhcpReminderContinueButton);
 
@@ -174,15 +174,16 @@ namespace IPbind.Wpf.Views.Dialogs
             {
                 Width = 176,
                 Height = 60,
-                CornerRadius = new CornerRadius(3),
-                VerticalAlignment = VerticalAlignment.Center,
-                Background = new SolidColorBrush(Color.FromRgb(25, 90, 160))
+                CornerRadius = new CornerRadius(0),
+                BorderThickness = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center
             };
+            replica.SetResourceReference(Border.BackgroundProperty, "ReturnBgBrush");
             replica.Child = new TextBlock
             {
                 Text = "Return to DHCP",
                 Foreground = Brushes.White,
-                FontSize = 15,
+                FontSize = 16,
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -368,7 +369,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 IsDefault = true,
                 IsCancel = true
             };
-            okBtn.SetResourceReference(StyleProperty, "LargeDialogPrimaryButtonStyle");
+            okBtn.SetResourceReference(StyleProperty, "LargeDialogSecondaryButtonStyle");
             okBtn.Click += delegate { if (OkClicked != null) OkClicked(); };
             AutomationProperties.SetAutomationId(okBtn, AutomationIds.NoticeOkButton);
             fRow.Children.Add(okBtn);
@@ -494,7 +495,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 VerticalAlignment = VerticalAlignment.Center
             };
             Button agreeBtn = new Button { Content = "I Agree", Width = 100, Margin = new Thickness(0, 0, 6, 0) };
-            agreeBtn.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
+            agreeBtn.SetResourceReference(StyleProperty, "DialogSecondaryButtonStyle");
             agreeBtn.Click += delegate { if (Completed != null) Completed(true); };
             AutomationProperties.SetAutomationId(agreeBtn, AutomationIds.PrivacyAgreeButton);
 

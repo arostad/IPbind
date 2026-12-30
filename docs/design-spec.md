@@ -121,3 +121,13 @@ Bottom-right footer order is About, Help, Settings. Help uses `FooterButtonStyle
 - [ ] Checkboxes use prod radii: 3 DIP for dialog RoundCheckBox, 2 DIP for main-window ThemedCheckBox. This supersedes the stage-7 square checkbox request.
 - [ ] Notice message uses natural line spacing; live notice height is within 2 px of prod at 175%.
 - [ ] Settings and Help footers use DialogFooterBrush: #202020 dark, #EBEBEB light.
+
+## Stage 10: gold and shared buttons
+
+- [ ] Every gold/amber glyph and amber text is #EFB100 in both themes: warning triangle, BEFORE YOU START, risk icons, banner warning text, console WARN (`TestStage10ButtonsAndGold`). Light-theme contrast of #EFB100 on #F5F5F5 is about 1.76:1.
+- [ ] Apply Static IPs normal fill is prod `UiCopy.ApplyButtonBack` rgb(46,125,50) #2E7D32. Return to DHCP normal fill is prod `UiCopy.DhcpButtonBack` rgb(25,90,160) #195AA0.
+- [ ] Prod flat hover is the button colour scaled by 1.2 when brightness is below 0.5: Apply #37963C, Return #1E6CC0. Prod flat pressed is `ControlPaint.LightLight` of the fill, scaled by 1.2: Apply #75BC79, Return #6899D1. Disabled keeps the normal fill and uses `ControlPaint.Dark` text: Apply #102911, Return #091E35. Both have BorderSize 0.
+- [ ] Apply and Return stay 58 DIP high, 16 Bold, with no glyph prefix.
+- [ ] The warning replica matches the main Return button: #195AA0, square corners, no border, 16 Bold, no glyph.
+- [ ] Dialog footer buttons use the main secondary button family (`SecondaryButtonStyle`): same fill, border, hover, pressed, square corners, and 13.5 regular type.
+- [ ] `ButtonCornerRadius` is 0, and every button template radius is 0.
