@@ -338,7 +338,7 @@ namespace IPbind.Wpf.Views
             call.Children.Add(MakeParagraph(
                 "Your equipment is at 192.168.1.10. The list entry 192.168.1.98/24 gives YOUR laptop the address 192.168.1.98, so it's in the same range and can talk to 192.168.1.10. The .98 is your laptop's address, not the equipment's."));
             call.Children.Add(MakeParagraph(
-                "Several entries exist because different equipment lives in different ranges, so the laptop gets one address in each range at once."));
+                "Several entries exist because different equipment lives in different ranges, so the laptop gets one address in each range at the same time."));
             callout.Child = call;
             body.Children.Add(callout);
 
@@ -360,43 +360,52 @@ namespace IPbind.Wpf.Views
             fig.Child = figStack;
             body.Children.Add(fig);
 
-            Border streets = MakeCard();
-            streets.Margin = new Thickness(0, 0, 0, 12);
-            StackPanel st = new StackPanel();
-            st.Children.Add(MakeHeading("Same street, same range"));
-            st.Children.Add(MakeParagraph(
-                "Think of each subnet as a street. Devices talk directly only to neighbors on the same street. Equipment often lives on streets your laptop isn't on, so IPbind gives your laptop a house on each of those streets: the addresses in the list. Return to DHCP moves the laptop back to its normal home."));
-            streets.Child = st;
-            body.Children.Add(streets);
+            body.Children.Add(TextCard("Same street, same range", new string[] {
+                "Think of each subnet as a street. Devices can only talk directly to neighbors on the same street. Equipment often lives on streets your laptop isn't on, so IPbind gives your laptop a house on each of those streets: the addresses in the list. Return to DHCP gives those houses back and moves the laptop home to its usual neighborhood, where it's handed an address automatically."
+            }, null));
 
-            Border apply = MakeCard();
-            apply.Margin = new Thickness(0, 0, 0, 12);
-            StackPanel ap = new StackPanel();
-            ap.Children.Add(MakeHeading("What Apply Static IPs does"));
-            ap.Children.Add(MakeParagraph(
-                "Apply Static IPs adds every address in the list to the network adapter you selected, using Windows netsh. With Keep DHCP on, the default on Windows 10 version 1703 and later, those addresses sit alongside the address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace the adapter's DHCP address."));
-            ap.Children.Add(MakeParagraph(
-                "By default IPbind adds no default route, so internet traffic does not head toward the equipment network. If Gateway support is on, the gateway is added with route metric 9999, so it does not beat the laptop's normal internet route. DNS is adapter-wide: DNS servers entered in Settings apply to the whole selected adapter, including in Keep DHCP mode, until Return to DHCP."));
-            apply.Child = ap;
-            body.Children.Add(apply);
+            body.Children.Add(TextCard("What DHCP is", new string[] {
+                "On most networks, like at the office or at home, you never have to set your computer's IP address by hand. A DHCP server, usually built into the router or firewall, takes care of it. When your laptop connects, it calls out to the whole network: \"I'm new here, can someone give me an address?\" The DHCP server answers with an offer: an address, the way out to the internet (the gateway), and the DNS servers that turn names like google.com into addresses. Your laptop accepts, the server confirms, and you're connected, usually within a second or two. The address is only on loan, and the laptop quietly renews it while it stays connected.",
+                "Equipment networks usually have no DHCP server, so when your laptop calls out, nobody answers. Windows then gives itself a placeholder 169.254.x.x address that can't reach anything. That's the gap IPbind fills."
+            }, null));
 
-            Border ret = MakeCard();
-            ret.Margin = new Thickness(0, 0, 0, 12);
-            StackPanel rp = new StackPanel();
-            rp.Children.Add(MakeHeading("What Return to DHCP does"));
-            rp.Children.Add(MakeParagraph(
-                "Return to DHCP removes the addresses IPbind added and puts the adapter back on DHCP, including DNS if IPbind changed it. Those addresses stay on the adapter until then, even after IPbind is closed. Return to DHCP before joining a live network, so the laptop does not carry bench addresses onto that network."));
-            ret.Child = rp;
-            body.Children.Add(ret);
+            body.Children.Add(TextCard("What Apply Static IPs does", new string[] {
+                "Apply Static IPs adds every address in the list to the network adapter you selected, using Windows' built-in netsh tool. With Keep DHCP on (the default on Windows 10 version 1703 and later), those addresses sit alongside any address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace it. IPbind adds no route to the internet, so your web traffic never heads toward the equipment network."
+            }, null));
 
-            Border not = MakeCard();
-            StackPanel np = new StackPanel();
-            np.Children.Add(MakeHeading("What IPbind does not do"));
-            np.Children.Add(MakeParagraph(
-                "IPbind does not upload the address list or adapter choices. The only internet traffic is the update check, which asks for the latest version number. IPbind does not install a background service."));
-            not.Child = np;
+            body.Children.Add(TextCard("What Return to DHCP does", new string[] {
+                "The addresses you apply stay on the adapter until you click Return to DHCP, even after you close IPbind or restart. Return to DHCP removes exactly the addresses IPbind added, undoes any DNS change it made, and switches the adapter back to automatic (DHCP), so the next network you plug into can hand it a normal address. Click it before you plug into a live network (office, home or public), so your laptop doesn't carry equipment addresses onto it."
+            }, null));
+
+            body.Children.Add(TextCard("Advanced: Gateway support (optional)", new string[] {
+                "Gateway support lets you point one of your addresses at a router, for setups where a router shares the wire with the equipment but doesn't hand out addresses. For example, a site might have a cellular router or firewall with its DHCP server turned off, sitting on the same network as the equipment but in a different address range. Add an address in the router's range, set the gateway to the router, choose which address it's attached to, and enter DNS servers in Settings. You can then reach the internet through that router and the equipment at the same time.",
+                "The gateway is added with a very high route metric (9999), so it never takes over from a normal internet connection like Wi-Fi. DNS servers you enter apply to the whole adapter, replacing the ones DHCP provided, until you click Return to DHCP."
+            }, "Most people never need this. If you're just reaching equipment, you can skip this section."));
+
+            Border not = TextCard("What IPbind does not do", new string[] {
+                "IPbind never uploads your address list or adapter choices. Its only internet traffic is the update check, which asks for the latest version number. It doesn't install a background service."
+            }, null);
+            not.Margin = new Thickness(0);
             body.Children.Add(not);
             return body;
+        }
+
+        static Border TextCard(string heading, string[] paragraphs, string italicLead)
+        {
+            Border card = MakeCard();
+            card.Margin = new Thickness(0, 0, 0, 12);
+            StackPanel panel = new StackPanel();
+            panel.Children.Add(MakeHeading(heading));
+            if (!string.IsNullOrEmpty(italicLead))
+            {
+                TextBlock it = MakeParagraph(italicLead);
+                it.FontStyle = FontStyles.Italic;
+                panel.Children.Add(it);
+            }
+            foreach (string para in paragraphs)
+                panel.Children.Add(MakeParagraph(para));
+            card.Child = panel;
+            return card;
         }
 
         UIElement BuildCidrContent()

@@ -17,7 +17,7 @@ namespace IPbind.Wpf.Views
     public sealed class HelpNetworkDiagram : Viewbox
     {
         const double DesignW = 660;
-        const double DesignH = 328;
+        const double DesignH = 522;
 
         public HelpNetworkDiagram()
         {
@@ -39,54 +39,161 @@ namespace IPbind.Wpf.Views
 
         void DrawApp(Canvas c)
         {
-            double x = 188, y = 4, w = 284, h = 150;
+            double x = 36, y = 0, w = 588, h = 322;
             Border win = new Border
             {
                 Width = w,
                 Height = h,
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(5),
                 BorderThickness = new Thickness(1),
                 SnapsToDevicePixels = true
             };
-            win.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+            win.SetResourceReference(Border.BackgroundProperty, "BgBrush");
             win.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-            Canvas.SetLeft(win, x);
-            Canvas.SetTop(win, y);
-            c.Children.Add(win);
+            Place(c, win, x, y);
 
-            Border bar = new Border
-            {
-                Width = w - 2,
-                Height = 26,
-                CornerRadius = new CornerRadius(5, 5, 0, 0)
-            };
+            Border bar = new Border { Width = w - 2, Height = 16, CornerRadius = new CornerRadius(4, 4, 0, 0) };
             bar.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
-            Canvas.SetLeft(bar, x + 1);
-            Canvas.SetTop(bar, y + 1);
-            c.Children.Add(bar);
+            Place(c, bar, x + 1, y + 1);
+            Place(c, LabelText("IPbind Beta v2.3.168b", 8, "MutedTextBrush", false), x + 8, y + 2);
+            Place(c, LabelText("–   □   ×", 8, "MutedTextBrush", false), x + w - 46, y + 2);
 
-            TextBlock title = new TextBlock
+            TextBlock appTitle = LabelText("IPbind Beta", 17, "TextBrush", true);
+            appTitle.Width = w;
+            appTitle.TextAlignment = TextAlignment.Center;
+            Place(c, appTitle, x, y + 20);
+
+            TextBlock sub = LabelText("Static IP Binder for easily accessing air-gapped equipment spread across multiple IP ranges", 8, "MutedTextBrush", false);
+            sub.FontStyle = FontStyles.Italic;
+            sub.Width = w;
+            sub.TextAlignment = TextAlignment.Center;
+            Place(c, sub, x, y + 41);
+
+            Border banner = new Border
             {
-                Text = "IPbind",
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold
+                Width = w - 20,
+                Height = 26,
+                CornerRadius = new CornerRadius(3),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 1, 6, 1)
             };
-            title.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-            Canvas.SetLeft(title, x + 12);
-            Canvas.SetTop(title, y + 6);
-            c.Children.Add(title);
+            banner.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+            banner.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            StackPanel ban = new StackPanel();
+            ban.Children.Add(LabelText("No static addresses on CableSpike-LAN", 8.5, "TextBrush", true));
+            ban.Children.Add(LabelText("Safe to plug into a live network.", 7.5, "MutedTextBrush", false));
+            banner.Child = ban;
+            Place(c, banner, x + 10, y + 55);
 
-            string[] list = { "10.10.10.98/24", "192.168.1.98/24", "192.168.0.98/24" };
-            for (int i = 0; i < list.Length; i++)
+            Place(c, LabelText("1    Select your LAN interface", 8.5, "TextBrush", true), x + 10, y + 88);
+            Border combo = Field(268, 16);
+            combo.Child = LabelText("CableSpike-LAN — Intel(R) I210 Gigabit Network Connection (Up)", 7.5, "TextBrush", false);
+            Place(c, combo, x + 158, y + 86);
+            Place(c, LabelText("▾", 8, "MutedTextBrush", false), x + 412, y + 87);
+            Border refresh = Field(50, 16);
+            refresh.Child = LabelText("Refresh", 7.5, "TextBrush", false);
+            Place(c, refresh, x + 432, y + 86);
+            Place(c, LabelText("☐  Show all adapters (include virtual / cellular / VPN)", 7.5, "MutedTextBrush", false), x + 158, y + 105);
+            Place(c, LabelText("☑  Keep DHCP", 7.5, "TextBrush", false), x + 390, y + 105);
+
+            Place(c, LabelText("2    IP addresses to bind", 8.5, "TextBrush", true), x + 10, y + 122);
+            TextBlock hint = LabelText("One per line, CIDR", 7, "MutedTextBrush", false);
+            Place(c, hint, x + 10, y + 134);
+
+            Border list = Field(138, 72);
+            StackPanel rows = new StackPanel { Margin = new Thickness(5, 3, 3, 2) };
+            string[] shown = { "10.10.10.98/24", "192.168.1.98/24", "192.168.0.98/24" };
+            foreach (string s in shown)
+                rows.Children.Add(Mono(s, 8, "TextBrush"));
+            string[] faintRows = { "192.168.2.98/24", "192.168.4.98/24", "192.168.255.98/24" };
+            foreach (string s in faintRows)
             {
-                TextBlock row = Mono(list[i], 11.5, "TextBrush");
-                Canvas.SetLeft(row, x + 14);
-                Canvas.SetTop(row, y + 34 + i * 18);
-                c.Children.Add(row);
+                TextBlock faint = Mono(s, 8, "MutedTextBrush");
+                faint.Opacity = 0.32;
+                rows.Children.Add(faint);
+            }
+            list.Child = rows;
+            Place(c, list, x + 10, y + 146);
+
+            Border save = Field(64, 15);
+            save.Child = LabelText("Save List", 7.5, "TextBrush", false);
+            Place(c, save, x + 10, y + 222);
+            Border restore = Field(70, 15);
+            restore.Child = LabelText("Restore Defaults", 7, "TextBrush", false);
+            Place(c, restore, x + 78, y + 222);
+
+            Place(c, LabelText("3    Apply or return to DHCP", 8.5, "TextBrush", true), x + 10, y + 241);
+            AddButton(c, x + 10, y + 255, 138, 22, "Apply Static IPs", Color.FromRgb(0x2E, 0x7D, 0x32));
+            AddButton(c, x + 10, y + 280, 138, 22, "Return to DHCP", Color.FromRgb(0x19, 0x5A, 0xA0));
+
+            Border consoleBox = new Border
+            {
+                Width = 418,
+                Height = 180,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(3)
+            };
+            consoleBox.SetResourceReference(Border.BackgroundProperty, "ConsoleBrush");
+            consoleBox.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            Place(c, consoleBox, x + 158, y + 122);
+            Place(c, LabelText("Console output", 8, "TextBrush", true), x + 168, y + 126);
+            Border clear = Field(34, 13);
+            clear.Child = LabelText("Clear", 7, "TextBrush", false);
+            Place(c, clear, x + 534, y + 125);
+            string[] logs = {
+                "15:43:03  INFO   Listed 2 interface(s) (wired only).",
+                "15:43:03  INFO   IPbind Beta v2.3.168b started. Select an interface,",
+                "                 edit the list if needed, then Apply or revert."
+            };
+            for (int i = 0; i < logs.Length; i++)
+            {
+                TextBlock lg = Mono(logs[i], 7.5, "MutedTextBrush");
+                lg.Opacity = 0.72;
+                Place(c, lg, x + 168, y + 146 + i * 12);
             }
 
-            AddButton(c, x + 14, y + 112, 124, 26, "Apply Static IPs", Color.FromRgb(0x2E, 0x7D, 0x32));
-            AddButton(c, x + 146, y + 112, 124, 26, "Return to DHCP", Color.FromRgb(0x19, 0x5A, 0xA0));
+            Border foot = new Border { Width = w - 2, Height = 16 };
+            foot.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
+            Place(c, foot, x + 1, y + h - 17);
+            Place(c, LabelText("●  Ready.", 7.5, "MutedTextBrush", false), x + 10, y + h - 15);
+            string[] footBtns = { "About", "Help", "Settings" };
+            for (int i = 0; i < footBtns.Length; i++)
+            {
+                Border fb = Field(46, 12);
+                fb.Child = LabelText(footBtns[i], 7, "TextBrush", false);
+                Place(c, fb, x + w - 158 + i * 50, y + h - 15);
+            }
+        }
+
+        static void Place(Canvas c, UIElement el, double x, double y)
+        {
+            Canvas.SetLeft(el, x);
+            Canvas.SetTop(el, y);
+            c.Children.Add(el);
+        }
+
+        static TextBlock LabelText(string text, double size, string brush, bool bold)
+        {
+            TextBlock t = new TextBlock { Text = text, FontSize = size, FontFamily = new FontFamily("Segoe UI") };
+            if (bold) t.FontWeight = FontWeights.SemiBold;
+            t.SetResourceReference(TextBlock.ForegroundProperty, brush);
+            return t;
+        }
+
+        Border Field(double w, double h)
+        {
+            Border b = new Border
+            {
+                Width = w,
+                Height = h,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(2),
+                Padding = new Thickness(4, 0, 3, 0),
+                SnapsToDevicePixels = true
+            };
+            b.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+            b.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            return b;
         }
 
         void AddButton(Canvas c, double x, double y, double w, double h, string text, Color fill)
@@ -116,8 +223,8 @@ namespace IPbind.Wpf.Views
         void DrawBranches(Canvas c)
         {
             double[] cx = { 118, 330, 542 };
-            double stemTop = 154;
-            double busY = 176;
+            double stemTop = 322;
+            double busY = 344;
             Line(c, 330, stemTop, 330, busY);
             Line(c, cx[0], busY, cx[2], busY);
 
@@ -127,35 +234,43 @@ namespace IPbind.Wpf.Views
                 new string[] { "192.168.1.10" },
                 new string[] { "192.168.0.50", "192.168.0.20" }
             };
+            string[][] names = {
+                new string[] { "Signal Controller", "Xing Controller" },
+                new string[] { "Operator Panel" },
+                new string[] { "VFD", "PLC" }
+            };
             string[][] kinds = {
-                new string[] { "controller", "rack" },
-                new string[] { "radio" },
-                new string[] { "switch", "plc" }
+                new string[] { "controller", "xing" },
+                new string[] { "panel" },
+                new string[] { "vfd", "plc" }
             };
 
             for (int i = 0; i < 3; i++)
             {
-                Line(c, cx[i], busY, cx[i], 192);
-                Chip(c, cx[i], 192, laptop[i], true);
-                double chipBottom = 218;
+                Line(c, cx[i], busY, cx[i], 360);
+                Chip(c, cx[i], 360, laptop[i], true);
+                double chipBottom = 386;
                 if (equip[i].Length == 1)
                 {
-                    Line(c, cx[i], chipBottom, cx[i], 246);
-                    Icon(c, cx[i], 246, kinds[i][0]);
-                    Label(c, cx[i], 294, equip[i][0]);
+                    Line(c, cx[i], chipBottom, cx[i], 414);
+                    Icon(c, cx[i], 414, kinds[i][0]);
+                    Label(c, cx[i], 462, equip[i][0]);
+                    NameLabel(c, cx[i], 488, names[i][0]);
                 }
                 else
                 {
                     double left = cx[i] - 58;
                     double right = cx[i] + 58;
-                    Line(c, cx[i], chipBottom, cx[i], 232);
-                    Line(c, left, 232, right, 232);
-                    Line(c, left, 232, left, 246);
-                    Line(c, right, 232, right, 246);
-                    Icon(c, left, 246, kinds[i][0]);
-                    Icon(c, right, 246, kinds[i][1]);
-                    Label(c, left, 294, equip[i][0]);
-                    Label(c, right, 294, equip[i][1]);
+                    Line(c, cx[i], chipBottom, cx[i], 400);
+                    Line(c, left, 400, right, 400);
+                    Line(c, left, 400, left, 414);
+                    Line(c, right, 400, right, 414);
+                    Icon(c, left, 414, kinds[i][0]);
+                    Icon(c, right, 414, kinds[i][1]);
+                    Label(c, left, 462, equip[i][0]);
+                    Label(c, right, 462, equip[i][1]);
+                    NameLabel(c, left, 488, names[i][0]);
+                    NameLabel(c, right, 488, names[i][1]);
                 }
             }
         }
@@ -238,6 +353,7 @@ namespace IPbind.Wpf.Views
             };
             b.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
             b.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            AutomationProperties.SetAutomationId(b, "Help.WhatDeviceIp");
             TextBlock t = Mono(text, 12, "AccentTextBrush");
             t.HorizontalAlignment = HorizontalAlignment.Center;
             t.VerticalAlignment = VerticalAlignment.Center;
@@ -245,6 +361,23 @@ namespace IPbind.Wpf.Views
             Canvas.SetLeft(b, cx - 51);
             Canvas.SetTop(b, top);
             c.Children.Add(b);
+        }
+
+        void NameLabel(Canvas c, double cx, double top, string text)
+        {
+            TextBlock t = new TextBlock
+            {
+                Text = text,
+                FontSize = 10.5,
+                Width = 114,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.NoWrap
+            };
+            t.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+            AutomationProperties.SetAutomationId(t, "Help.WhatDeviceName");
+            Canvas.SetLeft(t, cx - 57);
+            Canvas.SetTop(t, top);
+            c.Children.Add(t);
         }
 
         void Icon(Canvas c, double cx, double top, string kind)
@@ -268,6 +401,18 @@ namespace IPbind.Wpf.Views
             else if (kind == "switch")
             {
                 p.Data = Geometry.Parse("M 2,9 L 30,9 L 30,25 L 2,25 Z M 5,13 L 9,13 L 9,17 L 5,17 Z M 11,13 L 15,13 L 15,17 L 11,17 Z M 17,13 L 21,13 L 21,17 L 17,17 Z M 23,13 L 27,13 L 27,17 L 23,17 Z M 6,21 L 8,21 M 12,21 L 14,21 M 18,21 L 20,21 M 24,21 L 26,21");
+            }
+            else if (kind == "xing")
+            {
+                p.Data = Geometry.Parse("M 16,29 L 16,12 M 6,4 L 26,16 M 26,4 L 6,16 M 10,29 L 22,29");
+            }
+            else if (kind == "panel")
+            {
+                p.Data = Geometry.Parse("M 3,4 L 29,4 L 29,27 L 3,27 Z M 7,8 L 20,8 L 20,18 L 7,18 Z M 23,9 L 26,9 M 23,13 L 26,13 M 23,17 L 26,17 M 8,22 L 12,22 M 15,22 L 19,22");
+            }
+            else if (kind == "vfd")
+            {
+                p.Data = Geometry.Parse("M 6,3 L 26,3 L 26,28 L 6,28 Z M 10,7 L 22,7 L 22,13 L 10,13 Z M 16,21 A 4,4 0 1 1 15.9,21 M 16,21 L 19,18");
             }
             else if (kind == "plc")
             {

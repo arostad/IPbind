@@ -15,10 +15,10 @@ namespace IPbind.Wpf.Services
     {
         const double PageWidth = 612.0;   // US Letter 8.5 in
         const double PageHeight = 792.0;  // US Letter 11 in
-        const double MarginLeft = 48.0;
-        const double MarginRight = 48.0;
-        const double MarginTop = 40.0;
-        const double MarginBottom = 46.0;
+        const double MarginLeft = 27.0;
+        const double MarginRight = 27.0;
+        const double MarginTop = 27.0;
+        const double MarginBottom = 32.0;
         const double ContentWidth = PageWidth - MarginLeft - MarginRight;
         const double CellPad = 5.0;
         const double TableSize = 9.0;
@@ -213,7 +213,7 @@ namespace IPbind.Wpf.Services
                 int pageObj = 6 + i * 2;
                 int contentObj = pageObj + 1;
                 string footer = string.Format(CultureInfo.InvariantCulture,
-                    "{0} rg BT /F1 8.5 Tf {1:F1} 30 Td (IPbind v{2} - Page {3} of {4}) Tj ET 0 g\n",
+                    "{0} rg BT /F1 8.5 Tf {1:F1} 14 Td (IPbind v{2} - Page {3} of {4}) Tj ET 0 g\n",
                     BodyRg, MarginLeft, BuildInfo.DisplayVersion, i + 1, totalPages);
                 string stream = pages[i].ToString() + footer;
                 byte[] streamBytes = Encoding.ASCII.GetBytes(stream);

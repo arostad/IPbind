@@ -87,7 +87,7 @@ namespace IPbind.Wpf.Services
             pdf.AddTable(
                 new string[] { "Type", "CIDR", "Address Range", "Notes" },
                 privRows,
-                new double[] { 97, 72, 136, 211 },
+                new double[] { 105, 78, 147, 228 },
                 new int[] { 0, 0, 0, 0 });
 
             pdf.AddHeading("Last-Octet Binary Reference (/24 to /32)");
@@ -106,7 +106,7 @@ namespace IPbind.Wpf.Services
             pdf.AddTable(
                 new string[] { "Prefix", "Last Octet", "Binary (8 bits)", "Addresses", "Wildcard" },
                 binRows,
-                new double[] { 103.2, 103.2, 103.2, 103.2, 103.2 },
+                new double[] { 111.6, 111.6, 111.6, 111.6, 111.6 },
                 new int[] { 2, 2, 2, 2, 2 });
 
             pdf.AddHeading("Gateway and DNS support");
@@ -138,7 +138,7 @@ namespace IPbind.Wpf.Services
                 new string[] { "Prefix", "Subnet Mask", "Addresses", "Wildcard" },
                 leftRows,
                 rightRows,
-                new double[] { 32, 76, 70, 78 },
+                new double[] { 35, 82, 76, 84 },
                 new int[] { 0, 0, 1, 1 },
                 4);
 

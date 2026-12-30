@@ -184,6 +184,26 @@ namespace IPbindTest
             Assert(topics[0].NavTitle == "What is this app actually doing?",
                 "First Help topic nav title is What is this app actually doing?");
 
+            string whatSrc = ReadRepoFile("wpf/Views/HelpView.cs");
+            string[] required = new string[] {
+                "The addresses in the list are given to YOUR laptop, not to the equipment.",
+                "so the laptop gets one address in each range at the same time.",
+                "Return to DHCP gives those houses back and moves the laptop home to its usual neighborhood",
+                "Devices can only talk directly to neighbors on the same street.",
+                "What DHCP is",
+                "That's the gap IPbind fills.",
+                "nobody answers. Windows then gives itself a placeholder 169.254.x.x address",
+                "you never have to set your computer's IP address by hand.",
+                "using Windows' built-in netsh tool.",
+                "Advanced: Gateway support (optional)",
+                "Most people never need this. If you're just reaching equipment, you can skip this section.",
+                "IPbind never uploads your address list or adapter choices."
+            };
+            foreach (string phrase in required)
+                Assert(whatSrc.Contains(phrase), "Help section contains: " + phrase);
+            Assert(!whatSrc.Contains("Devices talk directly only to neighbors on the same street.") && !whatSrc.Contains("Return to DHCP moves the laptop back to its normal home."),
+                "Old street-analogy ending is gone");
+
             string main = ReadRepoFile("wpf/Views/MainWindow.cs");
             Assert(main.Contains("HelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.WhatTopicId);"),
                 "Footer Help opens the What is this app actually doing? topic");
@@ -204,6 +224,7 @@ namespace IPbindTest
                     string tag = theme + "@" + dpi + "%";
                     Assert(ids.Contains("Help.WhatSection"), "What section present " + tag);
                     Assert(ids.Contains("Help.WhatDiagram"), "What diagram AutomationId present " + tag);
+                    Assert(ids.Contains("Help.WhatLegend"), "Centered legend present " + tag);
                     Assert(ids.Contains("Help.Topic.what") && ids.Contains("Help.Topic.cidr"),
                         "Help navigation lists both topics " + tag);
 
@@ -218,6 +239,7 @@ namespace IPbindTest
                         Point at = diagram.TransformToAncestor(help).Transform(new Point(0, 0));
                         Assert(at.X >= -0.5 && at.X + diagram.ActualWidth <= help.ActualWidth + 0.5,
                             "Diagram is not clipped horizontally " + tag);
+                        AssertDiagramLabelsDoNotOverlap(diagram, tag);
                     }
                     ScrollViewer sv = FindByAutomationId(help, AutomationIds.HelpContentScroll) as ScrollViewer;
                     if (sv != null)
@@ -228,6 +250,63 @@ namespace IPbindTest
                     Assert(title != null && title.Text == "What is this app actually doing?",
                         "What topic is reachable and titled " + tag);
                 }
+            }
+        }
+
+
+        static void AssertDiagramLabelsDoNotOverlap(FrameworkElement diagram, string tag)
+        {
+            List<FrameworkElement> items = new List<FrameworkElement>();
+            CollectDiagramLabels(diagram, items);
+            int names = 0, ips = 0;
+            foreach (FrameworkElement el in items)
+            {
+                string id = AutomationProperties.GetAutomationId(el);
+                if (id == "Help.WhatDeviceName") names++;
+                if (id == "Help.WhatDeviceIp") ips++;
+            }
+            Assert(names == 5 && ips == 5, "Diagram has five device names and five device IPs " + tag + " (names=" + names + ", ips=" + ips + ")");
+            for (int i = 0; i < items.Count; i++)
+            {
+                Rect a = items[i].TransformToAncestor(diagram).TransformBounds(new Rect(0, 0, items[i].ActualWidth, items[i].ActualHeight));
+                Assert(a.Left >= -0.5 && a.Top >= -0.5 && a.Right <= diagram.ActualWidth + 0.5 && a.Bottom <= diagram.ActualHeight + 0.5,
+                    "Diagram label stays inside the drawing " + tag + " " + AutomationProperties.GetAutomationId(items[i]));
+                TextBlock tb = items[i] as TextBlock;
+                if (tb != null)
+                    Assert(tb.ActualWidth + 0.5 >= tb.DesiredSize.Width || tb.TextWrapping != TextWrapping.NoWrap,
+                        "Device name is not clipped " + tag + " " + tb.Text);
+                for (int j = i + 1; j < items.Count; j++)
+                {
+                    Rect b = items[j].TransformToAncestor(diagram).TransformBounds(new Rect(0, 0, items[j].ActualWidth, items[j].ActualHeight));
+                    Rect hit = Rect.Intersect(a, b);
+                    bool overlap = !hit.IsEmpty && hit.Width > 0.6 && hit.Height > 0.6;
+                    Assert(!overlap, "Diagram labels do not overlap " + tag + " " + LabelText(items[i]) + " / " + LabelText(items[j]));
+                }
+            }
+        }
+
+        static string LabelText(FrameworkElement el)
+        {
+            TextBlock tb = el as TextBlock;
+            if (tb != null) return tb.Text;
+            Border b = el as Border;
+            TextBlock inner = b == null ? null : b.Child as TextBlock;
+            return inner == null ? AutomationProperties.GetAutomationId(el) : inner.Text;
+        }
+
+        static void CollectDiagramLabels(DependencyObject root, List<FrameworkElement> items)
+        {
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, i);
+                FrameworkElement fe = child as FrameworkElement;
+                if (fe != null)
+                {
+                    string id = AutomationProperties.GetAutomationId(fe);
+                    if (id == "Help.WhatDeviceName" || id == "Help.WhatDeviceIp") items.Add(fe);
+                }
+                CollectDiagramLabels(child, items);
             }
         }
 
