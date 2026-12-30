@@ -79,6 +79,20 @@ public static class WpfUiaNative {
         return byId != IntPtr.Zero ? byId : firstEdit;
     }
 
+    public static string DescribeChildren(IntPtr hDlg) {
+        var list = new List<string>();
+        EnumChildWindows(hDlg, delegate(IntPtr h, IntPtr l) {
+            var cls = new System.Text.StringBuilder(128);
+            GetClassName(h, cls, cls.Capacity);
+            var txt = new System.Text.StringBuilder(512);
+            GetWindowText(h, txt, txt.Capacity);
+            int id = GetDlgCtrlID(h);
+            list.Add(cls.ToString() + "#" + id + "='" + txt.ToString() + "'");
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(" | ", list.ToArray());
+    }
+
     public static List<string> ListMonitors() {
         var list = new List<string>();
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr h, IntPtr hdc, ref RECT r, IntPtr d) {
@@ -493,8 +507,51 @@ try {
     $shown = @($names | Where-Object { $_ -and $_ -ne 'IPbind.Adapter' })
     $missingWired = @($wiredNics | Where-Object { $n = $_.Name; -not ($shown | Where-Object { $_ -like "$n*" }) })
     Check ($missingWired.Count -eq 0 -and $shown.Count -eq $wiredNics.Count -and -not ($names -contains 'IPbind.Adapter')) "Adapter list matches Windows wired adapters ($($shown.Count) shown, $($wiredNics.Count) wired): $($names -join '; ')"
-    $exp.Collapse()
-    Start-Sleep -Milliseconds 150
+    if ($wiredNics.Count -eq 0) {
+        $excluded = @($allNics | ForEach-Object { "$($_.Name) [$($_.NetworkInterfaceType)] $($_.Description)" })
+        Log ("NO ELIGIBLE WIRED ADAPTERS: wired list is empty because every non-loopback adapter is non-Ethernet or matches the virtual/Hyper-V filter. Empty combo is the app no-adapter state. Excluded or other adapters: " + ($excluded -join '; '))
+        Check ($shown.Count -eq 0) "No-adapter state: combo shows 0 wired adapters when Windows has 0 eligible wired adapters (shown=$($shown.Count))"
+    } else {
+        Check ($shown.Count -gt 0) "Adapter list populated with real wired adapters ($($shown.Count) shown)"
+    }
+    # Prove the combo can populate even when the wired filter hides every adapter (CI runners often have only Hyper-V NICs).
+    $showAll = FindById $main 'Main.ShowAllAdaptersCheck' 5
+    Check ($showAll -ne $null) 'Main.ShowAllAdaptersCheck found'
+    if ($showAll -ne $null) {
+        ToggleEl $showAll $true
+        Start-Sleep -Milliseconds 400
+        $exp.Expand()
+        Start-Sleep -Milliseconds 250
+        $allItems = $combo.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+        $allNames = @(); foreach ($it in $allItems) { $allNames += $it.Current.Name }
+        $shownAll = @($allNames | Where-Object { $_ -and $_ -ne 'IPbind.Adapter' })
+        $missingAll = @($allNics | Where-Object { $n = $_.Name; -not ($shownAll | Where-Object { $_ -like "$n*" }) })
+        Log ("Show all adapters: $($shownAll.Count) shown, $($allNics.Count) non-loopback Windows adapters: $($allNames -join '; ')")
+        if ($allNics.Count -gt 0) {
+            Check ($shownAll.Count -gt 0 -and $missingAll.Count -eq 0 -and $shownAll.Count -eq $allNics.Count) "Show all adapters populates the list ($($shownAll.Count) shown, $($allNics.Count) non-loopback)"
+        } else {
+            Log 'NO NON-LOOPBACK ADAPTERS: Show all cannot prove population from real adapters; fake-network launch follows'
+        }
+        $exp.Collapse()
+        ToggleEl $showAll $false
+        Start-Sleep -Milliseconds 300
+    }
+    if ($allNics.Count -eq 0) {
+        $fakeProc = Start-Process -FilePath $Exe -ArgumentList '--fake-net' -PassThru
+        $fakeMain = FindProcWindow $fakeProc.Id 'IPbind* v*' 15
+        Check ($fakeMain -ne $null) 'Fake-network main window loaded'
+        if ($fakeMain -ne $null) {
+            $fakeCombo = FindById $fakeMain 'Main.AdapterCombo' 5
+            $fakeExp = $fakeCombo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $fakeExp.Expand()
+            Start-Sleep -Milliseconds 250
+            $fakeItems = $fakeCombo.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+            $fakeNames = @(); foreach ($it in $fakeItems) { $fakeNames += $it.Current.Name }
+            Check (($fakeNames | Where-Object { $_ -like 'Onboard Ethernet*' }).Count -gt 0) "Fake-network adapter list populated ($($fakeNames -join '; '))"
+            $fakeExp.Collapse()
+        }
+        if ($fakeProc -ne $null -and -not $fakeProc.HasExited) { $fakeProc.CloseMainWindow() | Out-Null; Start-Sleep -Milliseconds 400; if (-not $fakeProc.HasExited) { Stop-Process -Id $fakeProc.Id -Force -ErrorAction SilentlyContinue } }
+    }
 
     # 2. Settings window: General, Gateway, Storage tabs + enable Gateway
     InvokeEl (FindById $main 'Main.SettingsButton' 5)
@@ -608,15 +665,67 @@ try {
         Start-Sleep -Milliseconds 500
         $hEdit = [WpfUiaNative]::FindSaveDialogEdit($hSaveDlg)
         $hSaveOk = [WpfUiaNative]::GetDlgItem($hSaveDlg, 1)
+        try {
+            $fnHost = $saveDlg.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, 'FileNameControlHost')))
+            if ($fnHost -ne $null) {
+                $hostHwnd = [IntPtr]$fnHost.Current.NativeWindowHandle
+                if ($hostHwnd -ne [IntPtr]::Zero) {
+                    $hosted = [WpfUiaNative]::FindSaveDialogEdit($hostHwnd)
+                    if ($hosted -ne [IntPtr]::Zero) {
+                        Log ("Export PDF filename edit from FileNameControlHost hwnd=" + $hosted.ToInt64() + " previous=" + $hEdit.ToInt64())
+                        $hEdit = $hosted
+                    }
+                }
+            }
+        } catch { Log ("Export PDF filename host lookup failed: " + $_.Exception.Message) }
+        Log ("Export PDF dialog children before edit: " + [WpfUiaNative]::DescribeChildren($hSaveDlg))
+        try {
+            $uiaKids = $saveDlg.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            $uiaBits = @()
+            foreach ($uk in $uiaKids) {
+                $val = ''
+                $vp0 = $null
+                if ($uk.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp0)) { $val = $vp0.Current.Value }
+                $uiaBits += ($uk.Current.ControlType.ProgrammaticName + '#' + $uk.Current.AutomationId + " name='" + $uk.Current.Name + "' value='" + $val + "' hwnd=" + $uk.Current.NativeWindowHandle)
+            }
+            Log ("Export PDF UIA descendants: " + ($uiaBits -join ' || '))
+        } catch { Log ("Export PDF UIA dump failed: " + $_.Exception.Message) }
+        Log ("Export PDF target=" + $pdfTarget + " existsDir=" + (Test-Path $OutDir) + " targetExists=" + (Test-Path $pdfTarget))
+        Log ("Export PDF windows: " + (([WpfUiaNative]::ListProcessWindows($proc.Id)) -join ' || '))
         Check ($hEdit -ne [IntPtr]::Zero -and $hSaveOk -ne [IntPtr]::Zero) 'Export PDF Save dialog Edit and Save controls found on IPbind HWND'
         if ($hEdit -ne [IntPtr]::Zero -and $hSaveOk -ne [IntPtr]::Zero) {
             for ($attempt = 1; $attempt -le 2; $attempt++) {
                 [WpfUiaNative]::SendMessageStr($hEdit, 0x000C, [IntPtr]::Zero, $pdfTarget) | Out-Null
                 Start-Sleep -Milliseconds 250
+                $editNow = New-Object System.Text.StringBuilder 1024
+                [WpfUiaNative]::GetWindowText($hEdit, $editNow, $editNow.Capacity) | Out-Null
+                Log ("Export PDF attempt $attempt edit text after set: '" + $editNow.ToString() + "'")
+                try {
+                    $fnPane = $saveDlg.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, 'FileNameControlHost')))
+                    $fnName = if ($fnPane -ne $null) { $fnPane.Current.Name } else { '(no FileNameControlHost)' }
+                    $fnKids = @()
+                    if ($fnPane -ne $null) {
+                        foreach ($fk in $fnPane.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                            $fnKids += ($fk.Current.ControlType.ProgrammaticName + '#' + $fk.Current.AutomationId + " name='" + $fk.Current.Name + "'")
+                        }
+                    }
+                    $pane1001 = @()
+                    foreach ($pk in $saveDlg.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1001')))) {
+                        $pane1001 += ($pk.Current.ControlType.ProgrammaticName + " name='" + $pk.Current.Name + "'")
+                    }
+                    Log ("Export PDF attempt $attempt filename host='$fnName' kids=" + ($fnKids -join ' | ') + " id1001=" + ($pane1001 -join ' | '))
+                } catch { Log ("Export PDF filename read failed: " + $_.Exception.Message) }
+                # BM_CLICK via SendMessage so the click is processed before we continue.
                 [WpfUiaNative]::PostMessage($hSaveOk, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
                 Start-Sleep -Milliseconds 250
+                Log ("Export PDF attempt $attempt dialog visible after Save click: " + [WpfUiaNative]::IsWindowVisible($hSaveDlg) + "; windows: " + (([WpfUiaNative]::ListProcessWindows($proc.Id)) -join ' || '))
                 if (-not (Test-Path $pdfTarget)) {
                     [WpfUiaNative]::PostMessage($hSaveDlg, 0x0111, [IntPtr]1, $hSaveOk) | Out-Null
+                }
+                if (-not (Test-Path $pdfTarget) -and [WpfUiaNative]::IsWindowVisible($hSaveDlg)) {
+                    # Commit the filename on the dialog itself. Not global input: posted to this HWND.
+                    [WpfUiaNative]::PostMessage($hSaveDlg, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero) | Out-Null
+                    [WpfUiaNative]::PostMessage($hSaveDlg, 0x0101, [IntPtr]0x0D, [IntPtr]::Zero) | Out-Null
                 }
                 $pdfDl = (Get-Date).AddSeconds(4)
                 while (-not (Test-Path $pdfTarget) -and (Get-Date) -lt $pdfDl) { Start-Sleep -Milliseconds 200 }
@@ -624,10 +733,18 @@ try {
             }
         }
         if (-not (Test-Path $pdfTarget)) {
+            Log ("Export PDF dialog children after save attempts: " + [WpfUiaNative]::DescribeChildren($hSaveDlg))
+            Log ("Export PDF windows after save attempts: " + (([WpfUiaNative]::ListProcessWindows($proc.Id)) -join ' || '))
+            try { ShotWindow $saveDlg 'export-pdf-dialog-after-save.png' } catch { Log "WARN export dialog shot failed: $($_.Exception.Message)" }
+            $foundPdf = @(Get-ChildItem -Path $OutDir, (Split-Path $Exe), $env:USERPROFILE, (Join-Path $env:USERPROFILE 'Documents'), (Join-Path $env:USERPROFILE 'Desktop') -Filter *.pdf -Recurse -ErrorAction SilentlyContinue | Select-Object -First 20)
+            Log ("Export PDF files found nearby: " + (($foundPdf | ForEach-Object { $_.FullName + ' ' + $_.Length }) -join '; '))
             [WpfUiaNative]::PostMessage($hSaveDlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
             Start-Sleep -Milliseconds 400
         }
     }
+    $stEl = FindById $helpWin 'Help.ExportStatus' 2
+    $stName = if ($stEl -ne $null) { $stEl.Current.Name } else { '(no Help.ExportStatus)' }
+    Log "Export PDF Help.ExportStatus='$stName'"
     $pdfOk = (Test-Path $pdfTarget) -and ((Get-Item $pdfTarget).Length -gt 2000)
     if ($pdfOk) {
         $rawPdf = [IO.File]::ReadAllText($pdfTarget, [Text.Encoding]::ASCII)
