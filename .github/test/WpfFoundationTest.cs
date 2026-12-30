@@ -64,6 +64,7 @@ namespace IPbindTest
             TestNoticeDialogMatchesProd();
             TestStage7ProdGaps();
             TestStage8IconsAndFooters();
+            TestStage9ProdGaps();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -695,6 +696,170 @@ namespace IPbindTest
 
 
 
+
+        static void TestStage9ProdGaps()
+        {
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                string tag = theme.ToString();
+                bool dark = theme == AppTheme.Dark;
+                Color muted = dark ? Color.FromRgb(0xC8, 0xC8, 0xC8) : Color.FromRgb(0x5A, 0x5A, 0x5A);
+                Color panel = dark ? Color.FromRgb(0x1F, 0x1F, 0x1F) : Colors.White;
+                Color panelBorder = dark ? Color.FromRgb(0x3A, 0x3A, 0x3A) : Color.FromRgb(0xC8, 0xC8, 0xC8);
+                Color footerColor = dark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xEB, 0xEB, 0xEB);
+
+                DhcpReminderView warn = new DhcpReminderView();
+                ThemeManager.ApplyTheme(warn.Resources, theme);
+                LayoutControl(warn, 640, 700);
+                List<DependencyObject> all = new List<DependencyObject>();
+                S9Walk(warn, all);
+                string[] mutedTexts = new string[] {
+                    "Clicking it removes the addresses you bound and returns your selected interface to DHCP, ready for a live network.",
+                    "If you skip it and plug into a live network (office, home, or public):",
+                    "No web, email, or network drives until the addresses are removed.",
+                    "One of your addresses may already belong to something on that network.",
+                    "Network admins may block your laptop until it\u2019s sorted out."
+                };
+                foreach (string s in mutedTexts)
+                {
+                    TextBlock found = null;
+                    foreach (DependencyObject d in all)
+                    {
+                        TextBlock tb = d as TextBlock;
+                        if (tb != null && tb.Text == s) found = tb;
+                    }
+                    Color c = BrushColor(found == null ? null : found.Foreground);
+                    Assert(found != null && c == muted, "Warning muted text matches prod " + muted + " (" + tag + "): " + c + " / " + s);
+                }
+                Border card = null;
+                foreach (DependencyObject d in all)
+                {
+                    TextBlock tb = d as TextBlock;
+                    if (tb != null && tb.Text == "Look for this button in the main window")
+                    {
+                        DependencyObject p = VisualTreeHelper.GetParent(tb);
+                        while (p != null && !(p is Border)) p = VisualTreeHelper.GetParent(p);
+                        card = p as Border;
+                    }
+                }
+                Color cardColor = BrushColor(card == null ? null : card.Background);
+                Color cardEdge = BrushColor(card == null ? null : card.BorderBrush);
+                Assert(card != null && cardColor == panel, "Warning replica panel matches prod " + panel + " (" + tag + "): " + cardColor);
+                Assert(card != null && cardEdge == panelBorder, "Warning replica panel border matches prod " + panelBorder + " (" + tag + "): " + cardEdge);
+
+                NoticeDialogView notice = new NoticeDialogView("Adapter not connected", "The remembered adapter 'Nonexistent-UIA-Adapter' (Test Missing NIC, MAC AA-BB-CC-DD-EE-FF) isn't connected. Plug it in and click Refresh, or pick a different interface.", true);
+                NoticeDialogView update = new NoticeDialogView("Update failed", "The update failed.", false);
+                PrivacyConsentView privacy = new PrivacyConsentView("Privacy");
+                AboutView about = new AboutView(new AboutViewModel(new FakeSettingsAppService(false)));
+                SettingsView settings = new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General));
+                HelpView help = new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId));
+                MainWindowViewModel mainVm = new MainWindowViewModel(new FakeNetworkService(true), () => "19:12:30");
+                mainVm.Initialize();
+                MainWindowView main = new MainWindowView(mainVm);
+                FrameworkElement[] views = new FrameworkElement[] { warn, notice, update, privacy, about, settings, help, main };
+                string[] names = new string[] { "warning", "notice", "update failed", "privacy", "about", "settings", "help", "main" };
+                for (int i = 0; i < views.Length; i++)
+                {
+                    ThemeManager.ApplyTheme(views[i].Resources, theme);
+                    double w = views[i] == main ? 1120 : views[i] == help ? 980 : views[i] == notice || views[i] == update ? 520 : 640;
+                    double h = views[i] == main ? 782 : 700;
+                    LayoutControl(views[i], w, h);
+                    List<DependencyObject> tree = new List<DependencyObject>();
+                    S9Walk(views[i], tree);
+                    int buttonCount = 0, badButtons = 0, checkCount = 0, badChecks = 0;
+                    double expectedCheckRadius = views[i] == main ? 2 : 3;
+                    string details = "";
+                    foreach (DependencyObject d in tree)
+                    {
+                        Button b = d as Button;
+                        if (b != null)
+                        {
+                            b.ApplyTemplate();
+                            Border bd = b.Template == null ? null : b.Template.FindName("Bd", b) as Border;
+                            if (bd != null)
+                            {
+                                buttonCount++;
+                                if (!S9Radius(bd.CornerRadius, 0)) { badButtons++; details += " " + (b.Content as string ?? AutomationProperties.GetAutomationId(b)) + "=" + bd.CornerRadius.TopLeft; }
+                            }
+                        }
+                        CheckBox cb = d as CheckBox;
+                        if (cb != null)
+                        {
+                            Border box = FindNamedBorder(cb, "Box");
+                            if (box != null)
+                            {
+                                checkCount++;
+                                if (!S9Radius(box.CornerRadius, expectedCheckRadius)) badChecks++;
+                            }
+                        }
+                    }
+                    Assert(buttonCount > 0 && badButtons == 0, "Buttons are square as in prod: " + names[i] + " (" + tag + "), checked=" + buttonCount + ", rounded=" + badButtons + details);
+                    if (checkCount > 0)
+                        Assert(badChecks == 0, "Checkboxes use prod " + expectedCheckRadius + " DIP radius: " + names[i] + " (" + tag + "), checked=" + checkCount + ", different=" + badChecks);
+                }
+                CheckBox ack = FindByAutomationId<CheckBox>(warn, AutomationIds.DhcpReminderUnderstandCheck);
+                if (ack != null)
+                {
+                    ack.IsChecked = true;
+                    LayoutControl(warn, 640, 700);
+                    Border box = FindNamedBorder(ack, "Box");
+                    Assert(box != null && BrushColor(box.Background) == Color.FromRgb(25, 90, 160), "Checked warning checkbox keeps #195AA0 (" + tag + ")");
+                }
+
+                TextBlock msg = FindByAutomationId<TextBlock>(notice, AutomationIds.NoticeMessage);
+                TextBlock natural = new TextBlock
+                {
+                    Text = msg == null ? "" : msg.Text,
+                    FontFamily = notice.FontFamily,
+                    FontSize = 15,
+                    TextWrapping = TextWrapping.Wrap
+                };
+                TextOptions.SetTextFormattingMode(natural, TextFormattingMode.Display);
+                double msgWidth = msg == null ? 456 : msg.ActualWidth;
+                natural.Measure(new Size(msgWidth, double.PositiveInfinity));
+                if (msg != null) msg.Measure(new Size(msgWidth, double.PositiveInfinity));
+                Assert(msg != null && double.IsNaN(msg.LineHeight) && Math.Abs(msg.ActualHeight - natural.DesiredSize.Height) <= 1.5,
+                    "Notice message uses natural prod line spacing (" + tag + "): lineHeight=" + (msg == null ? double.NaN : msg.LineHeight) + " actual=" + (msg == null ? 0 : msg.ActualHeight) + " natural=" + natural.DesiredSize.Height);
+
+                CheckBox dontShow = FindByAutomationId<CheckBox>(warn, AutomationIds.DhcpReminderDontShowCheck);
+                Assert(dontShow != null && BrushColor(dontShow.Foreground) == muted, "Warning don't-show text matches prod muted " + muted + " (" + tag + "): " + BrushColor(dontShow == null ? null : dontShow.Foreground));
+
+                S9Footer(settings, AutomationIds.SettingsCloseButton, footerColor, "Settings", tag);
+                S9Footer(help, AutomationIds.HelpCloseButton, footerColor, "Help", tag);
+            }
+        }
+
+        static void S9Footer(FrameworkElement root, string id, Color expected, string name, string tag)
+        {
+            DependencyObject p = FindByAutomationId<Button>(root, id);
+            if (p != null) p = VisualTreeHelper.GetParent(p);
+            while (p != null)
+            {
+                Border b = p as Border;
+                if (b != null && b.BorderThickness.Top > 0 && b.ActualWidth >= root.ActualWidth - 1)
+                {
+                    Color c = BrushColor(b.Background);
+                    Assert(c == expected, name + " footer uses dialog band " + expected + " (" + tag + "): " + c);
+                    return;
+                }
+                p = VisualTreeHelper.GetParent(p);
+            }
+            Assert(false, name + " footer band found (" + tag + ")");
+        }
+
+        static bool S9Radius(CornerRadius r, double v)
+        {
+            return Math.Abs(r.TopLeft - v) < 0.01 && Math.Abs(r.TopRight - v) < 0.01 && Math.Abs(r.BottomLeft - v) < 0.01 && Math.Abs(r.BottomRight - v) < 0.01;
+        }
+
+        static void S9Walk(DependencyObject root, List<DependencyObject> list)
+        {
+            if (root == null) return;
+            list.Add(root);
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) S9Walk(VisualTreeHelper.GetChild(root, i), list);
+        }
+
         static void TestStage8IconsAndFooters()
         {
             foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
@@ -899,7 +1064,7 @@ namespace IPbindTest
 
             CheckBox ack = FindByAutomationId<CheckBox>(view, AutomationIds.DhcpReminderUnderstandCheck);
             Border box = ack == null ? null : FindNamedBorder(ack, "Box");
-            Assert(box != null && box.CornerRadius.TopLeft < 0.1 && box.CornerRadius.TopRight < 0.1, "Checkbox corners are square, radius=" + (box == null ? "null" : box.CornerRadius.TopLeft.ToString()));
+            Assert(box != null && Math.Abs(box.CornerRadius.TopLeft - 3) < 0.01 && Math.Abs(box.CornerRadius.TopRight - 3) < 0.01, "Checkbox corners use prod 3 DIP radius, radius=" + (box == null ? "null" : box.CornerRadius.TopLeft.ToString()));
 
             Border footer = FindByAutomationId<Border>(view, AutomationIds.DhcpReminderFooter);
             Color footerC = BrushColor(footer == null ? null : footer.Background);

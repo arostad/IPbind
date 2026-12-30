@@ -30,7 +30,7 @@
     <Setter Property="Control.Template">
       <Setter.Value>
         <ControlTemplate>
-          <Rectangle Margin="-2" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" RadiusX="4" RadiusY="4" SnapsToDevicePixels="True" />
+          <Rectangle Margin="-2" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" RadiusX="0" RadiusY="0" SnapsToDevicePixels="True" />
         </ControlTemplate>
       </Setter.Value>
     </Setter>
@@ -54,7 +54,7 @@
           <Border x:Name="Bd" Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
                   BorderThickness="{TemplateBinding BorderThickness}"
-                  CornerRadius="4" SnapsToDevicePixels="True">
+                  CornerRadius="0" SnapsToDevicePixels="True">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
           </Border>
           <ControlTemplate.Triggers>
@@ -97,7 +97,7 @@
         <ControlTemplate TargetType="Button">
           <Border x:Name="Bd" Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="1" CornerRadius="4" SnapsToDevicePixels="True">
+                  BorderThickness="1" CornerRadius="0" SnapsToDevicePixels="True">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
           </Border>
           <ControlTemplate.Triggers>
@@ -131,7 +131,7 @@
         <ControlTemplate TargetType="Button">
           <Border x:Name="Bd" Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="1" CornerRadius="5" SnapsToDevicePixels="True">
+                  BorderThickness="1" CornerRadius="0" SnapsToDevicePixels="True">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
           </Border>
           <ControlTemplate.Triggers>
@@ -159,7 +159,7 @@
         <ControlTemplate TargetType="Button">
           <Border x:Name="Bd" Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="1" CornerRadius="5" SnapsToDevicePixels="True">
+                  BorderThickness="1" CornerRadius="0" SnapsToDevicePixels="True">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
           </Border>
           <ControlTemplate.Triggers>
@@ -190,7 +190,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="CheckBox">
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Border x:Name="Box" Width="20" Height="20" CornerRadius="0"
+            <Border x:Name="Box" Width="20" Height="20" CornerRadius="{DynamicResource CheckBoxCornerRadius}"
                     Background="{DynamicResource InputBrush}"
                     BorderBrush="{DynamicResource CheckBorderBrush}"
                     BorderThickness="1" VerticalAlignment="Center" SnapsToDevicePixels="True">
@@ -407,7 +407,7 @@
         <ControlTemplate TargetType="Button">
           <Border x:Name="Bd" Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="1" CornerRadius="4" SnapsToDevicePixels="True">
+                  BorderThickness="1" CornerRadius="0" SnapsToDevicePixels="True">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
           </Border>
           <ControlTemplate.Triggers>

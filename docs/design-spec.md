@@ -112,3 +112,12 @@ Bottom-right footer order is About, Help, Settings. Help uses `FooterButtonStyle
 - [ ] Warning and notice footer buttons are 150x40 DIP, 14 DIP type (LargeDialogPrimaryButtonStyle, LargeDialogSecondaryButtonStyle). Primary buttons keep #195AA0.
 - [ ] Notice footer: padding 32 left/right, 18 top, 22 bottom. The checkbox is above the OK button with a 16 DIP gap; without the checkbox the OK button takes its place.
 - [ ] About footer buttons are 32 DIP high, at least 96 DIP wide, 14 DIP type. Beta-only Settings and Help use the same tokens. Privacy consent uses prod's 100x32 and 98x32 buttons.
+
+## Stage 9: prod colors, corners and spacing
+
+- [ ] Warning description, sub-line, risk descriptions and "Don't show this again" use prod muted text: #C8C8C8 dark, #5A5A5A light (`TestStage9ProdGaps`).
+- [ ] Warning replica panel is #1F1F1F with #3A3A3A border in dark, white with #C8C8C8 border in light.
+- [ ] Dialog, footer and main-window buttons are square, matching prod FlatStyle.Flat buttons. Only the replicated Return to DHCP image inside the warning keeps prod's 3 DIP radius.
+- [ ] Checkboxes use prod radii: 3 DIP for dialog RoundCheckBox, 2 DIP for main-window ThemedCheckBox. This supersedes the stage-7 square checkbox request.
+- [ ] Notice message uses natural line spacing; live notice height is within 2 px of prod at 175%.
+- [ ] Settings and Help footers use DialogFooterBrush: #202020 dark, #EBEBEB light.

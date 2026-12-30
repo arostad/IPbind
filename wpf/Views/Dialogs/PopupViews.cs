@@ -70,6 +70,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 Margin = new Thickness(0, 0, 0, 16)
             };
             chkDontShow.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
+            chkDontShow.SetResourceReference(ForegroundProperty, "DialogMutedBrush");
             AutomationProperties.SetAutomationId(chkDontShow, AutomationIds.DhcpReminderDontShowCheck);
 
             StackPanel btns = new StackPanel
@@ -161,8 +162,8 @@ namespace IPbind.Wpf.Views.Dialogs
                 Margin = new Thickness(0, 0, 0, 20),
                 SnapsToDevicePixels = true
             };
-            card.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
-            card.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+            card.SetResourceReference(Border.BackgroundProperty, "DialogPanelBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "DialogPanelBorderBrush");
 
             Grid cardGrid = new Grid();
             cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -204,7 +205,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 1, 0, 0)
             };
-            cardDesc.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+            cardDesc.SetResourceReference(TextBlock.ForegroundProperty, "DialogMutedBrush");
             cardCopy.Children.Add(cardHead);
             cardCopy.Children.Add(cardDesc);
             Grid.SetColumn(cardCopy, 2);
@@ -218,7 +219,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 FontSize = 14,
                 Margin = new Thickness(0, 0, 0, 14)
             };
-            lead.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            lead.SetResourceReference(TextBlock.ForegroundProperty, "DialogMutedBrush");
             body.Children.Add(lead);
 
             body.Children.Add(MakeBullet(VectorIcons.Kind.NoInternet, "Your laptop may not have internet", "No web, email, or network drives until the addresses are removed."));
@@ -245,7 +246,7 @@ namespace IPbind.Wpf.Views.Dialogs
             TextBlock h = new TextBlock { Text = head, FontWeight = FontWeights.SemiBold, FontSize = 15 };
             h.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             TextBlock d = new TextBlock { Text = desc, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) };
-            d.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+            d.SetResourceReference(TextBlock.ForegroundProperty, "DialogMutedBrush");
             sp.Children.Add(h);
             sp.Children.Add(d);
             Grid.SetColumn(sp, 1);
@@ -392,7 +393,6 @@ namespace IPbind.Wpf.Views.Dialogs
             {
                 Text = message ?? "",
                 FontSize = 15,
-                LineHeight = 22,
                 TextWrapping = TextWrapping.Wrap
             };
             m.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");

@@ -333,11 +333,13 @@ namespace IPbind.Wpf.Views
                 Margin = new Thickness(0, 0, 24, 0)
             };
             chkAll.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
+            chkAll.Resources["CheckBoxCornerRadius"] = new CornerRadius(2);
             chkAll.SetBinding(CheckBox.IsCheckedProperty, new Binding("ShowAllAdapters") { Mode = BindingMode.TwoWay });
             AutomationProperties.SetAutomationId(chkAll, AutomationIds.MainShowAllAdaptersCheck);
 
             CheckBox chkKeep = new CheckBox { Content = "Keep DHCP" };
             chkKeep.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
+            chkKeep.Resources["CheckBoxCornerRadius"] = new CornerRadius(2);
             chkKeep.SetBinding(CheckBox.IsCheckedProperty, new Binding("KeepDhcp") { Mode = BindingMode.TwoWay });
             chkKeep.SetBinding(UIElement.IsEnabledProperty, new Binding("KeepDhcpSupported"));
             AutomationProperties.SetAutomationId(chkKeep, AutomationIds.MainKeepDhcpCheck);

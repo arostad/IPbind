@@ -109,4 +109,7 @@
   <SolidColorBrush x:Key="PrimaryDisabledFgBrush" Color="#8A8A8A" />
   <SolidColorBrush x:Key="DialogAmberBrush" Color="#9C5C00" />
   <SolidColorBrush x:Key="DialogWarningInkBrush" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="DialogMutedBrush" Color="#5A5A5A" />
+  <SolidColorBrush x:Key="DialogPanelBrush" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="DialogPanelBorderBrush" Color="#C8C8C8" />
 </ResourceDictionary>

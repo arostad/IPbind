@@ -45,7 +45,7 @@ namespace IPbind.Wpf.Views
                 Padding = new Thickness(16, 0, 16, 0),
                 SnapsToDevicePixels = true
             };
-            footer.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
+            footer.SetResourceReference(Border.BackgroundProperty, "DialogFooterBrush");
             footer.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
 
             StackPanel btnRow = new StackPanel
