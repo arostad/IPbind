@@ -224,7 +224,7 @@ namespace IPbind.Wpf.Views
             // Width from content: keep prod's description break after "equipment" and
             // make the right padding equal the left padding (28) past the longest line.
             double contentW = MeasureLineWidth(tag, "One-click Static IP Binder for easily accessing air-gapped equipment");
-            body.Width = contentW;
+            body.Width = contentW + 12;
             tag.Text = "One-click Static IP Binder for easily accessing air-gapped equipment\nspread across multiple IP ranges";
 
             root.Children.Add(body);

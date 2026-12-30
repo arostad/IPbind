@@ -58,6 +58,7 @@ namespace IPbindTest
             TestDesignSpecAudit();
             TestStage2Checks();
             TestAboutSymmetry();
+            TestAboutPrivacyExactText();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -685,6 +686,23 @@ namespace IPbindTest
         }
 
 
+
+        static void TestAboutPrivacyExactText()
+        {
+            string expected = AboutForm.PrivacyText(true);
+            FakeSettingsAppService fake = new FakeSettingsAppService(false);
+            Assert(fake.GetAboutPrivacyText() == expected,
+                "FakeSettingsAppService.GetAboutPrivacyText equals prod AboutForm.PrivacyText(true)");
+            AboutViewModel vm = new AboutViewModel(fake);
+            AboutView av = new AboutView(vm);
+            ThemeManager.ApplyTheme(av.Resources, AppTheme.Dark);
+            LayoutControl(av, 520, 520);
+            TextBlock privacy = FindByAutomationId<TextBlock>(av, AutomationIds.AboutPrivacyNote);
+            string shown = privacy == null ? "" : (privacy.Text ?? "");
+            Assert(shown == expected,
+                "About privacy note equals prod PrivacyLine1/PrivacyLine2Beta text: got " + shown.Replace("\r", " ").Replace("\n", " "));
+        }
+
         static void TestAboutSymmetry()
         {
             int[] dpis = new int[] { 100, 150, 175 };
@@ -781,7 +799,7 @@ namespace IPbindTest
         static List<string> LineTexts(TextBlock tb, string text)
         {
             List<string> lines = new List<string>();
-            TextFormatter fmt = TextFormatter.Create();
+            TextFormatter fmt = TextFormatter.Create(TextFormattingMode.Display);
             double wrap = tb.ActualWidth > 0 ? tb.ActualWidth : double.PositiveInfinity;
             SimpleSource src = new SimpleSource(text, tb);
             int start = 0;
