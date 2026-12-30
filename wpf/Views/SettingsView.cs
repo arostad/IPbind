@@ -65,7 +65,7 @@ namespace IPbind.Wpf.Views
             AutomationProperties.SetAutomationId(saveBtn, AutomationIds.SettingsSaveButton);
 
             Button closeBtn = new Button { Content = "Close" };
-            closeBtn.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
+            closeBtn.SetResourceReference(StyleProperty, "DialogSecondaryButtonStyle");
             closeBtn.Click += delegate { if (CloseRequested != null) CloseRequested(); };
             AutomationProperties.SetAutomationId(closeBtn, AutomationIds.SettingsCloseButton);
 

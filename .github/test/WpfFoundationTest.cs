@@ -63,6 +63,7 @@ namespace IPbindTest
             TestMainFooterHelpButton();
             TestNoticeDialogMatchesProd();
             TestStage7ProdGaps();
+            TestStage8IconsAndFooters();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -693,6 +694,190 @@ namespace IPbindTest
 
 
 
+
+        static void TestStage8IconsAndFooters()
+        {
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                string tag = theme.ToString();
+                Color amber = theme == AppTheme.Dark ? Color.FromRgb(0xFF, 0xC8, 0x3D) : Color.FromRgb(156, 92, 0);
+                DhcpReminderView view = new DhcpReminderView();
+                ThemeManager.ApplyTheme(view.Resources, theme);
+                LayoutControl(view, 640, 700);
+                string[] heads = new string[] { "Your laptop may not have internet", "You could knock an existing device offline", "You could set off security alerts" };
+                for (int i = 0; i < 3; i++)
+                {
+                    FrameworkElement icon = S8RowIcon(view, heads[i]);
+                    List<Shape> shapes = new List<Shape>();
+                    S8Shapes(icon, shapes);
+                    Assert(icon != null && Math.Abs(icon.Width - 22) < 0.01 && Math.Abs(icon.Height - 22) < 0.01 && Math.Abs(icon.ActualWidth - 22) <= 0.5 && Math.Abs(icon.ActualHeight - 22) <= 0.5,
+                        "Risk icon " + (i + 1) + " is prod 22 DIP (" + tag + "): " + (icon == null ? "null" : icon.ActualWidth + "x" + icon.ActualHeight + " desired " + icon.Width));
+                    string geometry = "";
+                    bool colorOk = shapes.Count > 0, strokeOk = shapes.Count > 0;
+                    foreach (Shape sh in shapes)
+                    {
+                        System.Windows.Shapes.Path path = sh as System.Windows.Shapes.Path;
+                        if (path != null && path.Data != null && BrushColor(path.Stroke) == amber) geometry += NormalizePath(path.Data) + ";";
+                        else if (path != null && path.Data != null) geometry += NormalizePath(path.Data) + ";";
+                    }
+                    Viewbox vb = icon as Viewbox;
+                    Canvas canvas = vb == null ? null : vb.Child as Canvas;
+                    bool strokes = shapes.Count > 0;
+                    double scale = canvas != null && canvas.Width > 0 && icon != null ? icon.ActualWidth / canvas.Width : 1;
+                    int amberCount = 0;
+                    foreach (Shape sh in shapes)
+                    {
+                        Color c = BrushColor(sh.Stroke);
+                        if (c == amber) { amberCount++; if (Math.Abs(sh.StrokeThickness * scale - 1.6) > 0.05) strokes = false; }
+                        else if (c != Colors.Transparent)
+                        {
+                            Color body = BrushColor(view.Background);
+                            if (c != body) { colorOk = false; strokes = false; }
+                        }
+                    }
+                    colorOk = colorOk && amberCount > 0;
+                    Assert(colorOk, "Risk icon " + (i + 1) + " uses prod amber " + amber + " (" + tag + ")");
+                    Assert(strokes, "Risk icon " + (i + 1) + " uses prod 1.6 stroke (" + tag + ")");
+                    if ((i == 0 || i == 1) && canvas != null)
+                    {
+                        Rect bounds = Rect.Empty;
+                        foreach (Shape sh in shapes)
+                        {
+                            if (BrushColor(sh.Stroke) != amber) continue;
+                            GeneralTransform tr = sh.TransformToAncestor(canvas);
+                            Geometry rendered = sh.RenderedGeometry;
+                            if (rendered != null) bounds.Union(tr.TransformBounds(rendered.Bounds));
+                        }
+                        // Prod geometry centerlines: globe spans x=3..19; devices span x=2.5..19.5.
+                        double left = i == 0 ? 3.0 : 2.5;
+                        double right = i == 0 ? 19.0 : 19.5;
+                        Assert(!bounds.IsEmpty && Math.Abs(bounds.Left - left) <= 0.3 && Math.Abs(bounds.Right - right) <= 0.3,
+                            "Risk icon " + (i + 1) + " rendered bounds match prod (" + tag + "): " + bounds);
+                    }
+                    bool shapeOk = canvas != null && Math.Abs(canvas.Width - 22) < 0.1;
+                    if (i == 0) shapeOk = shapeOk && geometry.Contains("M3,11") && geometry.Contains("C");
+                    if (i == 1) shapeOk = shapeOk && geometry.Contains("M6,10");
+                    if (i == 2) shapeOk = shapeOk && geometry.Contains("M11,7.5");
+                    Assert(shapeOk, "Risk icon " + (i + 1) + " matches prod glyph shape (" + tag + "): " + geometry);
+                }
+            }
+
+            foreach (bool both in new bool[] { true, false })
+            {
+                NoticeDialogView notice = new NoticeDialogView("Adapter not connected", "The adapter is not connected.", both);
+                ThemeManager.ApplyTheme(notice.Resources, AppTheme.Dark);
+                notice.Measure(new Size(520, double.PositiveInfinity));
+                LayoutControl(notice, 520, 360);
+                string tag = both ? "adapter" : "update failed";
+                Border footer = FindByAutomationId<Border>(notice, AutomationIds.NoticeFooter);
+                Button ok = FindByAutomationId<Button>(notice, AutomationIds.NoticeOkButton);
+                CheckBox chk = FindByAutomationId<CheckBox>(notice, AutomationIds.NoticeDontRemindCheck);
+                Assert(ok != null && Math.Abs(ok.ActualWidth - 150) < 0.6 && Math.Abs(ok.ActualHeight - 40) < 0.6,
+                    "Notice OK is prod 150x40 (" + tag + "): " + (ok == null ? "null" : ok.ActualWidth + "x" + ok.ActualHeight));
+                Assert(ok != null && BrushColor(ok.Background) == Color.FromRgb(25, 90, 160) && Math.Abs(ok.FontSize - 14) < 0.1 && ok.FontWeight == FontWeights.SemiBold,
+                    "Notice OK keeps #195AA0 and prod 14 semibold (" + tag + ")");
+                if (footer != null && ok != null)
+                {
+                    Point p = ok.TranslatePoint(new Point(0, 0), footer);
+                    double right = footer.ActualWidth - p.X - ok.ActualWidth;
+                    double bottom = footer.ActualHeight - p.Y - ok.ActualHeight;
+                    Assert(Math.Abs(right - 32) <= 1 && Math.Abs(bottom - 22) <= 1,
+                        "Notice OK keeps prod footer padding 32 right / 22 bottom (" + tag + "): " + right + "," + bottom);
+                    if (both)
+                    {
+                        Assert(footer.ActualHeight >= 18 + 26 + 16 + 40 + 22 && footer.ActualHeight <= 18 + 32 + 16 + 40 + 22 + 2,
+                            "Notice footer is prod stacked height (" + tag + "): " + footer.ActualHeight);
+                        if (chk != null)
+                        {
+                            Point c = chk.TranslatePoint(new Point(0, 0), footer);
+                            Assert(Math.Abs(c.X - 32) <= 1 && c.Y >= 17 && p.Y >= c.Y + chk.ActualHeight + 15,
+                                "Notice checkbox sits above OK with prod spacing (" + tag + ")");
+                        }
+                        else Assert(false, "Notice checkbox present (" + tag + ")");
+                    }
+                    else
+                    {
+                        Assert(footer.ActualHeight >= 80 && footer.ActualHeight <= 82,
+                            "Notice footer without checkbox is prod 80 DIP (" + tag + "): " + footer.ActualHeight);
+                    }
+                }
+                else Assert(false, "Notice footer and OK present (" + tag + ")");
+            }
+
+            DhcpReminderView warn = new DhcpReminderView();
+            ThemeManager.ApplyTheme(warn.Resources, AppTheme.Dark);
+            LayoutControl(warn, 640, 700);
+            S8Button(warn, AutomationIds.DhcpReminderContinueButton, 150, 150, 40);
+            S8Button(warn, AutomationIds.DhcpReminderExitButton, 150, 150, 40);
+
+            PrivacyConsentView privacy = new PrivacyConsentView("Privacy");
+            ThemeManager.ApplyTheme(privacy.Resources, AppTheme.Dark);
+            LayoutControl(privacy, 540, 420);
+            S8Button(privacy, AutomationIds.PrivacyAgreeButton, 100, 100, 32);
+            S8Button(privacy, AutomationIds.PrivacyCancelButton, 98, 98, 32);
+
+            AboutView about = new AboutView(new AboutViewModel(new FakeSettingsAppService(false)));
+            ThemeManager.ApplyTheme(about.Resources, AppTheme.Dark);
+            LayoutControl(about, 520, 460);
+            S8Button(about, AutomationIds.AboutCheckUpdatesButton, 96, 0, 32);
+            S8Button(about, AutomationIds.AboutCloseButton, 96, 0, 32);
+
+            SettingsView settings = new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General));
+            ThemeManager.ApplyTheme(settings.Resources, AppTheme.Dark);
+            LayoutControl(settings, 600, 600);
+            S8Button(settings, AutomationIds.SettingsSaveButton, 96, 0, 32);
+            S8Button(settings, AutomationIds.SettingsCloseButton, 96, 0, 32);
+
+            HelpView help = new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId));
+            ThemeManager.ApplyTheme(help.Resources, AppTheme.Dark);
+            LayoutControl(help, 980, 680);
+            S8Button(help, AutomationIds.HelpCloseButton, 96, 0, 32);
+        }
+
+        static void S8Button(FrameworkElement root, string id, double width, double exact, double height)
+        {
+            Button b = FindByAutomationId<Button>(root, id);
+            bool ok = b != null && Math.Abs(b.ActualHeight - height) < 0.6 && Math.Abs(b.FontSize - 14) < 0.1
+                && (exact > 0 ? Math.Abs(b.ActualWidth - exact) < 0.6 : b.ActualWidth >= width - 0.6 && Math.Abs(b.MinWidth - width) < 0.6);
+            Assert(ok, "Dialog footer button " + id + " uses prod size tokens: " + (b == null ? "null" : b.ActualWidth + "x" + b.ActualHeight + " font=" + b.FontSize + " min=" + b.MinWidth));
+        }
+
+        static string NormalizePath(Geometry g)
+        {
+            // PathGeometry string form may differ; keep original when available.
+            return g.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        static FrameworkElement S8RowIcon(DependencyObject root, string head)
+        {
+            Grid g = root as Grid;
+            if (g != null && g.Children.Count == 2)
+            {
+                StackPanel sp = g.Children[1] as StackPanel;
+                if (sp != null && sp.Children.Count > 0)
+                {
+                    TextBlock t = sp.Children[0] as TextBlock;
+                    if (t != null && t.Text == head) return g.Children[0] as FrameworkElement;
+                }
+            }
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                FrameworkElement found = S8RowIcon(VisualTreeHelper.GetChild(root, i), head);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static void S8Shapes(DependencyObject root, List<Shape> list)
+        {
+            if (root == null) return;
+            Shape sh = root as Shape;
+            if (sh != null) list.Add(sh);
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) S8Shapes(VisualTreeHelper.GetChild(root, i), list);
+        }
+
         static void TestStage7ProdGaps()
         {
             DhcpReminderView view = new DhcpReminderView();
@@ -1258,7 +1443,13 @@ namespace IPbindTest
 
                     // Popups
                     AuditScreen("Popup-DhcpReminder(" + tag + ")", new DhcpReminderView(), 640, 760, theme, allowedScrolls);
-                    AuditScreen("Popup-Notice(" + tag + ")", new NoticeDialogView("Adapter not connected", "The remembered adapter 'Onboard Ethernet' is not connected.", true), 480, 214, theme, allowedScrolls);
+                    foreach (bool noticeCheck in new bool[] { true, false })
+                    {
+                        NoticeDialogView noticeAudit = new NoticeDialogView("Adapter not connected", "The remembered adapter 'Onboard Ethernet' is not connected.", noticeCheck);
+                        ThemeManager.ApplyTheme(noticeAudit.Resources, theme);
+                        noticeAudit.Measure(new Size(520, double.PositiveInfinity));
+                        AuditScreen("Popup-Notice(" + tag + (noticeCheck ? "" : ", no checkbox") + ")", noticeAudit, 520, Math.Ceiling(noticeAudit.DesiredSize.Height), theme, allowedScrolls);
+                    }
                     AuditScreen("Popup-Privacy(" + tag + ")", new PrivacyConsentView(new FakeSettingsAppService(false).GetFullPrivacyDocument()), 540, 384, theme, allowedScrolls);
                 }
             }

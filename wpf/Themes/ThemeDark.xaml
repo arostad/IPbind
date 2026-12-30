@@ -108,4 +108,6 @@
   <SolidColorBrush x:Key="PrimaryDisabledBgBrush" Color="#2A2A2A" />
   <SolidColorBrush x:Key="PrimaryDisabledBorderBrush" Color="#383838" />
   <SolidColorBrush x:Key="PrimaryDisabledFgBrush" Color="#8C8C8C" />
+  <SolidColorBrush x:Key="DialogAmberBrush" Color="#FFC83D" />
+  <SolidColorBrush x:Key="DialogWarningInkBrush" Color="#1F1F1F" />
 </ResourceDictionary>

@@ -105,3 +105,10 @@ Bottom-right footer order is About, Help, Settings. Help uses `FooterButtonStyle
 
 - [ ] Footer contains About, Help, Settings in that order with `Main.HelpButton` (`TestMainFooterHelpButton`, UIA).
 - [ ] Help opens the Help window (UIA).
+
+## Warning risk icons and dialog footer buttons
+
+- [ ] Warning risk-row icons copy prod 2.3.166 DhcpReminderForm.VectorIcon: 22 DIP, 1.6 stroke, slashed globe, two linked network devices, and shield with an exclamation. The row glyphs in prod are stroked vectors; only the header triangle is filled. Amber is #FFC83D in dark and #9C5C00 in light.
+- [ ] Warning and notice footer buttons are 150x40 DIP, 14 DIP type (LargeDialogPrimaryButtonStyle, LargeDialogSecondaryButtonStyle). Primary buttons keep #195AA0.
+- [ ] Notice footer: padding 32 left/right, 18 top, 22 bottom. The checkbox is above the OK button with a 16 DIP gap; without the checkbox the OK button takes its place.
+- [ ] About footer buttons are 32 DIP high, at least 96 DIP wide, 14 DIP type. Beta-only Settings and Help use the same tokens. Privacy consent uses prod's 100x32 and 98x32 buttons.

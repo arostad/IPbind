@@ -121,6 +121,53 @@ namespace IPbind.Wpf.Infrastructure
             };
         }
 
+        // Exact port of prod 2.3.166 DhcpReminderForm.VectorIcon row glyphs (22x22).
+        public static UIElement CreateReminderRowIcon(Kind kind, double size)
+        {
+            Canvas c = new Canvas { Width = 22, Height = 22 };
+            switch (kind)
+            {
+                case Kind.NoInternet:
+                    Path globe = new Path { Data = new EllipseGeometry(new Point(11, 11), 8, 8), StrokeThickness = 1.6 };
+                    globe.SetResourceReference(Shape.StrokeProperty, "DialogAmberBrush");
+                    c.Children.Add(globe);
+                    AddReminderStroke(c, "M3,11 L19,11 M11,3 C13.6,5.4 13.6,16.6 11,19 M11,3 C8.4,5.4 8.4,16.6 11,19", 1.6, "DialogAmberBrush");
+                    AddReminderStroke(c, "M4,4 L18,18", 4, "DialogBodyBrush");
+                    AddReminderStroke(c, "M4,4 L18,18", 1.6, "DialogAmberBrush");
+                    break;
+                case Kind.Devices:
+                    AddReminderRect(c, 2.5, 4, 7, 6);
+                    AddReminderRect(c, 12.5, 4, 7, 6);
+                    AddReminderStroke(c, "M6,10 L6,14 L16,14 L16,10 M11,14 L11,18 M8,18 L14,18", 1.6, "DialogAmberBrush");
+                    break;
+                case Kind.Shield:
+                    AddReminderStroke(c, "M11,2.5 L18,5 L18,10 C18,14.2 15.1,17.4 11,19 C6.9,17.4 4,14.2 4,10 L4,5 Z", 1.6, "DialogAmberBrush");
+                    AddReminderStroke(c, "M11,7.5 L11,12 M11,15 L11,15.2", 1.6, "DialogAmberBrush");
+                    break;
+            }
+            return new Viewbox { Width = size, Height = size, Stretch = Stretch.Uniform, Child = c, SnapsToDevicePixels = false };
+        }
+
+        static void AddReminderStroke(Canvas c, string data, double thickness, string brush)
+        {
+            Path path = MakePath(data, null, thickness);
+            path.SetResourceReference(Shape.StrokeProperty, brush);
+            c.Children.Add(path);
+        }
+
+        static void AddReminderRect(Canvas c, double x, double y, double w, double h)
+        {
+            // Path strokes are centered on the geometry, as in prod WinForms.
+            Path rect = new Path
+            {
+                Data = new RectangleGeometry(new Rect(x, y, w, h), 1, 1),
+                StrokeThickness = 1.6,
+                StrokeLineJoin = PenLineJoin.Round
+            };
+            rect.SetResourceReference(Shape.StrokeProperty, "DialogAmberBrush");
+            c.Children.Add(rect);
+        }
+
         public static UIElement CreateFilledWarning(double size)
         {
             Canvas c = new Canvas { Width = 36, Height = 36 };
@@ -130,8 +177,8 @@ namespace IPbind.Wpf.Infrastructure
                 StrokeThickness = 3,
                 StrokeLineJoin = PenLineJoin.Round
             };
-            tri.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AmberTextBrush");
-            tri.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AmberTextBrush");
+            tri.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "DialogAmberBrush");
+            tri.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "DialogAmberBrush");
             c.Children.Add(tri);
             System.Windows.Shapes.Path stem = new System.Windows.Shapes.Path
             {
@@ -140,10 +187,10 @@ namespace IPbind.Wpf.Infrastructure
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round
             };
-            stem.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "BgBrush");
+            stem.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "DialogWarningInkBrush");
             c.Children.Add(stem);
             Ellipse dot = new Ellipse { Width = 3.6, Height = 3.6 };
-            dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "BgBrush");
+            dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "DialogWarningInkBrush");
             Canvas.SetLeft(dot, 16.2);
             Canvas.SetTop(dot, 24.7);
             c.Children.Add(dot);

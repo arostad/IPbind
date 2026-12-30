@@ -82,24 +82,14 @@ namespace IPbind.Wpf.Views.Dialogs
             {
                 Content = "Continue",
                 IsEnabled = false,
-                Width = 150,
-                Height = 40,
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 10, 0)
             };
-            btnContinue.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
+            btnContinue.SetResourceReference(StyleProperty, "LargeDialogPrimaryButtonStyle");
             btnContinue.Click += delegate { if (Completed != null) Completed(true); };
             AutomationProperties.SetAutomationId(btnContinue, AutomationIds.DhcpReminderContinueButton);
 
-            Button btnExit = new Button
-            {
-                Content = "Exit IPbind",
-                Width = 150,
-                Height = 40,
-                FontSize = 14
-            };
-            btnExit.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
+            Button btnExit = new Button { Content = "Exit IPbind" };
+            btnExit.SetResourceReference(StyleProperty, "LargeDialogSecondaryButtonStyle");
             btnExit.Click += delegate { if (Completed != null) Completed(false); };
             AutomationProperties.SetAutomationId(btnExit, AutomationIds.DhcpReminderExitButton);
 
@@ -134,7 +124,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold
             };
-            eyebrow.SetResourceReference(TextBlock.ForegroundProperty, "AmberTextBrush");
+            eyebrow.SetResourceReference(TextBlock.ForegroundProperty, "DialogAmberBrush");
             TextBlock title = new TextBlock
             {
                 Text = "Return to DHCP before joining a live network",
@@ -242,10 +232,10 @@ namespace IPbind.Wpf.Views.Dialogs
         static UIElement MakeBullet(VectorIcons.Kind kind, string head, string desc)
         {
             Grid g = new Grid { Margin = new Thickness(0, 0, 0, 14) };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            UIElement ic = VectorIcons.CreateDynamic(kind, 22, "AmberTextBrush");
+            UIElement ic = VectorIcons.CreateReminderRowIcon(kind, 22);
             ((FrameworkElement)ic).VerticalAlignment = VerticalAlignment.Top;
             ((FrameworkElement)ic).Margin = new Thickness(0, 1, 0, 0);
             Grid.SetColumn(ic, 0);
@@ -341,38 +331,52 @@ namespace IPbind.Wpf.Views.Dialogs
 
             DockPanel root = new DockPanel { LastChildFill = true };
 
+            // Prod AdapterMissingForm: checkbox on its own row, then OK 150x40 below.
             Border footer = new Border
             {
-                Height = 54,
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(16, 0, 16, 0),
+                Padding = new Thickness(32, 18, 32, 22),
                 SnapsToDevicePixels = true
             };
             footer.SetResourceReference(Border.BackgroundProperty, "DialogFooterBrush");
             footer.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
             AutomationProperties.SetAutomationId(footer, AutomationIds.NoticeFooter);
 
-            DockPanel fRow = new DockPanel();
-            Button okBtn = new Button { Content = "OK", VerticalAlignment = VerticalAlignment.Center };
-            okBtn.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
-            okBtn.Click += delegate { if (OkClicked != null) OkClicked(); };
-            AutomationProperties.SetAutomationId(okBtn, AutomationIds.NoticeOkButton);
-            DockPanel.SetDock(okBtn, Dock.Right);
-            fRow.Children.Add(okBtn);
-
+            StackPanel fRow = new StackPanel();
             if (showDontRemind)
             {
-                chkDontRemind = new CheckBox { Content = "Don’t remind me again", FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
+                chkDontRemind = new CheckBox
+                {
+                    Content = "Don\u2019t remind me again",
+                    FontSize = 15,
+                    MinHeight = 26,
+                    VerticalContentAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Margin = new Thickness(0, 0, 0, 16)
+                };
                 chkDontRemind.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
                 AutomationProperties.SetAutomationId(chkDontRemind, AutomationIds.NoticeDontRemindCheck);
                 fRow.Children.Add(chkDontRemind);
             }
 
+            Button okBtn = new Button
+            {
+                Content = "OK",
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsDefault = true,
+                IsCancel = true
+            };
+            okBtn.SetResourceReference(StyleProperty, "LargeDialogPrimaryButtonStyle");
+            okBtn.Click += delegate { if (OkClicked != null) OkClicked(); };
+            AutomationProperties.SetAutomationId(okBtn, AutomationIds.NoticeOkButton);
+            fRow.Children.Add(okBtn);
+
             footer.Child = fRow;
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
 
-            StackPanel body = new StackPanel { Margin = new Thickness(32, 28, 32, 20) };
+            StackPanel body = new StackPanel { Margin = new Thickness(32, 28, 32, 28) };
             TextBlock h = new TextBlock
             {
                 Text = heading ?? "",
@@ -489,13 +493,13 @@ namespace IPbind.Wpf.Views.Dialogs
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            Button agreeBtn = new Button { Content = "I Agree", Margin = new Thickness(0, 0, 8, 0) };
+            Button agreeBtn = new Button { Content = "I Agree", Width = 100, Margin = new Thickness(0, 0, 6, 0) };
             agreeBtn.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
             agreeBtn.Click += delegate { if (Completed != null) Completed(true); };
             AutomationProperties.SetAutomationId(agreeBtn, AutomationIds.PrivacyAgreeButton);
 
-            Button cancelBtn = new Button { Content = "Cancel" };
-            cancelBtn.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
+            Button cancelBtn = new Button { Content = "Cancel", Width = 98, Padding = new Thickness(0) };
+            cancelBtn.SetResourceReference(StyleProperty, "DialogSecondaryButtonStyle");
             cancelBtn.Click += delegate { if (Completed != null) Completed(false); };
             AutomationProperties.SetAutomationId(cancelBtn, AutomationIds.PrivacyCancelButton);
 

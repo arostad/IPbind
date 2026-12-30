@@ -23,6 +23,8 @@
   <sys:Double x:Key="DialogButtonFontSize">14</sys:Double>
   <sys:Double x:Key="DialogButtonHeight">32</sys:Double>
   <sys:Double x:Key="DialogButtonMinWidth">96</sys:Double>
+  <sys:Double x:Key="LargeDialogButtonWidth">150</sys:Double>
+  <sys:Double x:Key="LargeDialogButtonHeight">40</sys:Double>
 
   <Style x:Key="AccentFocusVisual">
     <Setter Property="Control.Template">
@@ -424,6 +426,21 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+  </Style>
+
+  <!-- Warning and notice dialogs: prod 150 x 40 footer buttons -->
+  <Style x:Key="LargeDialogPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource PrimaryButtonStyle}">
+    <Setter Property="Width" Value="{StaticResource LargeDialogButtonWidth}" />
+    <Setter Property="Height" Value="{StaticResource LargeDialogButtonHeight}" />
+    <Setter Property="FontSize" Value="{StaticResource DialogButtonFontSize}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style x:Key="LargeDialogSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource DialogSecondaryButtonStyle}">
+    <Setter Property="Width" Value="{StaticResource LargeDialogButtonWidth}" />
+    <Setter Property="Height" Value="{StaticResource LargeDialogButtonHeight}" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Padding" Value="0" />
   </Style>
 
   <!-- Single-line Form TextBox -->
