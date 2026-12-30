@@ -741,54 +741,32 @@ try {
         Log ("Export PDF target=" + $pdfTarget + " existsDir=" + (Test-Path $OutDir) + " targetExists=" + (Test-Path $pdfTarget))
         $editClassOk = ($hEdit -ne [IntPtr]::Zero) -and ([WpfUiaNative]::ClassOf($hEdit) -eq 'Edit')
         Check ($editClassOk -and $hSaveOk -ne [IntPtr]::Zero) "Export PDF filename Edit and Save controls found (edit class=$([WpfUiaNative]::ClassOf($hEdit)))"
-        $readBackOk = $false
         if ($editClassOk -and $hSaveOk -ne [IntPtr]::Zero) {
-            for ($attempt = 1; $attempt -le 2; $attempt++) {
-                if (-not [WpfUiaNative]::IsWindowVisible($hSaveDlg)) {
-                    Log "Export PDF dialog already closed; stopping retry"
-                    break
-                }
-                $before = [WpfUiaNative]::GetTextWm($hEdit)
-                Log ("Export PDF attempt $attempt WM_GETTEXT before set: '" + $before + "'")
-                $hSet = $hEdit
-                if ($PdfFilenameWrongTarget) {
-                    $hSet = $hSaveDlg
-                    Log ("Export PDF wrong-target mutant: sending path to dialog hwnd=" + $hSet.ToInt64() + " class=" + [WpfUiaNative]::ClassOf($hSet))
-                }
-                if ($PdfFilenameWrapper) {
-                    if ($hWrapper -eq [IntPtr]::Zero -or [WpfUiaNative]::ClassOf($hWrapper) -eq 'Edit') {
-                        Log 'Export PDF wrapper mutant: no non-Edit wrapper found'
-                    } else {
-                        $hSet = $hWrapper
-                        Log ("Export PDF wrapper mutant: sending path to hwnd=" + $hSet.ToInt64() + " class=" + [WpfUiaNative]::ClassOf($hSet))
-                    }
-                }
-                if ([WpfUiaNative]::ClassOf($hSet) -ne 'Edit' -and -not $PdfFilenameWrapper -and -not $PdfFilenameWrongTarget) {
-                    Check $false "Export PDF refused to send text to non-Edit hwnd class=$([WpfUiaNative]::ClassOf($hSet))"
-                    break
-                }
-                [WpfUiaNative]::SendMessageStr($hSet, 0x000C, [IntPtr]::Zero, $pdfTarget) | Out-Null
-                Start-Sleep -Milliseconds 250
-                $back = [WpfUiaNative]::GetTextWm($hEdit)
-                Log ("Export PDF attempt $attempt WM_GETTEXT on filename Edit: '" + $back + "'")
-                if ($back -cne $pdfTarget) {
-                    Check $false "Export PDF filename read-back did not match target before Save (got '$back', want '$pdfTarget')"
-                    break
-                }
-                $readBackOk = $true
-                Log "Export PDF attempt $attempt filename read-back matched target"
-                [WpfUiaNative]::PostMessage($hSaveOk, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-                Start-Sleep -Milliseconds 250
-                if (-not (Test-Path $pdfTarget) -and [WpfUiaNative]::IsWindowVisible($hSaveDlg)) {
-                    [WpfUiaNative]::PostMessage($hSaveDlg, 0x0111, [IntPtr]1, $hSaveOk) | Out-Null
-                }
-                $pdfDl = (Get-Date).AddSeconds(4)
+            # UIA ValuePattern and InvokePattern are not exposed on the Vista-style filename pane or Save pane.
+            # WM_SETTEXT changes the Edit text but does not notify the dialog model. Notify the ComboBox parent
+            # with EN_CHANGE and the ComboBox's parent with CBN_EDITCHANGE, then confirm with WM_COMMAND IDOK.
+            $before = [WpfUiaNative]::GetTextWm($hEdit)
+            Log ("Export PDF WM_GETTEXT before set: '" + $before + "'")
+            [WpfUiaNative]::SendMessageStr($hEdit, 0x000C, [IntPtr]::Zero, $pdfTarget) | Out-Null
+            $hCombo = [WpfUiaNative]::GetParent($hEdit)
+            $hComboParent = [WpfUiaNative]::GetParent($hCombo)
+            $editId = [WpfUiaNative]::GetDlgCtrlID($hEdit)
+            $comboId = [WpfUiaNative]::GetDlgCtrlID($hCombo)
+            $enChange = [IntPtr]((0x0300 -shl 16) -bor ($editId -band 0xFFFF))
+            $cbnEditChange = [IntPtr]((5 -shl 16) -bor ($comboId -band 0xFFFF))
+            [WpfUiaNative]::SendMessage($hCombo, 0x0111, $enChange, $hEdit) | Out-Null
+            [WpfUiaNative]::SendMessage($hComboParent, 0x0111, $cbnEditChange, $hCombo) | Out-Null
+            Log ("Export PDF notified EN_CHANGE to " + [WpfUiaNative]::ClassOf($hCombo) + " and CBN_EDITCHANGE to " + [WpfUiaNative]::ClassOf($hComboParent) + " editId=$editId comboId=$comboId")
+            $back = [WpfUiaNative]::GetTextWm($hEdit)
+            Log ("Export PDF WM_GETTEXT read-back: '" + $back + "'")
+            if ($back -cne $pdfTarget) {
+                Check $false "Export PDF filename read-back did not match target before Save (got '$back', want '$pdfTarget')"
+            } else {
+                Log 'Export PDF filename read-back matched target'
+                [WpfUiaNative]::SendMessage($hSaveDlg, 0x0111, [IntPtr]1, $hSaveOk) | Out-Null
+                $pdfDl = (Get-Date).AddSeconds(6)
                 while (-not (Test-Path $pdfTarget) -and (Get-Date) -lt $pdfDl) { Start-Sleep -Milliseconds 200 }
-                if (Test-Path $pdfTarget) { break }
-                if (-not [WpfUiaNative]::IsWindowVisible($hSaveDlg)) {
-                    Log "Export PDF dialog closed after attempt $attempt; stopping retry"
-                    break
-                }
+                Log ("Export PDF dialog visible after IDOK: " + [WpfUiaNative]::IsWindowVisible($hSaveDlg))
             }
         }
         if (-not (Test-Path $pdfTarget)) {
