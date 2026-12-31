@@ -132,7 +132,7 @@ namespace IPbind.Wpf.Infrastructure
                     globe.SetResourceReference(Shape.StrokeProperty, "DialogAmberBrush");
                     c.Children.Add(globe);
                     AddReminderStroke(c, "M3,11 L19,11 M11,3 C13.6,5.4 13.6,16.6 11,19 M11,3 C8.4,5.4 8.4,16.6 11,19", 1.6, "DialogAmberBrush");
-                    AddReminderStroke(c, "M4,4 L18,18", 4, "WarningIconCutoutBrush");
+                    AddReminderStroke(c, "M4,4 L18,18", 4, "DialogBodyBrush");
                     AddReminderStroke(c, "M4,4 L18,18", 1.6, "DialogAmberBrush");
                     break;
                 case Kind.Devices:

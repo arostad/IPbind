@@ -51,6 +51,8 @@ namespace IPbindTest
             TestReminderCardInkCenter(snapDir);
             TestWarningStyleD();
             TestDarkWarningBaselineAndPdfLayout(snapDir);
+            TestRiskIconCentering();
+            TestWarningDialogsSameStructure();
             TestSettingsViewModel();
             TestAboutViewModel();
             TestAllAutomationIdsPresent();
@@ -1057,18 +1059,21 @@ namespace IPbindTest
                     {
                         // Resolve dynamic resources by laying the view out inside the window resource tree.
                         ThemeManager.ApplyTheme(icon.Resources, theme);
-                        Grid iconGrid = icon as Grid;
-                        if (iconGrid != null && iconGrid.Children.Count == 2)
+                        Viewbox vb = icon as Viewbox;
+                        Canvas canvas = vb != null ? vb.Child as Canvas : null;
+                        if (canvas != null)
                         {
-                            FrameworkElement strokedIcon = iconGrid.Children[0] as FrameworkElement;
-                            FrameworkElement filledIcon = iconGrid.Children[1] as FrameworkElement;
-                            if (theme == AppTheme.Dark)
-                                gold = strokedIcon != null && filledIcon != null && strokedIcon.Opacity == 1 && filledIcon.Opacity == 0;
-                            else
-                                gold = strokedIcon != null && filledIcon != null && strokedIcon.Opacity == 0 && filledIcon.Opacity == 1;
+                            gold = canvas.Children.Count > 0;
+                            foreach (UIElement child in canvas.Children)
+                            {
+                                System.Windows.Shapes.Shape shape = child as System.Windows.Shapes.Shape;
+                                SolidColorBrush stroke = shape != null ? shape.Stroke as SolidColorBrush : null;
+                                if (stroke == null || stroke.Color != Color.FromRgb(0xEF, 0xB1, 0x00) || shape.Fill != null)
+                                    gold = false;
+                            }
                         }
                     }
-                    Assert(gold, "Disconnected dialog warning icon is stroked in Dark and a solid triangle in Light " + theme);
+                    Assert(gold, "Disconnected dialog uses a stroked #EFB100 warning icon " + theme);
                     SolidColorBrush bg = dlg.TryFindResource("DialogBodyBrush") as SolidColorBrush;
                     ResourceDictionary themeDic = ThemeManager.LoadEmbeddedDictionary(theme == AppTheme.Light ? ThemeManager.LightResourceName : ThemeManager.DarkResourceName);
                     Assert(bg != null && themeDic["DialogBodyBrush"] is SolidColorBrush &&
@@ -1803,7 +1808,7 @@ namespace IPbindTest
                         if (tb != null && tb.Text == s) found = tb;
                     }
                     Color c = BrushColor(found == null ? null : found.Foreground);
-                    Color wantMuted = (theme == AppTheme.Light && s.StartsWith("If you skip it")) ? Color.FromRgb(0x1C, 0x1D, 0x1F) : muted;
+                    Color wantMuted = muted;
                     Assert(found != null && c == wantMuted, "Warning muted text matches prod " + wantMuted + " (" + tag + "): " + c + " / " + s);
                 }
                 Border card = null;
@@ -2854,9 +2859,16 @@ namespace IPbindTest
             RenderFramed(outDir, "help-what-full-dark-100.png", "Help - " + BuildInfo.AppName, new HelpView(new HelpViewModel(HelpTopicRegistry.WhatTopicId)), 980, 1280, AppTheme.Dark, 100, true);
             RenderFramed(outDir, "help-what-full-light-100.png", "Help - " + BuildInfo.AppName, new HelpView(new HelpViewModel(HelpTopicRegistry.WhatTopicId)), 980, 1280, AppTheme.Light, 100, true);
 
-            // 5. Popups (DHCP reminder)
-            RenderFramed(outDir, "popup-dhcp-reminder-dark-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Dark, 100, false);
-            RenderFramed(outDir, "popup-dhcp-reminder-light-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Light, 100, false);
+            // 5. Popups (DHCP reminder), sized to content like the live window.
+            foreach (AppTheme reminderTheme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                DhcpReminderView reminder = new DhcpReminderView();
+                ThemeManager.ApplyTheme(reminder.Resources, reminderTheme);
+                reminder.Measure(new Size(640, double.PositiveInfinity));
+                double reminderHeight = 36 + Math.Ceiling(reminder.DesiredSize.Height);
+                RenderFramed(outDir, "popup-dhcp-reminder-" + (reminderTheme == AppTheme.Dark ? "dark" : "light") + "-100.png",
+                    BuildInfo.AppName + " - Before you start", reminder, 640, reminderHeight, reminderTheme, 100, false);
+            }
         }
 
         static void RenderMain(string outDir, string name, AppTheme theme, int dpi)
@@ -3141,6 +3153,223 @@ namespace IPbindTest
             }
         }
 
+        static List<DependencyObject> DialogVisuals(DependencyObject root)
+        {
+            List<DependencyObject> list = new List<DependencyObject>();
+            WalkDialogVisuals(root, list);
+            return list;
+        }
+
+        static void WalkDialogVisuals(DependencyObject node, List<DependencyObject> list)
+        {
+            if (node == null) return;
+            list.Add(node);
+            int n = VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < n; i++) WalkDialogVisuals(VisualTreeHelper.GetChild(node, i), list);
+        }
+
+        static void SetTestDpi(Visual root, double scale)
+        {
+            // Use the same DPI for layout as for the rendered bitmap.
+            System.Reflection.MethodInfo m = typeof(VisualTreeHelper).GetMethod("SetRootDpi",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            if (m == null) throw new InvalidOperationException("Offscreen test cannot set the layout DPI");
+            if (m != null) m.Invoke(null, new object[] { root, new DpiScale(scale, scale) });
+        }
+
+        static void CheckIconRow(FrameworkElement root, FrameworkElement icon, TextBlock title, byte[] px,
+            int pxW, int pxH, double scale, string label, bool goldOnly)
+        {
+            Rect ib = icon.TransformToAncestor(root).TransformBounds(new Rect(0, 0, icon.ActualWidth, icon.ActualHeight));
+            Rect tb = title.TransformToAncestor(root).TransformBounds(new Rect(0, 0, title.ActualWidth, title.ActualHeight));
+            int x0 = Math.Max(0, (int)Math.Floor(ib.Left * scale) - 2);
+            int x1 = Math.Min(pxW - 1, (int)Math.Ceiling(Math.Min(ib.Right, tb.Left - 1) * scale) + 2);
+            int y0 = Math.Max(0, (int)Math.Floor(ib.Top * scale) - 4);
+            int y1 = Math.Min(pxH - 1, (int)Math.Ceiling(ib.Bottom * scale) + 4);
+            int top = -1, bottom = -1;
+            int stride = pxW * 4;
+            for (int y = y0; y <= y1; y++)
+            {
+                bool ink = false;
+                for (int x = x0; x <= x1; x++)
+                {
+                    int i = y * stride + x * 4;
+                    int b = px[i], g = px[i + 1], r = px[i + 2], a = px[i + 3];
+                    // Gold ink: red and green clearly above blue. Backgrounds are neutral or pale.
+                    if (a > 0 && r - b > 70 && g - b > 40)
+                    {
+                        ink = true;
+                        break;
+                    }
+                }
+                if (ink)
+                {
+                    if (top < 0) top = y;
+                    bottom = y;
+                }
+            }
+            double iconCenter = ((top + bottom + 1) / 2.0) / scale;
+            double titleCenter = tb.Top + tb.Height / 2.0;
+            double delta = iconCenter - titleCenter;
+            bool ok = top >= 0 && Math.Abs(delta) <= 0.5;
+            Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "ICON CENTER {0}: icon ink {1:F2}..{2:F2} center {3:F2}, title line {4:F2}..{5:F2} center {6:F2}, delta {7:F2} DIP",
+                label, top / scale, (bottom + 1) / scale, iconCenter, tb.Top, tb.Bottom, titleCenter, delta));
+            Assert(ok, string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "Risk icon is vertically centered on its title line ({0}): delta {1:F2} DIP, tolerance 0.5", label, delta));
+        }
+
+        static void TestRiskIconCentering()
+        {
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Light, AppTheme.Dark })
+            {
+                foreach (int pct in new int[] { 100, 150, 175 })
+                {
+                    double scale = pct / 100.0;
+                    DhcpReminderView view = new DhcpReminderView();
+                    ThemeManager.ApplyTheme(view.Resources, theme);
+                    SetTestDpi(view, scale);
+                    view.Measure(new Size(640, double.PositiveInfinity));
+                    double h = Math.Ceiling(view.DesiredSize.Height);
+                    LayoutControl(view, 640, h);
+                    int pxW = (int)Math.Round(640 * scale), pxH = (int)Math.Round(h * scale);
+                    RenderTargetBitmap rtb = new RenderTargetBitmap(pxW, pxH, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                    rtb.Render(view);
+                    byte[] px = new byte[pxW * pxH * 4];
+                    rtb.CopyPixels(px, pxW * 4, 0);
+
+                    int rows = 0;
+                    foreach (DependencyObject d in DialogVisuals(view))
+                    {
+                        Grid row = d as Grid;
+                        if (row == null || row.Children.Count != 2) continue;
+                        Viewbox icon = row.Children[0] as Viewbox;
+                        StackPanel text = row.Children[1] as StackPanel;
+                        if (icon == null || text == null || text.Children.Count != 2 || row.ColumnDefinitions.Count != 2) continue;
+                        TextBlock title = text.Children[0] as TextBlock;
+                        if (title == null) continue;
+                        if (title.Text != "Your laptop may not have internet" &&
+                            title.Text != "You could knock an existing device offline" &&
+                            title.Text != "You could set off security alerts") continue;
+                        rows++;
+                        CheckIconRow(view, icon, title, px, pxW, pxH, scale,
+                            "startup " + theme + " " + pct + "% '" + title.Text + "'", true);
+                    }
+                    Assert(rows == 3, "Startup dialog has three risk icon rows (" + theme + " " + pct + "%): " + rows);
+
+                    DisconnectedInterfaceDialogWindow dw = new DisconnectedInterfaceDialogWindow(
+                        "The interface 'Test-LAN' is currently 'Down', not connected.", theme);
+                    FrameworkElement content = dw.Content as FrameworkElement;
+                    dw.Content = null;
+                    ThemeManager.ApplyTheme(content.Resources, theme);
+                    Border host = new Border { Child = content };
+                    ThemeManager.ApplyTheme(host.Resources, theme);
+                    host.SetResourceReference(Border.BackgroundProperty, "DialogBodyBrush");
+                    TextOptions.SetTextFormattingMode(host, TextFormattingMode.Display);
+                    host.SetValue(TextElement.FontFamilyProperty, new FontFamily("Segoe UI"));
+                    SetTestDpi(host, scale);
+                    host.Measure(new Size(560, double.PositiveInfinity));
+                    double ch = Math.Ceiling(host.DesiredSize.Height);
+                    LayoutControl(host, 560, ch);
+                    int cw = (int)Math.Round(560 * scale), chh = (int)Math.Round(ch * scale);
+                    RenderTargetBitmap cr = new RenderTargetBitmap(cw, chh, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                    cr.Render(host);
+                    byte[] cp = new byte[cw * chh * 4];
+                    cr.CopyPixels(cp, cw * 4, 0);
+                    FrameworkElement ci = FindByAutomationId<FrameworkElement>(host, AutomationIds.DisconnectedDialog + ".WarningIcon");
+                    TextBlock ct = FindByAutomationId<TextBlock>(host, AutomationIds.DisconnectedDialog + ".Title");
+                    Assert(ci != null && ct != null, "Confirm dialog exposes its warning icon and title (" + theme + " " + pct + "%)");
+                    if (ci != null && ct != null)
+                        CheckIconRow(host, ci, ct, cp, cw, chh, scale, "confirm " + theme + " " + pct + "%", true);
+                    dw.Close();
+                }
+            }
+        }
+
+        static void CheckRestoredWarningDialog(FrameworkElement root, string name, string tag)
+        {
+            int tinted = 0;
+            foreach (DependencyObject d in DialogVisuals(root))
+            {
+                string id = AutomationProperties.GetAutomationId(d);
+                if (id == "DhcpReminder.RiskPanel" || id.EndsWith(".WarningPanel", StringComparison.Ordinal)) tinted++;
+                Border b = d as Border;
+                if (b != null && (BrushColor(b.Background) == Color.FromRgb(0xFF, 0xF8, 0xDB) ||
+                                  BrushColor(b.BorderBrush) == Color.FromRgb(0xEF, 0xB1, 0x00))) tinted++;
+            }
+            Assert(tinted == 0, "The " + name + " dialog has its original layout without the D panel (" + tag + ")");
+        }
+
+        static List<string> DialogStructure(FrameworkElement root)
+        {
+            List<string> result = new List<string>();
+            foreach (DependencyObject d in DialogVisuals(root))
+            {
+                string line = d.GetType().FullName + " #" + AutomationProperties.GetAutomationId(d);
+                Visual v = d as Visual;
+                if (v != null)
+                {
+                    FrameworkElement f = d as FrameworkElement;
+                    Size size = f != null ? f.RenderSize : new Size(0, 0);
+                    Rect r = ReferenceEquals(v, root) ? new Rect(new Point(0, 0), size) :
+                        v.TransformToAncestor(root).TransformBounds(new Rect(new Point(0, 0), size));
+                    line += string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        " [{0:F2},{1:F2},{2:F2},{3:F2}]", r.X, r.Y, r.Width, r.Height);
+                }
+                UIElement u = d as UIElement;
+                if (u != null) line += " visibility=" + u.Visibility + " opacity=" + u.Opacity.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                TextBlock t = d as TextBlock;
+                if (t != null) line += " text=" + t.Text + " font=" + t.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                result.Add(line);
+            }
+            return result;
+        }
+
+        static FrameworkElement BuildDialogForTheme(bool confirm, AppTheme theme)
+        {
+            if (!confirm)
+            {
+                DhcpReminderView view = new DhcpReminderView();
+                ThemeManager.ApplyTheme(view.Resources, theme);
+                view.Measure(new Size(640, double.PositiveInfinity));
+                LayoutControl(view, 640, Math.Ceiling(view.DesiredSize.Height));
+                return view;
+            }
+            DisconnectedInterfaceDialogWindow dw = new DisconnectedInterfaceDialogWindow(
+                "The interface 'Test-LAN' is currently 'Down', not connected.", theme);
+            FrameworkElement content = dw.Content as FrameworkElement;
+            dw.Content = null;
+            Border host = new Border { Child = content };
+            ThemeManager.ApplyTheme(host.Resources, theme);
+            host.SetValue(TextElement.FontFamilyProperty, new FontFamily("Segoe UI"));
+            host.Measure(new Size(560, double.PositiveInfinity));
+            LayoutControl(host, 560, Math.Ceiling(host.DesiredSize.Height));
+            dw.Close();
+            return host;
+        }
+
+        static void TestWarningDialogsSameStructure()
+        {
+            foreach (bool confirm in new bool[] { false, true })
+            {
+                string name = confirm ? "confirm" : "startup";
+                List<string> light = DialogStructure(BuildDialogForTheme(confirm, AppTheme.Light));
+                List<string> dark = DialogStructure(BuildDialogForTheme(confirm, AppTheme.Dark));
+                int differences = Math.Abs(light.Count - dark.Count);
+                for (int i = 0; i < Math.Min(light.Count, dark.Count); i++)
+                {
+                    if (light[i] != dark[i])
+                    {
+                        differences++;
+                        Console.WriteLine("THEME STRUCTURE DIFF " + name + " " + i + ": light " + light[i] + " | dark " + dark[i]);
+                    }
+                }
+                Console.WriteLine("THEME STRUCTURE " + name + ": light " + light.Count + " nodes, dark " + dark.Count + " nodes, differences " + differences);
+                Assert(light.Count > 5 && differences == 0,
+                    "The " + name + " dialog has the same visual tree and layout bounds in Light and Dark (" + differences + " differences)");
+            }
+        }
+
         static void TestWarningStyleD()
         {
             foreach (AppTheme theme in new AppTheme[] { AppTheme.Light, AppTheme.Dark })
@@ -3149,26 +3378,24 @@ namespace IPbindTest
                 DhcpReminderView warn = new DhcpReminderView();
                 ThemeManager.ApplyTheme(warn.Resources, theme);
                 LayoutControl(warn, 640, 760);
-                Border panel = FindByAutomationId<Border>(warn, "DhcpReminder.RiskPanel");
-                Assert(panel != null, "Startup dialog has the risk panel (" + tag + ")");
-                if (panel != null && theme == AppTheme.Light)
+                CheckRestoredWarningDialog(warn, "startup", tag);
+                TextBlock eyebrow = null;
+                foreach (DependencyObject d in DialogVisuals(warn))
                 {
-                    Assert(BrushColor(panel.Background) == Color.FromRgb(0xFF, 0xF8, 0xDB), "Light startup risk panel is #FFF8DB: " + BrushColor(panel.Background));
-                    Assert(panel.BorderThickness.Left == 4 && panel.BorderThickness.Top == 0 && panel.BorderThickness.Right == 0 && panel.BorderThickness.Bottom == 0,
-                        "Light startup risk panel has a 4 DIP left bar");
-                    Assert(BrushColor(panel.BorderBrush) == Color.FromRgb(0xEF, 0xB1, 0x00), "Light startup risk panel left bar is #EFB100");
-                    Assert(panel.CornerRadius.TopLeft == 0, "Light startup risk panel has square corners");
+                    TextBlock tb = d as TextBlock;
+                    if (tb != null && tb.Text == "BEFORE YOU START") eyebrow = tb;
                 }
+                Color eyebrowWant = theme == AppTheme.Light ? BrushColor(warn.TryFindResource("TextBrush") as Brush) : Color.FromRgb(0xEF, 0xB1, 0x00);
+                Assert(eyebrow != null && BrushColor(eyebrow.Foreground) == eyebrowWant,
+                    "Startup eyebrow is primary text in Light and gold in Dark (" + tag + ")");
 
                 DisconnectedInterfaceDialogWindow dlg = new DisconnectedInterfaceDialogWindow("The interface 'Test-LAN' is currently 'Down', not connected.", theme);
-                Border confirm = FindByAutomationId<Border>(dlg.Content as DependencyObject, AutomationIds.DisconnectedDialog + ".WarningPanel");
-                if (confirm == null) confirm = FindByAutomationId<Border>(dlg, AutomationIds.DisconnectedDialog + ".WarningPanel");
-                Assert(confirm != null, "Interface not connected dialog has the warning panel (" + tag + ")");
-                if (confirm != null && theme == AppTheme.Light)
-                {
-                    Assert(BrushColor(confirm.Background) == Color.FromRgb(0xFF, 0xF8, 0xDB), "Light confirm panel is #FFF8DB: " + BrushColor(confirm.Background));
-                    Assert(confirm.BorderThickness.Left == 4 && confirm.BorderThickness.Top == 0, "Light confirm panel has a 4 DIP left bar");
-                }
+                FrameworkElement dlgContent = dlg.Content as FrameworkElement;
+                dlg.Content = null;
+                ThemeManager.ApplyTheme(dlgContent.Resources, theme);
+                LayoutControl(dlgContent, 560, 300);
+                CheckRestoredWarningDialog(dlgContent, "confirm", tag);
+                dlg.Close();
 
                 MainWindowViewModel vm = new MainWindowViewModel(new FakeNetworkService(true), () => "19:12:30");
                 vm.Initialize();
@@ -3214,10 +3441,11 @@ namespace IPbindTest
             UIElement content = dw.Content as UIElement;
             dw.Content = null;
             RenderFramed(outDir, "baseline-disconnected-dark-175.png", BuildInfo.AppName + " - Interface not connected", content, 560, 420, AppTheme.Dark, 175, false);
-            Assert(Sha256File(System.IO.Path.Combine(outDir, "baseline-startup-dark-175.png")) == "0D982497BF53EBE5E5579371CF84924079CC69322ABFD3304ACEA5D373F974FB",
-                "Dark startup dialog is pixel-identical to the 436bb6a baseline");
-            Assert(Sha256File(System.IO.Path.Combine(outDir, "baseline-disconnected-dark-175.png")) == "4238286E4F5F5264900B15EA844D277F2489127BF2987A89ED48992A288F8BDA",
-                "Dark Interface not connected dialog is pixel-identical to the 436bb6a baseline");
+            // Updated for the risk-icon centering fix; compared with 436bb6a, only the icon areas changed.
+            Assert(Sha256File(System.IO.Path.Combine(outDir, "baseline-startup-dark-175.png")) == "B7B5C9FB07F7C5C55A67C9505C5927BF734740EA4BCCE2575AC0CC5AE4E1BDAE",
+                "Dark startup dialog is pixel-identical to the centered-icon baseline");
+            Assert(Sha256File(System.IO.Path.Combine(outDir, "baseline-disconnected-dark-175.png")) == "401F706CF90A7F8DA77E12A90D0134F72137A287498945392578BD0F60E3FE2A",
+                "Dark Interface not connected dialog is pixel-identical to the centered-icon baseline");
 
             byte[] pdf = HelpTopicRegistry.CreateAll()[0].BuildPdfBytes();
             string ascii = Encoding.GetEncoding(28591).GetString(pdf);

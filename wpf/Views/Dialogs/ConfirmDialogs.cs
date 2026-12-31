@@ -81,17 +81,11 @@ namespace IPbind.Wpf.Views.Dialogs
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
 
-            StackPanel body = new StackPanel();
+            StackPanel body = new StackPanel { Margin = new Thickness(32, 28, 32, 28) };
             Grid header = new Grid { Margin = new Thickness(0, 0, 0, 16) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid icon = new Grid { Width = 36, Height = 36 };
-            FrameworkElement stroked = (FrameworkElement)VectorIcons.CreateDynamic(VectorIcons.Kind.AlertTriangle, 36, "DialogAmberBrush");
-            stroked.SetResourceReference(UIElement.OpacityProperty, "WarningStrokeOpacity");
-            FrameworkElement filled = (FrameworkElement)VectorIcons.CreateFilledWarning(36, Brushes.Black);
-            filled.SetResourceReference(UIElement.OpacityProperty, "WarningFilledOpacity");
-            icon.Children.Add(stroked);
-            icon.Children.Add(filled);
+            FrameworkElement icon = (FrameworkElement)VectorIcons.CreateDynamic(VectorIcons.Kind.AlertTriangle, 36, "DialogAmberBrush");
             icon.Margin = new Thickness(0, 0, 14, 0);
             icon.VerticalAlignment = VerticalAlignment.Center;
             AutomationProperties.SetAutomationId(icon, prefix + ".WarningIcon");
@@ -109,6 +103,7 @@ namespace IPbind.Wpf.Views.Dialogs
             };
             title.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             AutomationProperties.SetAutomationId(title, prefix + ".Title");
+            IconTitleAlignment.Attach(header, icon, title);
             Grid.SetColumn(title, 1);
             header.Children.Add(title);
             body.Children.Add(header);
@@ -129,14 +124,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             });
-            Border warnPanel = new Border { CornerRadius = new CornerRadius(0), Margin = new Thickness(32, 28, 32, 28) };
-            warnPanel.SetResourceReference(Border.BackgroundProperty, "WarningPanelBgBrush");
-            warnPanel.SetResourceReference(Border.BorderBrushProperty, "WarningPanelBarBrush");
-            warnPanel.SetResourceReference(Border.BorderThicknessProperty, "WarningPanelBorderThickness");
-            warnPanel.SetResourceReference(Border.PaddingProperty, "WarningPanelPadding");
-            AutomationProperties.SetAutomationId(warnPanel, prefix + ".WarningPanel");
-            warnPanel.Child = body;
-            root.Children.Add(warnPanel);
+            root.Children.Add(body);
             Content = root;
 
             SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };

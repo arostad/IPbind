@@ -223,20 +223,12 @@ namespace IPbind.Wpf.Views.Dialogs
                 FontSize = 14,
                 Margin = new Thickness(0, 0, 0, 14)
             };
-            lead.SetResourceReference(TextBlock.ForegroundProperty, "WarningLeadBrush");
-            StackPanel risks = new StackPanel();
-            risks.Children.Add(lead);
-            risks.Children.Add(MakeBullet(VectorIcons.Kind.NoInternet, "Your laptop may not have internet", "No web, email, or network drives until the addresses are removed."));
-            risks.Children.Add(MakeBullet(VectorIcons.Kind.Devices, "You could knock an existing device offline", "One of your addresses may already belong to something on that network."));
-            risks.Children.Add(MakeBullet(VectorIcons.Kind.Shield, "You could set off security alerts", "Network admins may block your laptop until it\u2019s sorted out."));
-            Border riskPanel = new Border { CornerRadius = new CornerRadius(0), SnapsToDevicePixels = false };
-            riskPanel.SetResourceReference(Border.BackgroundProperty, "WarningPanelBgBrush");
-            riskPanel.SetResourceReference(Border.BorderBrushProperty, "WarningPanelBarBrush");
-            riskPanel.SetResourceReference(Border.BorderThicknessProperty, "WarningPanelBorderThickness");
-            riskPanel.SetResourceReference(Border.PaddingProperty, "WarningPanelPadding");
-            AutomationProperties.SetAutomationId(riskPanel, "DhcpReminder.RiskPanel");
-            riskPanel.Child = risks;
-            body.Children.Add(riskPanel);
+            lead.SetResourceReference(TextBlock.ForegroundProperty, "DialogMutedBrush");
+            body.Children.Add(lead);
+
+            body.Children.Add(MakeBullet(VectorIcons.Kind.NoInternet, "Your laptop may not have internet", "No web, email, or network drives until the addresses are removed."));
+            body.Children.Add(MakeBullet(VectorIcons.Kind.Devices, "You could knock an existing device offline", "One of your addresses may already belong to something on that network."));
+            body.Children.Add(MakeBullet(VectorIcons.Kind.Shield, "You could set off security alerts", "Network admins may block your laptop until it\u2019s sorted out."));
 
             root.Children.Add(body);
             return root;
@@ -248,9 +240,9 @@ namespace IPbind.Wpf.Views.Dialogs
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            UIElement ic = VectorIcons.CreateReminderRowIcon(kind, 22);
-            ((FrameworkElement)ic).VerticalAlignment = VerticalAlignment.Top;
-            ((FrameworkElement)ic).Margin = new Thickness(0, 1, 0, 0);
+            FrameworkElement ic = (FrameworkElement)VectorIcons.CreateReminderRowIcon(kind, 22);
+            ic.VerticalAlignment = VerticalAlignment.Top;
+            ic.HorizontalAlignment = HorizontalAlignment.Left;
             Grid.SetColumn(ic, 0);
             g.Children.Add(ic);
 
@@ -263,6 +255,7 @@ namespace IPbind.Wpf.Views.Dialogs
             sp.Children.Add(d);
             Grid.SetColumn(sp, 1);
             g.Children.Add(sp);
+            IconTitleAlignment.Attach(g, ic, h);
             return g;
         }
     }
@@ -577,6 +570,63 @@ namespace IPbind.Wpf.Views.Dialogs
             view.Completed += delegate(bool ok) { DialogResult = ok; Close(); };
             Content = view;
             SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
+        }
+    }
+    // Centers the visible ink of a dialog icon on the first line of its title.
+    // Shared by both themes; only colors differ between themes.
+    internal static class IconTitleAlignment
+    {
+        public static void Attach(FrameworkElement row, FrameworkElement icon, TextBlock title)
+        {
+            TranslateTransform shift = new TranslateTransform();
+            icon.RenderTransform = shift;
+            row.LayoutUpdated += delegate
+            {
+                if (!row.IsAncestorOf(icon) || !row.IsAncestorOf(title) || title.ActualHeight <= 0 || icon.ActualWidth <= 0) return;
+                Rect ink = InkBounds(icon, row);
+                if (ink.IsEmpty) return;
+                Point t = title.TransformToAncestor(row).Transform(new Point(0, 0));
+                double lineHeight = title.ActualHeight;
+                // A wrapped title occupies several lines; align with its first line.
+                if (title.TextWrapping != TextWrapping.NoWrap)
+                {
+                    TextBlock first = title;
+                    Rect firstChar = first.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+                    if (!firstChar.IsEmpty && firstChar.Height > 0 && firstChar.Height < lineHeight)
+                        lineHeight = firstChar.Height;
+                }
+                double target = t.Y + lineHeight / 2.0;
+                double delta = target - (ink.Top + ink.Height / 2.0);
+                if (Math.Abs(delta) > 0.001) shift.Y += delta;
+            };
+        }
+
+        public static Rect InkBounds(DependencyObject node, Visual root)
+        {
+            Rect result = Rect.Empty;
+            System.Windows.Shapes.Shape shape = node as System.Windows.Shapes.Shape;
+            if (shape != null && shape.RenderedGeometry != null)
+            {
+                Pen pen = null;
+                if (shape.Stroke != null && shape.StrokeThickness > 0)
+                {
+                    pen = new Pen(Brushes.Black, shape.StrokeThickness);
+                    pen.StartLineCap = shape.StrokeStartLineCap;
+                    pen.EndLineCap = shape.StrokeEndLineCap;
+                    pen.LineJoin = shape.StrokeLineJoin;
+                    pen.MiterLimit = shape.StrokeMiterLimit;
+                    pen.DashStyle = shape.StrokeDashArray.Count > 0 ? new DashStyle(shape.StrokeDashArray, shape.StrokeDashOffset) : DashStyles.Solid;
+                }
+                Rect r = shape.RenderedGeometry.GetRenderBounds(pen);
+                if (!r.IsEmpty) result.Union(shape.TransformToAncestor(root).TransformBounds(r));
+            }
+            int n = VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < n; i++)
+            {
+                Rect child = InkBounds(VisualTreeHelper.GetChild(node, i), root);
+                if (!child.IsEmpty) result.Union(child);
+            }
+            return result;
         }
     }
 }
