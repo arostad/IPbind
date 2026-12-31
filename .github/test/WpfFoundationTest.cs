@@ -36,6 +36,18 @@ namespace IPbindTest
         [STAThread]
         public static int Main(string[] args)
         {
+            if (args.Length >= 2 && string.Equals(args[0], "--render-dark-baselines-96", StringComparison.OrdinalIgnoreCase))
+            {
+                SetThreadDpiAwarenessContext(new IntPtr(-1));
+                string childOut = args[1];
+                Directory.CreateDirectory(childOut);
+                RenderFramed(childOut, "baseline-startup-dark-175.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Dark, 175, false);
+                DisconnectedInterfaceDialogWindow childDw = new DisconnectedInterfaceDialogWindow("The interface 'Test-LAN' is currently 'Down', not connected.", AppTheme.Dark);
+                UIElement childContent = childDw.Content as UIElement;
+                childDw.Content = null;
+                RenderFramed(childOut, "baseline-disconnected-dark-175.png", BuildInfo.AppName + " - Interface not connected", childContent, 560, 420, AppTheme.Dark, 175, false);
+                return 0;
+            }
             string snapDir = null;
             for (int i = 0; i < args.Length - 1; i++)
             {
@@ -52,6 +64,7 @@ namespace IPbindTest
             TestWarningStyleD();
             TestDarkWarningBaselineAndPdfLayout(snapDir);
             TestRiskIconCentering();
+            TestRiskIconCenteringInWindow();
             TestWarningDialogsSameStructure();
             TestSettingsViewModel();
             TestAboutViewModel();
@@ -61,6 +74,7 @@ namespace IPbindTest
             TestPart1AuditFixes();
             TestLaunchUpdateBannerReachesView();
             TestDisconnectedInterfaceDialog();
+            TestStartupErrorFallsBackToMessageBox();
             TestThemeSettings();
             TestDeltaAuditFixes();
             TestVisualTreeLayoutAudit();
@@ -932,10 +946,27 @@ namespace IPbindTest
                     continue;
                 }
                 if (!active || t.StartsWith("//")) continue;
+                // gilfoyle L4: the only allowed native box is the last-resort startup-error fallback.
+                if (name.Replace('\\', '/').EndsWith("wpf/WpfProgram.cs", StringComparison.OrdinalIgnoreCase) &&
+                    t.StartsWith("MessageBox.Show(ex.ToString(), BuildInfo.AppName + \" error\"", StringComparison.Ordinal)) continue;
                 if (System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"\b(MessageBox[A-Z]?|MsgBox|TaskDialog)\b"))
                     hits.Add(name + ":" + (i + 1) + ": " + t);
             }
             return hits;
+        }
+
+        // gilfoyle L4: if the themed startup-error dialog itself throws, the user must still see
+        // the error through a native MessageBox instead of nothing.
+        static void TestStartupErrorFallsBackToMessageBox()
+        {
+            string root = FindRepoRoot();
+            string path = root == null ? null : System.IO.Path.Combine(root, "wpf", "WpfProgram.cs");
+            string src = path != null && File.Exists(path) ? File.ReadAllText(path).Replace("\r\n", "\n") : "";
+            int outer = src.IndexOf("Could not show the startup error dialog", StringComparison.Ordinal);
+            int catchStart = outer < 0 ? -1 : src.LastIndexOf("catch (Exception dialogError)", outer, StringComparison.Ordinal);
+            string body = catchStart < 0 ? "" : src.Substring(catchStart, Math.Min(src.Length - catchStart, (outer - catchStart) + 600));
+            bool fallsBack = body.Contains("MessageBox.Show(") && body.Contains("ex.ToString()");
+            Assert(fallsBack, "Startup error falls back to a native MessageBox when the themed error dialog fails");
         }
 
         static void TestDisconnectedInterfaceDialog()
@@ -3180,6 +3211,14 @@ namespace IPbindTest
         static void CheckIconRow(FrameworkElement root, FrameworkElement icon, TextBlock title, byte[] px,
             int pxW, int pxH, double scale, string label, bool goldOnly)
         {
+            CheckIconRow(root, icon, title, null, px, pxW, pxH, scale, label, goldOnly);
+        }
+
+        // Andy (Dec 31 2026): an icon beside a block of text is centered on the whole text block.
+        // When group is given, the target is the midpoint of the whole group (title plus description).
+        static void CheckIconRow(FrameworkElement root, FrameworkElement icon, TextBlock title, FrameworkElement group, byte[] px,
+            int pxW, int pxH, double scale, string label, bool goldOnly)
+        {
             Rect ib = icon.TransformToAncestor(root).TransformBounds(new Rect(0, 0, icon.ActualWidth, icon.ActualHeight));
             Rect tb = title.TransformToAncestor(root).TransformBounds(new Rect(0, 0, title.ActualWidth, title.ActualHeight));
             int x0 = Math.Max(0, (int)Math.Floor(ib.Left * scale) - 2);
@@ -3209,14 +3248,144 @@ namespace IPbindTest
                 }
             }
             double iconCenter = ((top + bottom + 1) / 2.0) / scale;
-            double titleCenter = tb.Top + tb.Height / 2.0;
+            double blockTop;
+            double blockBottom;
+            if (group != null)
+            {
+                // Measure the rendered text ink: top of the title ink through the bottom of the description ink.
+                Rect gr = group.TransformToAncestor(root).TransformBounds(new Rect(0, 0, group.ActualWidth, group.ActualHeight));
+                int tx0 = Math.Max(0, (int)Math.Floor(gr.Left * scale));
+                int tx1 = Math.Min(pxW - 1, (int)Math.Ceiling(gr.Right * scale));
+                int ty0 = Math.Max(0, (int)Math.Floor(gr.Top * scale) - 2);
+                int ty1 = Math.Min(pxH - 1, (int)Math.Ceiling(gr.Bottom * scale) + 2);
+                int bgx = Math.Min(pxW - 1, tx1 + 8);
+                int bgi = ((ty0 + ty1) / 2) * stride + bgx * 4;
+                int bgB = px[bgi], bgG = px[bgi + 1], bgR = px[bgi + 2];
+                int textTop = -1, textBottom = -1;
+                for (int y = ty0; y <= ty1; y++)
+                {
+                    bool textInk = false;
+                    for (int x = tx0; x <= tx1; x++)
+                    {
+                        int i = y * stride + x * 4;
+                        int db = Math.Abs(px[i] - bgB) + Math.Abs(px[i + 1] - bgG) + Math.Abs(px[i + 2] - bgR);
+                        if (db > 40) { textInk = true; break; }
+                    }
+                    if (textInk)
+                    {
+                        if (textTop < 0) textTop = y;
+                        textBottom = y;
+                    }
+                }
+                blockTop = textTop / scale;
+                blockBottom = (textBottom + 1) / scale;
+                if (textTop < 0) { blockTop = gr.Top; blockBottom = gr.Bottom; }
+            }
+            else
+            {
+                blockTop = tb.Top;
+                blockBottom = tb.Bottom;
+            }
+            double titleCenter = (blockTop + blockBottom) / 2.0;
             double delta = iconCenter - titleCenter;
             bool ok = top >= 0 && Math.Abs(delta) <= 0.5;
+            if (group != null)
+            {
+                // Andy (Dec 31 2026): simple layout-based centering, within one device pixel.
+                double iconPx = iconCenter * scale;
+                double textPx = titleCenter * scale;
+                double deltaPx = (iconCenter - titleCenter) * scale;
+                double allowedPx = 1.0;
+                ok = top >= 0 && Math.Abs(deltaPx) <= allowedPx + 0.001;
+                Assert(ok, string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "Risk icon is centered on its whole two-line text group ({0}): icon center {1:F2} px, group midpoint {2:F2} px, delta {3:F2} px, allowed {4:F1} px",
+                    label, iconPx, textPx, deltaPx, allowedPx));
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "ICON CENTER {0}: icon ink {1:F2}..{2:F2} center {3:F2}, text ink {4:F2}..{5:F2} center {6:F2}, delta {7:F2} DIP",
+                    label, top / scale, (bottom + 1) / scale, iconCenter, blockTop, blockBottom, titleCenter, delta));
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "ICON PIXELS {0}: icon center {1:F2} px, group midpoint {2:F2} px, delta {3:F2} px",
+                    label, iconPx, textPx, deltaPx));
+                return;
+            }
+            ok = top >= 0 && Math.Abs(delta) <= 0.5;
             Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                "ICON CENTER {0}: icon ink {1:F2}..{2:F2} center {3:F2}, title line {4:F2}..{5:F2} center {6:F2}, delta {7:F2} DIP",
-                label, top / scale, (bottom + 1) / scale, iconCenter, tb.Top, tb.Bottom, titleCenter, delta));
+                "ICON CENTER {0}: icon ink {1:F2}..{2:F2} center {3:F2}, text ink {4:F2}..{5:F2} center {6:F2}, delta {7:F2} DIP",
+                label, top / scale, (bottom + 1) / scale, iconCenter, blockTop, blockBottom, titleCenter, delta));
             Assert(ok, string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                "Risk icon is vertically centered on its title line ({0}): delta {1:F2} DIP, tolerance 0.5", label, delta));
+                "Icon is vertically centered on its text block ({0}): delta {1:F2} DIP, tolerance 0.5", label, delta));
+        }
+
+        // Render the startup dialog inside its actual window, including window layout rounding.
+        static void TestRiskIconCenteringInWindow()
+        {
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Light, AppTheme.Dark })
+            {
+                foreach (int pct in new int[] { 100, 150, 175 })
+                {
+                    DhcpReminderWindow win = new DhcpReminderWindow(theme);
+                    try
+                    {
+                        win.WindowStartupLocation = WindowStartupLocation.Manual;
+                        win.ShowActivated = false;
+                        win.ShowInTaskbar = false;
+                        win.Left = -20000;
+                        win.Top = -20000;
+                        win.Show();
+                        SetTestDpi(win, pct / 100.0);
+                        win.UpdateLayout();
+                        PumpDispatcher();
+                        win.UpdateLayout();
+
+                        win.InvalidateArrange();
+                        foreach (DependencyObject node in DialogVisuals(win)) { UIElement el = node as UIElement; if (el != null) { el.InvalidateMeasure(); el.InvalidateArrange(); } }
+                        win.UpdateLayout();
+                        Visual warm = PresentationSource.FromVisual(win).RootVisual;
+                        RenderTargetBitmap warmBitmap = new RenderTargetBitmap(1, 1, 96, 96, PixelFormats.Pbgra32);
+                        warmBitmap.Render(warm);
+                        PumpDispatcher();
+                        win.UpdateLayout();
+                        Visual root = PresentationSource.FromVisual(win).RootVisual;
+                        FrameworkElement rootElement = root as FrameworkElement;
+                        if (rootElement == null) throw new InvalidOperationException("Startup window has no visual root");
+                        double scale = VisualTreeHelper.GetDpi(win).DpiScaleY;
+                        Assert(Math.Abs(scale - pct / 100.0) < 0.001,
+                            "Startup window uses requested scale " + pct + "% (" + theme + ")");
+                        FrameworkElement content = (FrameworkElement)win.Content;
+                        Rect cb = content.TransformToAncestor(root).TransformBounds(new Rect(content.RenderSize));
+                        int pw = (int)Math.Ceiling(cb.Right * scale) + 1;
+                        int ph = (int)Math.Ceiling(cb.Bottom * scale) + 1;
+                        RenderTargetBitmap rtb = new RenderTargetBitmap(pw, ph, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                        DrawingVisual backdrop = new DrawingVisual();
+                        using (DrawingContext dc = backdrop.RenderOpen())
+                            dc.DrawRectangle(content is Control ? ((Control)content).Background : Brushes.White, null,
+                                new Rect(0, 0, pw / scale, ph / scale));
+                        rtb.Render(backdrop);
+                        rtb.Render(root);
+                        byte[] px = new byte[pw * ph * 4];
+                        rtb.CopyPixels(px, pw * 4, 0);
+                        int rows = 0;
+                        foreach (DependencyObject d in DialogVisuals(content))
+                        {
+                            Grid row = d as Grid;
+                            if (row == null || row.Children.Count != 2 || row.ColumnDefinitions.Count != 2) continue;
+                            Viewbox icon = row.Children[0] as Viewbox;
+                            StackPanel text = row.Children[1] as StackPanel;
+                            if (icon == null || text == null || text.Children.Count != 2) continue;
+                            TextBlock title = text.Children[0] as TextBlock;
+                            if (title == null) continue;
+                            if (title.Text != "Your laptop may not have internet" &&
+                                title.Text != "You could knock an existing device offline" &&
+                                title.Text != "You could set off security alerts") continue;
+                            rows++;
+                            CheckIconRow(rootElement, icon, title, text, px, pw, ph, scale,
+                                "startup window " + theme + " " + pct + "% '" + title.Text + "'", true);
+                        }
+                        Assert(rows == 3, "Startup window has three risk icon rows (" + theme + " " + pct + "%): " + rows);
+                    }
+                    finally { win.Close(); }
+                }
+            }
         }
 
         static void TestRiskIconCentering()
@@ -3252,7 +3421,7 @@ namespace IPbindTest
                             title.Text != "You could knock an existing device offline" &&
                             title.Text != "You could set off security alerts") continue;
                         rows++;
-                        CheckIconRow(view, icon, title, px, pxW, pxH, scale,
+                        CheckIconRow(view, icon, title, text, px, pxW, pxH, scale,
                             "startup " + theme + " " + pct + "% '" + title.Text + "'", true);
                     }
                     Assert(rows == 3, "Startup dialog has three risk icon rows (" + theme + " " + pct + "%): " + rows);
@@ -3436,16 +3605,28 @@ namespace IPbindTest
                 ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "warn-base")
                 : snapDir;
             Directory.CreateDirectory(outDir);
-            RenderFramed(outDir, "baseline-startup-dark-175.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Dark, 175, false);
-            DisconnectedInterfaceDialogWindow dw = new DisconnectedInterfaceDialogWindow("The interface 'Test-LAN' is currently 'Down', not connected.", AppTheme.Dark);
-            UIElement content = dw.Content as UIElement;
-            dw.Content = null;
-            RenderFramed(outDir, "baseline-disconnected-dark-175.png", BuildInfo.AppName + " - Interface not connected", content, 560, 420, AppTheme.Dark, 175, false);
-            // Updated for the risk-icon centering fix; compared with 436bb6a, only the icon areas changed.
-            Assert(Sha256File(System.IO.Path.Combine(outDir, "baseline-startup-dark-175.png")) == "B7B5C9FB07F7C5C55A67C9505C5927BF734740EA4BCCE2575AC0CC5AE4E1BDAE",
-                "Dark startup dialog is pixel-identical to the centered-icon baseline");
-            Assert(Sha256File(System.IO.Path.Combine(outDir, "baseline-disconnected-dark-175.png")) == "401F706CF90A7F8DA77E12A90D0134F72137A287498945392578BD0F60E3FE2A",
-                "Dark Interface not connected dialog is pixel-identical to the centered-icon baseline");
+            // 2.3.169b (gilfoyle H1): the dark startup and Interface not connected dialogs changed on
+            // purpose when the startup risk icons were centered on their whole two-line text groups, and the header icon stayed centered on its title, in both
+            // themes. The baselines are stored PNGs rendered at a 96 DPI system scale, the scale CI
+            // runners use, and compared as decoded pixels. MateBookX runs at 175%, and layout rounding
+            // and Display text formatting follow the system scale, so the render below runs with the
+            // thread switched to DPI-unaware (96 DPI) and then restored. That makes the local run
+            // match CI.
+            // WPF caches the system scale once it is first used, so a thread DPI switch inside this
+            // process has no effect after earlier tests. A fresh child process of this same exe
+            // switches to DPI-unaware before its first WPF call and renders both dialogs.
+            int baselineChildExit = RenderDarkBaselinesInChild(outDir);
+            Assert(baselineChildExit == 0, "Dark baseline child render (96 DPI system scale) exited 0 (exit " + baselineChildExit + ")");
+            foreach (string rendered in new string[] { "baseline-startup-dark-175.png", "baseline-disconnected-dark-175.png" })
+            {
+                string rp = System.IO.Path.Combine(outDir, rendered);
+                Assert(File.Exists(rp) && new FileInfo(rp).Length > 5000, "Snapshot rendered: " + rendered);
+            }
+
+            CompareDarkBaseline(outDir, "baseline-startup-dark-175.png", "startup-dark-175-96dpi.png",
+                "Dark startup dialog matches the centered-icon baseline (decoded pixels, 96 DPI system scale)");
+            CompareDarkBaseline(outDir, "baseline-disconnected-dark-175.png", "disconnected-dark-175-96dpi.png",
+                "Dark Interface not connected dialog matches the centered-icon baseline (decoded pixels, 96 DPI system scale)");
 
             byte[] pdf = HelpTopicRegistry.CreateAll()[0].BuildPdfBytes();
             string ascii = Encoding.GetEncoding(28591).GetString(pdf);
@@ -3505,6 +3686,82 @@ namespace IPbindTest
                 }
             }
             Assert(leftOk && leftCount >= 8, "Help PDF prose and band titles share one left edge at 35 pt (" + leftCount + " starts)");
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
+
+        static int RenderDarkBaselinesInChild(string outDir)
+        {
+            string exe = typeof(WpfFoundationTest).Assembly.Location;
+            ProcessStartInfo psi = new ProcessStartInfo(exe, "--render-dark-baselines-96 \"" + outDir + "\"");
+            psi.UseShellExecute = false;
+            psi.WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            psi.RedirectStandardOutput = true;
+            using (Process child = Process.Start(psi))
+            {
+                child.StandardOutput.ReadToEnd();
+                if (!child.WaitForExit(120000)) { try { child.Kill(); } catch { } return -1; }
+                return child.ExitCode;
+            }
+        }
+
+        static byte[] DecodePixels(string path, out int width, out int height)
+        {
+            using (FileStream fs = File.OpenRead(path))
+            {
+                BitmapDecoder dec = BitmapDecoder.Create(fs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                FormatConvertedBitmap conv = new FormatConvertedBitmap(dec.Frames[0], PixelFormats.Bgra32, null, 0);
+                width = conv.PixelWidth;
+                height = conv.PixelHeight;
+                byte[] px = new byte[width * height * 4];
+                conv.CopyPixels(px, width * 4, 0);
+                return px;
+            }
+        }
+
+        static string FindRepoRoot()
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            for (int i = 0; i < 6 && dir != null; i++)
+            {
+                if (File.Exists(System.IO.Path.Combine(dir, "IPbind.cs")) && Directory.Exists(System.IO.Path.Combine(dir, "wpf"))) return dir;
+                dir = System.IO.Path.GetDirectoryName(dir);
+            }
+            return null;
+        }
+
+        static void CompareDarkBaseline(string outDir, string actualName, string baselineName, string label)
+        {
+            string root = FindRepoRoot();
+            string baseline = root == null ? null : System.IO.Path.Combine(root, ".github", "test", "fixtures", "dark-warning-baselines", baselineName);
+            if (baseline == null || !File.Exists(baseline))
+            {
+                Assert(false, label + " (baseline file missing: " + baselineName + ")");
+                return;
+            }
+            int aw, ah, bw, bh;
+            byte[] actual = DecodePixels(System.IO.Path.Combine(outDir, actualName), out aw, out ah);
+            byte[] expected = DecodePixels(baseline, out bw, out bh);
+            if (aw != bw || ah != bh)
+            {
+                Assert(false, label + " (size " + aw + "x" + ah + " vs baseline " + bw + "x" + bh + ")");
+                return;
+            }
+            int diff = 0, minX = int.MaxValue, minY = int.MaxValue, maxX = -1, maxY = -1, maxDelta = 0;
+            for (int i = 0; i < actual.Length; i += 4)
+            {
+                int d = 0;
+                for (int k = 0; k < 4; k++) d = Math.Max(d, Math.Abs(actual[i + k] - expected[i + k]));
+                if (d == 0) continue;
+                diff++;
+                maxDelta = Math.Max(maxDelta, d);
+                int pix = i / 4, x = pix % aw, y = pix / aw;
+                minX = Math.Min(minX, x); maxX = Math.Max(maxX, x);
+                minY = Math.Min(minY, y); maxY = Math.Max(maxY, y);
+            }
+            string detail = diff == 0 ? "" : " (" + diff + " pixels differ, max channel delta " + maxDelta + ", box (" + minX + "," + minY + ")-(" + maxX + "," + maxY + "); actual kept at " + System.IO.Path.Combine(outDir, actualName) + ")";
+            Assert(diff == 0, label + detail);
         }
 
         static string Sha256File(string path)

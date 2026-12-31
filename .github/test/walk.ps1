@@ -82,7 +82,15 @@ function Click($el) {
   if (-not $el) { L 'click: no element'; return $false }
   $h = [IntPtr]$el.Current.NativeWindowHandle
   if ($h -eq [IntPtr]::Zero) {
-    try { $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return $true } catch { L "click failed: $_"; return $false }
+    try {
+      $toggle = $null
+      if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$toggle)) {
+        ([System.Windows.Automation.TogglePattern]$toggle).Toggle()
+        return $true
+      }
+      $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+      return $true
+    } catch { L "click failed: $_"; return $false }
   }
   [W]::PostMessage($h, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; return $true
 }
@@ -118,12 +126,19 @@ L "UninstallString: $((Get-ItemProperty $Key).UninstallString)"
 L "QuietUninstallString: $((Get-ItemProperty $Key).QuietUninstallString)"
 
 # ---------------- first launch (from Finish), reminder ----------------
-$rem = FindWin 'IPbind Beta' 30
+$rem = $null
+$remEnd = (Get-Date).AddSeconds(30)
+while (-not $rem -and (Get-Date) -lt $remEnd) {
+  foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+    if ($w.Current.Name -eq 'IPbind Beta' -or $w.Current.Name -eq 'IPbind Beta - Before you start') { $rem = $w; break }
+  }
+  if (-not $rem) { Start-Sleep -Milliseconds 250 }
+}
 Start-Sleep -Seconds 3
 ShotScreen 'first-launch-screen'
 $rem = $null
 foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-  if ($w.Current.Name -eq 'IPbind Beta' -and (Checks $w).Count -ge 2 -and (Btn $w 'Continue')) { $rem = $w }
+  if (($w.Current.Name -eq 'IPbind Beta' -or $w.Current.Name -eq 'IPbind Beta - Before you start') -and (Checks $w).Count -ge 2 -and (Btn $w 'Continue')) { $rem = $w }
 }
 if ($rem) {
   Shot $rem 'reminder'
@@ -149,7 +164,22 @@ if ($main) {
   # Exit may ask about keep-dhcp etc.
   ShotScreen 'after-close'
   Get-Process 'IPbind Beta' -ea SilentlyContinue | Stop-Process -Force
-} else { L 'WARN main window not found'; ShotScreen 'no-main' }
+} else {
+  L 'WARN main window not found'; ShotScreen 'no-main'
+  # Close only this installed instance so its startup dialog cannot cover the uninstall prompt.
+  $left = @(Get-Process 'IPbind Beta' -ea SilentlyContinue | Where-Object { $_.Path -eq $Exe })
+  foreach ($proc in $left) {
+    $dlg = $null
+    foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+      if ($w.Current.ProcessId -eq $proc.Id -and (Btn $w 'Exit IPbind')) { $dlg = $w; break }
+    }
+    if ($dlg) { [void](Click (Btn $dlg 'Exit IPbind')) }
+  }
+  if ($left.Count) {
+    Start-Sleep -Seconds 2
+    Get-Process 'IPbind Beta' -ea SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force -ea SilentlyContinue
+  }
+}
 New-Item -ItemType Directory -Force $Data | Out-Null
 Set-Content (Join-Path $Data 'keep-dhcp-test.txt') 'test'
 

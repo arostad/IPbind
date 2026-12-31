@@ -878,6 +878,54 @@ begin
   end;
 end;
 
+function Utf16Needle(const K: String): AnsiString;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(K) do
+    Result := Result + Chr(Ord(K[I])) + #0;
+end;
+
+{ True when FileName is an IPbind executable: its version resource names the product IPbind. }
+function IsIPbindExecutable(const FileName: String): Boolean;
+var
+  S: AnsiString;
+  P: Integer;
+  After: AnsiString;
+begin
+  Result := False;
+  if not FileExists(FileName) then
+    Exit;
+  if not LoadStringFromFile(FileName, S) then
+    Exit;
+  P := Pos(Utf16Needle('ProductName'), S);
+  if P = 0 then
+    Exit;
+  After := Copy(S, P + Length(Utf16Needle('ProductName')), 80);
+  Result := Pos(Utf16Needle('IPbind'), After) > 0;
+end;
+
+function FolderIsEmpty(const Dir: String): Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := True;
+  if FindFirst(AddBackslash(Dir) + '*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+          Result := False;
+      until (not FindNext(FindRec)) or (not Result);
+    finally
+      FindClose(FindRec);
+    end;
+  end
+  else
+    Result := False;
+end;
+
 { True when every entry is a file IPbind or its installer creates. }
 function IsOwnedInstallEntry(const Name: String): Boolean;
 var
@@ -890,8 +938,8 @@ begin
     (N = Lowercase('{#ExeName}.settings.ini')) or
     (N = 'license.txt') or
     (N = 'update-error.txt') or
-    (Pos('.ipbind-update-helper-', N) = 1) or
-    (Pos('.ipbind-write-', N) = 1) or
+    ((Pos('.ipbind-update-helper-', N) = 1) and (Copy(N, Length(N) - 3, 4) = '.exe')) or
+    ((Pos('.ipbind-write-', N) = 1) and (Copy(N, Length(N) - 3, 4) = '.tmp')) or
     ((Pos('ipbind-installer-v', N) = 1) and (Copy(N, Length(N) - 3, 4) = '.new')) or
     ((Copy(N, 1, 5) = 'unins') and (Length(N) = 12) and
       ((Copy(N, 9, 4) = '.exe') or (Copy(N, 9, 4) = '.dat') or (Copy(N, 9, 4) = '.msg')) and
@@ -904,6 +952,7 @@ function FolderIsEmptyOrOwned(const Dir: String): Boolean;
 var
   FindRec: TFindRec;
   Previous: String;
+  HaveApp: Boolean;
 begin
   Result := False;
   if RegQueryStringValue(HKCU, UninstallRegKey, 'InstallLocation', Previous) then
@@ -913,7 +962,9 @@ begin
       Exit;
     end;
 
+  { Without the app exe, only an empty folder is ours. If the folder cannot be listed, warn. }
   Result := True;
+  HaveApp := False;
   if FindFirst(AddBackslash(Dir) + '*', FindRec) then
   begin
     try
@@ -924,11 +975,25 @@ begin
              (FindRec.Attributes and $400 <> 0) or
              not IsOwnedInstallEntry(FindRec.Name) then
             Result := False;
+          if CompareText(FindRec.Name, '{#ExeName}') = 0 then
+            HaveApp := IsIPbindExecutable(AddBackslash(Dir) + FindRec.Name);
         end;
       until not FindNext(FindRec);
     finally
       FindClose(FindRec);
     end;
+  end
+  else
+  begin
+    Log('IPbind: could not list ' + Dir + '; showing the Folder Exists warning.');
+    Result := False;
+    Exit;
+  end;
+  if Result and not HaveApp then
+  begin
+    { Files with generic names (LICENSE.txt, update-error.txt, unins000.*) are not
+      evidence of an IPbind install unless the real app exe is present. }
+    Result := FolderIsEmpty(Dir);
   end;
 end;
 

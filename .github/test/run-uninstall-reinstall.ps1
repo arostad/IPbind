@@ -87,11 +87,11 @@ try {
   $rc = Invoke-Driver @('probe',$appName,$NewInstaller,$dir,(Join-Path $Work 'empty-folder-warning.png'))
   Check-Result ($rc -eq 0) "installer does not show Folder Exists for an empty leftover folder"
 
-  # A folder containing only files IPbind owns is also a leftover installation.
+  # gilfoyle M1: a backup file alone is not evidence of an IPbind install, so the warning shows.
   $exeName = if ($beta) { 'IPbind Beta.exe' } else { 'IPbind.exe' }
   Set-Content -LiteralPath (Join-Path $dir ($exeName + '.update-backup')) -Value 'test backup' -Encoding ASCII
   $rc = Invoke-Driver @('probe',$appName,$NewInstaller,$dir,(Join-Path $Work 'owned-folder-warning.png'))
-  Check-Result ($rc -eq 0) "installer does not show Folder Exists for an IPbind-owned leftover folder"
+  Check-Result ($rc -eq 10) "installer warns for a leftover folder holding only a backup file, with no real IPbind exe"
   Remove-Item -LiteralPath $dir -Recurse -Force
 
   New-Item -ItemType Directory -Force $unrelated | Out-Null
@@ -99,6 +99,51 @@ try {
   $rc = Invoke-Driver @('probe',$appName,$NewInstaller,$unrelated,(Join-Path $Work 'unrelated-folder-warning.png'))
   Check-Result ($rc -eq 10) "installer still warns before installing into an unrelated folder"
   Check-Result (Test-Path -LiteralPath (Join-Path $unrelated 'my-documents.txt')) "unrelated file is preserved"
+  # gilfoyle M1: generic file names alone are not evidence of an IPbind install.
+  foreach ($generic in 'LICENSE.txt', 'update-error.txt') {
+    $g = Join-Path $Work ('generic-' + $generic)
+    New-Item -ItemType Directory -Force $g | Out-Null
+    Set-Content -LiteralPath (Join-Path $g $generic) -Value 'user file, not IPbind' -Encoding ASCII
+    $rc = Invoke-Driver @('probe',$appName,$NewInstaller,$g,(Join-Path $Work ('generic-' + $generic + '.png')))
+    Check-Result ($rc -eq 10) "installer warns before installing into a folder that holds only a user $generic"
+    Check-Result ((Get-Content -LiteralPath (Join-Path $g $generic) -Raw) -match 'user file, not IPbind') "user $generic is preserved"
+  }
+  # A file named like the app exe but without IPbind's version resource is not evidence either.
+  $fake = Join-Path $Work 'fake-exe'
+  New-Item -ItemType Directory -Force $fake | Out-Null
+  Set-Content -LiteralPath (Join-Path $fake $exeName) -Value 'not an IPbind exe' -Encoding ASCII
+  $rc = Invoke-Driver @('probe',$appName,$NewInstaller,$fake,(Join-Path $Work 'fake-exe-warning.png'))
+  Check-Result ($rc -eq 10) "installer warns when $exeName in the folder is not IPbind"
+  # A leftover real IPbind exe is evidence of a previous install.
+  $real = Join-Path $Work 'real-leftover'
+  New-Item -ItemType Directory -Force $real | Out-Null
+  $builtExe = Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'IPbind.exe'
+  if (-not (Test-Path -LiteralPath $builtExe)) { $builtExe = Join-Path $PWD 'IPbind.exe' }
+  Copy-Item -LiteralPath $builtExe -Destination (Join-Path $real $exeName)
+  Set-Content -LiteralPath (Join-Path $real 'LICENSE.txt') -Value 'license' -Encoding ASCII
+  $rc = Invoke-Driver @('probe',$appName,$NewInstaller,$real,(Join-Path $Work 'real-leftover.png'))
+  Check-Result ($rc -eq 0) "installer does not warn for a leftover folder holding the real $exeName"
+
+  # gilfoyle M2: uninstalling from a folder that also holds user files and a user subfolder
+  # must keep them, with and without removing data.
+  foreach ($mode in 'keep-data', 'remove-data') {
+    $mix = Join-Path $Work ('mixed-' + $mode)
+    $p = Start-Process -FilePath $NewInstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $mix + '"')) -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw "silent install failed for ${mix}: $($p.ExitCode)" }
+    Set-Content -LiteralPath (Join-Path $mix 'my-notes.txt') -Value "user notes $mode" -Encoding ASCII
+    New-Item -ItemType Directory -Force (Join-Path $mix 'my-folder') | Out-Null
+    Set-Content -LiteralPath (Join-Path $mix 'my-folder\inside.txt') -Value "user subfolder $mode" -Encoding ASCII
+    $un = Join-Path $mix 'unins000.exe'
+    $uargs = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+    if ($mode -eq 'remove-data') { $uargs += '/REMOVEDATA=1' }
+    Start-Process -FilePath $un -ArgumentList $uargs -Wait
+    Start-Sleep -Seconds 3
+    $notes = Join-Path $mix 'my-notes.txt'
+    $inside = Join-Path $mix 'my-folder\inside.txt'
+    Check-Result ((Test-Path -LiteralPath $notes) -and ((Get-Content -LiteralPath $notes -Raw).Trim() -eq "user notes $mode")) "uninstall ($mode) keeps a user file in the install folder"
+    Check-Result ((Test-Path -LiteralPath $inside) -and ((Get-Content -LiteralPath $inside -Raw).Trim() -eq "user subfolder $mode")) "uninstall ($mode) keeps a user subfolder and its file in the install folder"
+    Check-Result (-not (Test-Path -LiteralPath (Join-Path $mix $exeName))) "uninstall ($mode) removes $exeName"
+  }
 }
 finally {
   $u = Join-Path $dir 'unins000.exe'

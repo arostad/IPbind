@@ -323,8 +323,13 @@ function Test-WpfMutant([string]$name, [string]$relFile, [string]$find, [string]
   New-Item -ItemType Directory -Force $d | Out-Null
   Copy-Item -Recurse -Force (Join-Path $root 'wpf') (Join-Path $d 'wpf')
   Copy-Item -Force (Join-Path $root 'IPbind.cs') (Join-Path $d 'IPbind.cs')
+  # The dark-dialog baseline fixtures live in the repo; the baseline check looks for them above the exe.
+  New-Item -ItemType Directory -Force (Join-Path $d '.github\test\fixtures') | Out-Null
+  Copy-Item -Recurse -Force (Join-Path $root '.github\test\fixtures\dark-warning-baselines') (Join-Path $d '.github\test\fixtures\dark-warning-baselines')
   $target = Join-Path $d $relFile
   $orig = [IO.File]::ReadAllText($target)
+  # Working copies may use CRLF; mutation patterns use LF.
+  $orig = $orig -replace "`r`n", "`n"
   $mutText = Mutate $orig $find $replace $name
   if ($mutText -eq $null) { return }
   [IO.File]::WriteAllText($target, $mutText)
@@ -371,6 +376,10 @@ Test-WpfMutant 'WPF H3 AdapterMemory MAC check bypassed' 'wpf\ViewModels\MainWin
 Test-WpfMutant 'WPF H4 Personalize registry path missing backslashes' 'wpf\Infrastructure\ThemeManager.cs' 'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'SoftwareMicrosoftWindowsCurrentVersionThemesPersonalize'
 Test-WpfMutant 'WPF M2 OpenStorageFolder unquoted path' 'wpf\Services\ISettingsAppService.cs' '"\"" + dir + "\""' 'dir'
 Test-WpfMutant 'WPF M3 title bar forces dark mode in Light theme' 'wpf\Infrastructure\ThemeManager.cs' 'theme == AppTheme.Dark ? 1 : 0' '1'
+# 8. 2.3.169b (gilfoyle M2/L5): launch update banner sync, risk-icon centering, startup-error fallback.
+Test-WpfMutant 'WPF launch update banner not synced to the view' 'wpf\Views\MainWindowView.cs' ('            else if (e.PropertyName == "UpdateBannerVisible" || e.PropertyName == "UpdateBannerText" || e.PropertyName == "UpdateActionText")' + [char]10 + '                SyncUpdateBanner();' + [char]10) ''
+Test-WpfMutant 'WPF risk icons not centered on their whole two-line text groups' 'wpf\Views\Dialogs\PopupViews.cs' ('                if (Math.Abs(delta) > 0.001) shift.Y += delta;' + [char]10) ''
+Test-WpfMutant 'WPF startup error fallback MessageBox removed' 'wpf\WpfProgram.cs' ('                        MessageBox.Show(ex.ToString(), BuildInfo.AppName + " error", MessageBoxButton.OK, MessageBoxImage.Error);' + [char]10) ''
 
 # 7. H1 no-global-input guard mutant: injecting SetCursorPos into run-wpf-uia.ps1 must fail the guard.
 $h1Guard = Join-Path $root '.github\test\check-no-global-input.ps1'
@@ -381,6 +390,46 @@ $h1Mut = Join-Path $work 'run-wpf-uia-mut.ps1'
 & powershell -NoProfile -File $h1Guard -ScriptPath $h1Mut | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Host 'PASS killed H1 mutant: Set' + 'CursorPos injected into run-wpf-uia.ps1' } else { Write-Host 'FAIL H1 mutant survived: Set' + 'CursorPos not caught by guard'; $script:bad++ }
 
+# 9. 2.3.169b (gilfoyle M2): installer folder-ownership and uninstall-preservation mutants.
+# Each mutant installer is built from a scratch copy of the repo and run through
+# run-uninstall-reinstall.ps1, which must fail on it.
+$isccCandidates = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+$iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) { Write-Host 'ERROR installer mutants: ISCC.exe not found'; $script:bad++ }
+elseif (-not (Test-Path (Join-Path $root 'IPbind.exe'))) { Write-Host 'ERROR installer mutants: IPbind.exe not built'; $script:bad++ }
+else {
+  function Installer-Mutant([string]$name, [string]$from, [string]$to, [switch]$Control) {
+    $d = Join-Path $work ('iss-mut-' + ($name -replace '[^A-Za-z0-9]+', '-'))
+    New-Item -ItemType Directory -Force $d | Out-Null
+    foreach ($item in Get-ChildItem -Force $root) {
+      if ($item.Name -in '.git', 'scratch', 'dist') { continue }
+      Copy-Item -Recurse -Force $item.FullName (Join-Path $d $item.Name)
+    }
+    if (-not $Control) {
+      $iss = Join-Path $d 'installer\IPbind.iss'
+      $t = ([IO.File]::ReadAllText($iss)) -replace "`r`n", "`n"
+      $m = Mutate $t ($from -replace "`r`n", "`n") ($to -replace "`r`n", "`n") $name
+      if ($m -eq $null) { return }
+      [IO.File]::WriteAllText($iss, $m)
+    }
+    $outDir = Join-Path $d 'mut-dist'
+    & powershell -NoProfile -File (Join-Path $d 'Build-Installer.ps1') -Channel beta -ExePath (Join-Path $d 'IPbind.exe') -OutputDirectory $outDir -IsccPath $iscc *> (Join-Path $d 'build.log')
+    $inst = Get-ChildItem $outDir -Filter 'IPbind-Installer-*-beta.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $inst) { Write-Host "ERROR installer mutant '$name' did not build"; $script:bad++; return }
+    $w = Join-Path $d 'run'
+    $out = & powershell -NoProfile -File (Join-Path $d '.github\test\run-uninstall-reinstall.ps1') -NewInstaller $inst.FullName -Work $w 2>&1
+    $code = $LASTEXITCODE
+    $fails = @($out | ForEach-Object { "$_" } | Where-Object { $_ -match 'FAIL ' })
+    if ($Control) {
+      if ($code -eq 0) { Write-Host 'PASS control: uninstall/reinstall checks pass on the real installer' } else { Write-Host "ERROR control: uninstall/reinstall checks failed on the real installer ($($fails -join '; ')) "; $script:bad++ }
+    } elseif ($code -ne 0 -and $fails.Count -gt 0) { Write-Host "PASS killed installer mutant: $name ($($fails[0].Trim()))" }
+    else { Write-Host "FAIL installer mutant survived: $name (exit $code)"; $script:bad++ }
+  }
+  Installer-Mutant 'control' '' '' -Control
+  Installer-Mutant 'folder ownership always true' ('function FolderIsEmptyOrOwned(const Dir: String): Boolean;' + [char]10 + 'var' + [char]10) ('function FolderIsEmptyOrOwned(const Dir: String): Boolean;' + [char]10 + 'begin' + [char]10 + '  Result := True;' + [char]10 + '  Exit;' + [char]10 + 'end;' + [char]10 + 'function FolderIsEmptyOrOwnedUnused(const Dir: String): Boolean;' + [char]10 + 'var' + [char]10)
+  Installer-Mutant 'generic file names count as install evidence' '    Result := FolderIsEmpty(Dir);' '    Result := True;'
+  Installer-Mutant 'uninstall deletes the install folder recursively' '      if RemoveDir(AppDir) then' '      if DelTree(AppDir, True, True, True) then'
+}
 for ($i = 0; $i -lt 10; $i++) { try { Remove-Item -Recurse -Force $work -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }
 if ($script:bad -gt 0) { Write-Host "MUTATION CHECKS: FAIL ($script:bad)"; exit 1 }
 Write-Host 'MUTATION CHECKS: PASS'

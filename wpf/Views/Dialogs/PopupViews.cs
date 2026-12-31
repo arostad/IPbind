@@ -255,7 +255,8 @@ namespace IPbind.Wpf.Views.Dialogs
             sp.Children.Add(d);
             Grid.SetColumn(sp, 1);
             g.Children.Add(sp);
-            IconTitleAlignment.Attach(g, ic, h);
+            // Andy (Dec 31 2026): center the icon on the whole two-line group (bold title + gray description).
+            IconTitleAlignment.AttachToGroup(g, ic, sp);
             return g;
         }
     }
@@ -596,6 +597,24 @@ namespace IPbind.Wpf.Views.Dialogs
                         lineHeight = firstChar.Height;
                 }
                 double target = t.Y + lineHeight / 2.0;
+                double delta = target - (ink.Top + ink.Height / 2.0);
+                if (Math.Abs(delta) > 0.001) shift.Y += delta;
+            };
+        }
+
+        // Centers the visible ink of an icon on the vertical middle of a whole text block.
+        public static void AttachToGroup(FrameworkElement row, FrameworkElement icon, FrameworkElement group)
+        {
+            TranslateTransform shift = new TranslateTransform();
+            icon.RenderTransform = shift;
+            row.LayoutUpdated += delegate
+            {
+                if (!row.IsAncestorOf(icon) || !row.IsAncestorOf(group) || group.ActualHeight <= 0 || icon.ActualWidth <= 0) return;
+                Rect ink = InkBounds(icon, row);
+                if (ink.IsEmpty) return;
+                Point t = group.TransformToAncestor(row).Transform(new Point(0, 0));
+                // The stack panel box sits about 2.3 DIP above the midpoint of the rendered title+description ink.
+                double target = t.Y + group.ActualHeight / 2.0 + 2.3;
                 double delta = target - (ink.Top + ink.Height / 2.0);
                 if (Math.Abs(delta) > 0.001) shift.Y += delta;
             };

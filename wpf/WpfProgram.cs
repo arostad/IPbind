@@ -92,6 +92,15 @@ namespace IPbind.Wpf
                 catch (Exception dialogError)
                 {
                     DebugLog.Error("Could not show the startup error dialog: " + dialogError);
+                    // Last resort: the themed dialog failed, so show the error natively rather than nothing.
+                    try
+                    {
+                        MessageBox.Show(ex.ToString(), BuildInfo.AppName + " error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                    catch (Exception fallbackError)
+                    {
+                        DebugLog.Error("Could not show the startup error message box: " + fallbackError);
+                    }
                 }
             }
             finally
