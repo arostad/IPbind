@@ -21,6 +21,11 @@ namespace IPbind.Wpf.Services
         public string Message { get; set; }
     }
 
+    public interface IThemeSettingsService
+    {
+        IPbind.Wpf.Infrastructure.ThemeMode ThemeMode { get; set; }
+    }
+
     public interface ISettingsAppService
     {
         bool AnyDismissedPopups();
@@ -44,7 +49,7 @@ namespace IPbind.Wpf.Services
         string GetFullPrivacyDocument();
     }
 
-    public sealed class FakeSettingsAppService : ISettingsAppService
+    public sealed class FakeSettingsAppService : ISettingsAppService, IThemeSettingsService
     {
         bool anyDismissed = true;
         GatewayConfig gw = new GatewayConfig
@@ -57,6 +62,12 @@ namespace IPbind.Wpf.Services
         };
         bool canImport = true;
         bool launchCheck = true;
+        IPbind.Wpf.Infrastructure.ThemeMode fakeTheme = IPbind.Wpf.Infrastructure.ThemeMode.Dark;
+        public IPbind.Wpf.Infrastructure.ThemeMode ThemeMode
+        {
+            get { return fakeTheme; }
+            set { fakeTheme = value; }
+        }
         bool adapterMissingDismissed;
 
         public bool IsPortable { get; set; }
@@ -136,7 +147,7 @@ namespace IPbind.Wpf.Services
         }
     }
 
-    public sealed class RealSettingsAppService : ISettingsAppService
+    public sealed class RealSettingsAppService : ISettingsAppService, IThemeSettingsService
     {
         readonly string appDir;
         readonly string gatewayFile;
@@ -253,6 +264,12 @@ namespace IPbind.Wpf.Services
                     Process.Start(BuildOpenFolderStartInfo(dir));
             }
             catch { }
+        }
+
+        public IPbind.Wpf.Infrastructure.ThemeMode ThemeMode
+        {
+            get { return IPbind.Wpf.Infrastructure.ThemeSettings.Read(Path.Combine(appDir, IPbind.Wpf.Infrastructure.ThemeSettings.FileName)); }
+            set { IPbind.Wpf.Infrastructure.ThemeSettings.Write(appDir, value); }
         }
 
         public bool LaunchUpdateCheckEnabled

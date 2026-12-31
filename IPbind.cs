@@ -9250,11 +9250,21 @@ namespace IPbind
             if (status != "Up")
             {
                 Log("Interface '" + alias + "' is '" + status + "', not connected (Up).", "WARN");
+#if IPBIND_WPF
+                // The WPF Beta has no native message boxes. With no handler, cancel.
+                DialogResult ans = WpfDisconnectedPrompt != null && WpfDisconnectedPrompt(
+                    "Interface not connected",
+                    "The interface '" + alias + "' is currently '" + status + "', not connected.\r\n\r\n" +
+                    "Windows will not bind static addresses to a disconnected interface, so this likely " +
+                    "won't take effect until it is connected.\r\n\r\nApply anyway?")
+                    ? DialogResult.Yes : DialogResult.No;
+#else
                 DialogResult ans = MessageBox.Show(
                     "The interface '" + alias + "' is currently '" + status + "', not connected.\r\n\r\n" +
                     "Windows will not bind static addresses to a disconnected interface, so this likely " +
                     "won't take effect until it is connected.\r\n\r\nApply anyway?",
                     "Interface not connected", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+#endif
                 if (ans != DialogResult.Yes) { Log("Apply cancelled - interface not connected.", "WARN"); return false; }
                 Log("Proceeding on a disconnected interface at user request.", "WARN");
             }

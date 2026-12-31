@@ -275,13 +275,14 @@ namespace IPbind.Wpf.Views.Dialogs
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.AttachWindow(this, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "DialogBodyBrush");
 
             view = new DhcpReminderView();
             view.Completed += delegate(bool ok) { DialogResult = ok; Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
             SizeChanged += delegate
             {
                 if (!dpiAdjusting && ActualWidth > 0 && ActualHeight > 0)
@@ -424,13 +425,14 @@ namespace IPbind.Wpf.Views.Dialogs
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.AttachWindow(this, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "DialogBodyBrush");
 
             view = new NoticeDialogView(heading, message, showDontRemind);
             view.OkClicked += delegate { DialogResult = true; Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
             SizeChanged += delegate
             {
                 if (!dpiAdjusting && ActualWidth > 0 && ActualHeight > 0)
@@ -556,13 +558,14 @@ namespace IPbind.Wpf.Views.Dialogs
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.AttachWindow(this, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "DialogBodyBrush");
 
             PrivacyConsentView view = new PrivacyConsentView(privacyDocument);
             view.Completed += delegate(bool ok) { DialogResult = ok; Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
         }
     }
 }

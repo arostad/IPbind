@@ -104,6 +104,36 @@ namespace IPbind.Wpf.Views
         {
             StackPanel sp = new StackPanel { Margin = new Thickness(20) };
 
+            // The default page must still show every General setting without clipping.
+            Border themeCard = MakeCard();
+            themeCard.Margin = new Thickness(0, 0, 0, 16);
+            StackPanel themeInner = new StackPanel();
+            themeInner.Children.Add(MakeSectionTitle("Appearance"));
+            themeInner.Children.Add(MakeMutedText("Choose the app's theme. The change applies right away and is remembered for the next launch."));
+            ComboBox themeCombo = new ComboBox
+            {
+                ItemsSource = SettingsViewModel.ThemeChoices,
+                Width = 280,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 12, 0, 4)
+            };
+            themeCombo.SetResourceReference(StyleProperty, "ThemedComboBoxStyle");
+            themeCombo.SetBinding(ComboBox.SelectedIndexProperty, new Binding("ThemeIndex")
+            {
+                Mode = BindingMode.TwoWay,
+                UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged
+            });
+            AutomationProperties.SetAutomationId(themeCombo, AutomationIds.SettingsThemeCombo);
+            AutomationProperties.SetName(themeCombo, "Theme");
+            themeInner.Children.Add(themeCombo);
+            TextBlock themeStatus = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            themeStatus.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+            themeStatus.SetBinding(TextBlock.TextProperty, new Binding("ThemeStatus"));
+            AutomationProperties.SetAutomationId(themeStatus, AutomationIds.SettingsThemeStatus);
+            themeInner.Children.Add(themeStatus);
+            themeCard.Child = themeInner;
+            sp.Children.Add(themeCard);
+
             Border card = MakeCard();
             StackPanel inner = new StackPanel();
             inner.Children.Add(MakeSectionTitle("Warning popups"));
@@ -380,13 +410,14 @@ namespace IPbind.Wpf.Views
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.AttachWindow(this, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "BgBrush");
 
             SettingsView view = new SettingsView(viewModel);
             view.CloseRequested += delegate { Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
         }
     }
 }

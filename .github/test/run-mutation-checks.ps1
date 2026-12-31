@@ -332,10 +332,10 @@ function Test-WpfMutant([string]$name, [string]$relFile, [string]$find, [string]
   @"
 namespace IPbind {
   internal static class BuildInfo {
-    public const string Version = "2.3.168";
+    public const string Version = "2.3.169";
     public const string Channel = "beta";
     public static readonly bool IsBeta = true;
-    public static readonly string DisplayVersion = "2.3.168b";
+    public static readonly string DisplayVersion = "2.3.169b";
     public const string AppName = "IPbind Beta";
     public const string ReleaseTag = "beta";
   }

@@ -57,7 +57,7 @@ Note: WinForms `NewUiFont(px)` uses `GraphicsUnit.Pixel` (1 px at 100% = 1.0 WPF
 
 ## Visual Verification Checklist
 
-- [ ] Side-by-side prod 2.3.166 vs Beta 2.3.168b at 175% (Dark & Light) for About and Main window.
+- [ ] Side-by-side prod 2.3.166 vs Beta 2.3.169b at 175% (Dark & Light) for About and Main window.
 - [ ] About dialog: 64 DIP icon, 22 DIP title, 14 DIP body/links/checkbox/buttons, exact prod description copy, unboxed 12 DIP privacy note, compact ~500 DIP client width with no dead space on the right, prominent 32 DIP tall / >=96 DIP wide footer buttons.
 - [ ] Main window: prominent `IPbind Beta` bold header + italic subtitle, large bold `Apply Static IPs` (green) and `Return to DHCP` (`#195AA0`) buttons, crisp vector icons, zero clipping across 100/150/175/225% DPI.
 - [ ] Step 1 / 2 / 3 badge alignment: Step 1 (heading, interface dropdown, Refresh, checkboxes) sits outside any card in the same left column/grid as Steps 2 and 3; badges 1, 2, and 3 share the same screen X center (within 0.5 DIP), same size, and aligned headings across 100%, 150%, and 175% in dark and light; banner remains its own full-width rounded strip at the top.
@@ -131,3 +131,15 @@ Bottom-right footer order is About, Help, Settings. Help uses `FooterButtonStyle
 - [ ] The warning replica matches the main Return button: #195AA0, square corners, no border, 16 Bold, no glyph.
 - [ ] Dialog footer buttons use the main secondary button family (`SecondaryButtonStyle`): same fill, border, hover, pressed, square corners, and 13.5 regular type.
 - [ ] `ButtonCornerRadius` is 0, and every button template radius is 0.
+
+## Launch update banner (2.3.169b)
+
+- [ ] Launch update banner: on the real main window, the launch update banner is visible onscreen when a newer version exists and "Check for updates at launch" is enabled. It names the newer version, and Later hides it (2.3.169b regression; `TestLaunchUpdateBannerReachesView`).
+
+## Disconnected interface confirmation (2.3.169b)
+
+- [ ] Apply Static IPs on an interface that is Down shows the app's themed "Interface not connected" dialog over the main window in dark and light themes, with a stroked #EFB100 warning icon and shared square Yes/No buttons. Enter, Esc and closing the dialog cancel; Yes continues. No native Windows message box appears (2.3.169b regression; `TestDisconnectedInterfaceDialog`).
+
+## Theme setting (2.3.169b)
+
+- [ ] Settings > General lists Dark, Light, Auto (match Windows). A new install or an upgrade without theme.txt opens Dark. Choosing Light or Auto changes every open window and its title bar without a restart, and the choice remains after restarting. Warning gold stays #EFB100 in both themes (`TestThemeSettings`, UIA).

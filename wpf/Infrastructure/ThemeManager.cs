@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.IO;
 using System.Reflection;
@@ -36,18 +37,95 @@ namespace IPbind.Wpf.Infrastructure
             return AppTheme.Dark;
         }
 
-        public static AppTheme DetectWindowsTheme()
+        public static AppTheme ResolveTheme(ThemeMode mode, object windowsValue)
+        {
+            if (mode == ThemeMode.Light) return AppTheme.Light;
+            if (mode == ThemeMode.Auto) return ThemeFromAppsUseLightThemeValue(windowsValue);
+            return AppTheme.Dark;
+        }
+
+        public static object ReadWindowsThemeValue()
         {
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(PersonalizeSubKey))
                 {
-                    if (key != null)
-                        return ThemeFromAppsUseLightThemeValue(key.GetValue("AppsUseLightTheme"));
+                    if (key != null) return key.GetValue("AppsUseLightTheme");
                 }
             }
             catch { }
-            return AppTheme.Dark;
+            return null;
+        }
+
+        public static AppTheme DetectWindowsTheme()
+        {
+            return ThemeFromAppsUseLightThemeValue(ReadWindowsThemeValue());
+        }
+
+        internal static AppTheme FallbackTheme = AppTheme.Dark;
+
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Window, WindowTheme> windowThemes =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<Window, WindowTheme>();
+        static readonly List<WeakReference> trackedWindows = new List<WeakReference>();
+
+        sealed class WindowTheme
+        {
+            public AppTheme Value;
+        }
+
+        internal static void AttachWindow(Window window, AppTheme theme)
+        {
+            WindowTheme entry = windowThemes.GetValue(window, delegate { return new WindowTheme(); });
+            entry.Value = theme;
+            trackedWindows.RemoveAll(delegate(WeakReference r)
+            {
+                object t = r.Target;
+                return t == null || object.ReferenceEquals(t, window);
+            });
+            trackedWindows.Add(new WeakReference(window));
+            window.Closed += delegate
+            {
+                trackedWindows.RemoveAll(delegate(WeakReference r)
+                {
+                    object t = r.Target;
+                    return t == null || object.ReferenceEquals(t, window);
+                });
+            };
+        }
+
+        internal static AppTheme GetWindowTheme(Window window)
+        {
+            WindowTheme entry;
+            if (window != null && windowThemes.TryGetValue(window, out entry)) return entry.Value;
+            return ThemeController.CurrentOrDefault();
+        }
+
+        internal static void ApplyToWindow(Window window, AppTheme theme)
+        {
+            WindowTheme entry = windowThemes.GetValue(window, delegate { return new WindowTheme(); });
+            entry.Value = theme;
+            ApplyTheme(window.Resources, theme);
+            if (new WindowInteropHelper(window).Handle != IntPtr.Zero)
+                ApplyTitleBarTheme(window, theme);
+            window.InvalidateVisual();
+        }
+
+        internal static void ApplyToOpenWindows(AppTheme theme, Action<Window, AppTheme> apply)
+        {
+            List<Window> all = new List<Window>();
+            foreach (WeakReference r in trackedWindows.ToArray())
+            {
+                Window w = r.Target as Window;
+                if (w != null && !all.Contains(w)) all.Add(w);
+            }
+            if (Application.Current != null && Application.Current.Dispatcher.CheckAccess())
+            {
+                foreach (Window w in Application.Current.Windows)
+                    if (!all.Contains(w)) all.Add(w);
+            }
+            foreach (Window w in all)
+                if (w.Dispatcher.CheckAccess() && !w.Dispatcher.HasShutdownStarted)
+                    apply(w, theme);
         }
 
         public static ResourceDictionary LoadEmbeddedDictionary(string resourceName)

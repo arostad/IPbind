@@ -54,6 +54,8 @@ namespace IPbindTest
             TestHeadlessEngineBridge();
             TestPart1AuditFixes();
             TestLaunchUpdateBannerReachesView();
+            TestDisconnectedInterfaceDialog();
+            TestThemeSettings();
             TestDeltaAuditFixes();
             TestVisualTreeLayoutAudit();
             TestDesignSpecAudit();
@@ -736,6 +738,415 @@ namespace IPbindTest
             if (tb != null) list.Add(tb);
             foreach (object child in LogicalTreeHelper.GetChildren(root))
                 CollectBannerTextBlocks(child as DependencyObject, list);
+        }
+
+
+        sealed class DownAdapterForDialogTest : MainForm.IAdapterHost
+        {
+            public int Writes;
+            public string SelectedAlias() { return "Ethernet 3"; }
+            public bool Exists(string alias) { return true; }
+            public string Status(string alias) { return "Down"; }
+            public MainForm.AdapterInfo Info(string alias) { return null; }
+            public string Netsh(string args) { Writes++; return ""; }
+            public string NetshBatch(List<string> cmds) { Writes++; return ""; }
+            public List<MainForm.ArpHit> Probe(List<string> ips, Dictionary<string, uint> set) { return new List<MainForm.ArpHit>(); }
+            public string DnsRegister(string guid) { return ""; }
+        }
+
+        static void CollectDialogElements(DependencyObject root, List<DependencyObject> list)
+        {
+            if (root == null) return;
+            list.Add(root);
+            foreach (object child in LogicalTreeHelper.GetChildren(root))
+                CollectDialogElements(child as DependencyObject, list);
+        }
+
+        static DependencyObject DialogElement(DependencyObject root, string id)
+        {
+            List<DependencyObject> all = new List<DependencyObject>();
+            CollectDialogElements(root, all);
+            foreach (DependencyObject e in all)
+                if (AutomationProperties.GetAutomationId(e) == id) return e;
+            return null;
+        }
+
+        // Returns the source lines compiled into the WPF Beta build.
+        static List<string> WpfNativeDialogHits(string name, string source)
+        {
+            List<string> hits = new List<string>();
+            Stack<bool[]> stack = new Stack<bool[]>(); // [parent active, own active]
+            bool active = true;
+            string[] lines = source.Replace("\r\n", "\n").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string t = lines[i].Trim();
+                if (t.StartsWith("#if "))
+                {
+                    string c = t.Substring(4).Trim();
+                    bool cond = c == "IPBIND_WPF" ? true : c == "!IPBIND_WPF" ? false : true;
+                    stack.Push(new bool[] { active, cond });
+                    active = active && cond;
+                    continue;
+                }
+                if (t.StartsWith("#else") && stack.Count > 0)
+                {
+                    bool[] f = stack.Pop();
+                    f[1] = !f[1];
+                    stack.Push(f);
+                    active = f[0] && f[1];
+                    continue;
+                }
+                if (t.StartsWith("#endif") && stack.Count > 0)
+                {
+                    active = stack.Pop()[0];
+                    continue;
+                }
+                if (!active || t.StartsWith("//")) continue;
+                if (System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"\b(MessageBox[A-Z]?|MsgBox|TaskDialog)\b"))
+                    hits.Add(name + ":" + (i + 1) + ": " + t);
+            }
+            return hits;
+        }
+
+        static void TestDisconnectedInterfaceDialog()
+        {
+            string root = null;
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            for (int i = 0; i < 6 && dir != null; i++)
+            {
+                if (File.Exists(System.IO.Path.Combine(dir, "IPbind.cs")) && Directory.Exists(System.IO.Path.Combine(dir, "wpf"))) { root = dir; break; }
+                dir = System.IO.Path.GetDirectoryName(dir);
+            }
+            Assert(root != null, "Native dialog scan: repository found");
+            List<string> hits = new List<string>();
+            if (root != null)
+            {
+                List<string> files = new List<string>(Directory.GetFiles(System.IO.Path.Combine(root, "wpf"), "*.cs", SearchOption.AllDirectories));
+                files.Add(System.IO.Path.Combine(root, "IPbind.cs"));
+                foreach (string f in files)
+                    hits.AddRange(WpfNativeDialogHits(f.Substring(root.Length).TrimStart('\\', '/'), File.ReadAllText(f)));
+            }
+            foreach (string hit in hits) Console.WriteLine("NATIVE DIALOG " + hit);
+            Assert(root != null && hits.Count == 0,
+                "WPF Beta uses no native MessageBox for user prompts (found " + hits.Count + ")");
+
+            System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            string expected =
+                "The interface 'Ethernet 3' is currently 'Down', not connected.\r\n\r\n" +
+                "Windows will not bind static addresses to a disconnected interface, so this likely " +
+                "won't take effect until it is connected.\r\n\r\nApply anyway?";
+            RealNetworkService real = new RealNetworkService();
+            MainForm engine = (MainForm)typeof(RealNetworkService).GetField("engine", flags).GetValue(real);
+            System.Reflection.FieldInfo prompt = typeof(MainForm).GetField("WpfDisconnectedPrompt", flags);
+            Assert(prompt != null && prompt.GetValue(engine) != null,
+                "Apply on Down: RealNetworkService wires the themed confirmation dialog");
+            if (prompt != null && prompt.GetValue(engine) != null)
+            {
+                // Never enter the old native MessageBox path, which would block the test run.
+                foreach (bool answer in new bool[] { false, true })
+                {
+                    DownAdapterForDialogTest host = new DownAdapterForDialogTest();
+                    engine.TestHost = host;
+                    int calls = 0;
+                    string seenTitle = null, seenText = null;
+                    prompt.SetValue(engine, new Func<string, string, bool>(delegate(string title, string text)
+                    {
+                        calls++;
+                        seenTitle = title;
+                        seenText = text;
+                        return answer;
+                    }));
+                    List<string> logs = new List<string>();
+                    System.Reflection.FieldInfo store = typeof(MainForm).GetField("StoreFile", flags);
+                    string storePath = (string)store.GetValue(engine);
+                    string saved = null;
+                    bool hadSaved = false;
+                    try
+                    {
+                        hadSaved = SettingsStore.Exists(storePath);
+                        if (hadSaved) saved = string.Join("\n", SettingsStore.ReadAllLines(storePath));
+                        // Empty address list: a Yes answer stops before any network change.
+                        bool result = real.ApplyStaticIps("Ethernet 3", "", true, delegate(string m, string l) { logs.Add(m); });
+                        string allLogs = string.Join(" | ", logs.ToArray());
+                        Assert(calls == 1 && seenTitle == "Interface not connected" && seenText == expected,
+                            "Apply on Down passes the prod title and exact text to the themed dialog (" + (answer ? "Yes" : "No") + ")");
+                        Assert(!result && host.Writes == 0,
+                            "Apply on Down test changes no network settings (" + (answer ? "Yes" : "No") + ")");
+                        if (answer)
+                            Assert(allLogs.Contains("Proceeding on a disconnected interface at user request."),
+                                "Apply on Down: Yes continues");
+                        else
+                            Assert(allLogs.Contains("Apply cancelled - interface not connected."),
+                                "Apply on Down: No cancels");
+                    }
+                    finally
+                    {
+                        engine.TestHost = null;
+                        if (answer)
+                        {
+                            if (hadSaved) SettingsStore.WriteAllLines(storePath, saved.Length == 0 ? new string[0] : saved.Split('\n'));
+                        }
+                    }
+                }
+            }
+
+            Type dialogType = typeof(MainWindow).Assembly.GetType("IPbind.Wpf.Views.Dialogs.DisconnectedInterfaceDialogWindow");
+            Assert(dialogType != null && typeof(Window).IsAssignableFrom(dialogType),
+                "Apply on Down: themed DisconnectedInterfaceDialogWindow exists");
+            if (dialogType == null) return;
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                Window dlg = (Window)Activator.CreateInstance(dialogType, new object[] { expected, theme });
+                try
+                {
+                    FrameworkElement content = dlg.Content as FrameworkElement;
+                    Button yes = DialogElement(content, "Popup.DisconnectedInterface.YesButton") as Button;
+                    Button no = DialogElement(content, "Popup.DisconnectedInterface.NoButton") as Button;
+                    TextBlock msg = DialogElement(content, "Popup.DisconnectedInterface.Message") as TextBlock;
+                    FrameworkElement icon = DialogElement(content, "Popup.DisconnectedInterface.WarningIcon") as FrameworkElement;
+                    Assert(AutomationProperties.GetAutomationId(dlg) == "Popup.DisconnectedInterface",
+                        "Disconnected dialog has a stable AutomationId " + theme);
+                    Assert(msg != null && msg.Text == expected, "Disconnected dialog shows the exact prod text " + theme);
+                    Assert(yes != null && (string)yes.Content == "Yes" && !yes.IsDefault && !yes.IsCancel &&
+                           no != null && (string)no.Content == "No" && no.IsDefault && no.IsCancel,
+                        "Disconnected dialog: Yes/No, default and Esc are No " + theme);
+                    if (content != null) ThemeManager.ApplyTheme(content.Resources, theme);
+                    object shared = dlg.TryFindResource("LargeDialogSecondaryButtonStyle");
+                    double wantW = 0, wantH = 0;
+                    foreach (ResourceDictionary merged in dlg.Resources.MergedDictionaries)
+                    {
+                        if (merged.Contains("LargeDialogButtonWidth")) wantW = (double)merged["LargeDialogButtonWidth"];
+                        if (merged.Contains("LargeDialogButtonHeight")) wantH = (double)merged["LargeDialogButtonHeight"];
+                    }
+                    bool sharedButtons = yes != null && no != null && shared != null && wantW > 0 && wantH > 0;
+                    if (sharedButtons)
+                        foreach (Button b in new Button[] { yes, no })
+                            if (b.Style == null || b.Width != wantW || b.Height != wantH) sharedButtons = false;
+                    Assert(sharedButtons, "Disconnected dialog buttons use the shared dialog button style " + theme);
+                    bool gold = false;
+                    if (icon != null)
+                    {
+                        // Resolve dynamic resources by laying the view out inside the window resource tree.
+                        ThemeManager.ApplyTheme(icon.Resources, theme);
+                        Viewbox vb = icon as Viewbox;
+                        Canvas canvas = vb != null ? vb.Child as Canvas : null;
+                        if (canvas != null)
+                        {
+                            gold = canvas.Children.Count > 0;
+                            foreach (UIElement child in canvas.Children)
+                            {
+                                System.Windows.Shapes.Shape shape = child as System.Windows.Shapes.Shape;
+                                SolidColorBrush stroke = shape != null ? shape.Stroke as SolidColorBrush : null;
+                                if (stroke == null || stroke.Color != Color.FromRgb(0xEF, 0xB1, 0x00) || shape.Fill != null)
+                                    gold = false;
+                            }
+                        }
+                    }
+                    Assert(gold, "Disconnected dialog uses a stroked #EFB100 warning icon " + theme);
+                    SolidColorBrush bg = dlg.TryFindResource("DialogBodyBrush") as SolidColorBrush;
+                    ResourceDictionary themeDic = ThemeManager.LoadEmbeddedDictionary(theme == AppTheme.Light ? ThemeManager.LightResourceName : ThemeManager.DarkResourceName);
+                    Assert(bg != null && themeDic["DialogBodyBrush"] is SolidColorBrush &&
+                           bg.Color == ((SolidColorBrush)themeDic["DialogBodyBrush"]).Color,
+                        "Disconnected dialog follows the " + theme + " theme");
+                }
+                finally { dlg.Close(); }
+            }
+        }
+        static object ThemeCall(Type t, object target, string name, params object[] args)
+        {
+            foreach (System.Reflection.MethodInfo m in t.GetMethods(
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance))
+            {
+                if (m.Name == name && m.GetParameters().Length == args.Length)
+                    return m.Invoke(target, args);
+            }
+            throw new MissingMethodException(t.FullName, name);
+        }
+
+        static Color ThemeWindowBackground(Window w)
+        {
+            PumpDispatcher();
+            SolidColorBrush b = w.Background as SolidColorBrush;
+            return b != null ? b.Color : Colors.Transparent;
+        }
+
+        static void TestThemeSettings()
+        {
+            System.Reflection.Assembly asm = typeof(MainWindow).Assembly;
+            Type modeType = asm.GetType("IPbind.Wpf.Infrastructure.ThemeMode");
+            Type storeType = asm.GetType("IPbind.Wpf.Infrastructure.ThemeSettings");
+            Type ctrlType = asm.GetType("IPbind.Wpf.Infrastructure.ThemeController");
+            bool exists = modeType != null && storeType != null && ctrlType != null;
+            Assert(exists, "Theme: ThemeMode, ThemeSettings and ThemeController exist");
+
+            SettingsWindow initial = new SettingsWindow(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General), AppTheme.Dark);
+            ComboBox initialCombo = DialogElement(initial.Content as DependencyObject, "Settings.ThemeCombo") as ComboBox;
+            Assert(initialCombo != null, "Theme: Settings General tab has Settings.ThemeCombo");
+            initial.Close();
+
+            Color gold = Color.FromRgb(0xEF, 0xB1, 0x00);
+            foreach (AppTheme t in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                ResourceDictionary d = ThemeManager.LoadEmbeddedDictionary(t == AppTheme.Light ? ThemeManager.LightResourceName : ThemeManager.DarkResourceName);
+                Assert(((SolidColorBrush)d["DialogAmberBrush"]).Color == gold, "Theme: warning gold stays #EFB100 in " + t);
+            }
+            if (!exists) return;
+
+            object dark = Enum.Parse(modeType, "Dark");
+            object light = Enum.Parse(modeType, "Light");
+            object auto = Enum.Parse(modeType, "Auto");
+            Func<object, object, AppTheme> resolve = delegate(object mode, object win)
+            {
+                return (AppTheme)ThemeCall(typeof(ThemeManager), null, "ResolveTheme", mode, win);
+            };
+            Assert(resolve(dark, 1) == AppTheme.Dark && resolve(dark, 0) == AppTheme.Dark,
+                "Theme resolver: Dark ignores the Windows setting");
+            Assert(resolve(light, 0) == AppTheme.Light && resolve(light, 1) == AppTheme.Light,
+                "Theme resolver: Light ignores the Windows setting");
+            Assert(resolve(auto, 1) == AppTheme.Light && resolve(auto, 0) == AppTheme.Dark && resolve(auto, null) == AppTheme.Dark,
+                "Theme resolver: Auto follows Windows, and is Dark when Windows gives no value");
+
+            string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(asm.Location), "wpf-theme-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            List<Window> windows = new List<Window>();
+            System.Reflection.FieldInfo current = ctrlType.GetField("Current",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            object previous = current.GetValue(null);
+            AppTheme previousFallback = AppTheme.Dark;
+            System.Reflection.FieldInfo fallback = typeof(ThemeManager).GetField("FallbackTheme", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            if (fallback != null) previousFallback = (AppTheme)fallback.GetValue(null);
+            try
+            {
+                RealSettingsAppService real = new RealSettingsAppService(dir);
+                string file = System.IO.Path.Combine(dir, "theme.txt");
+                Assert(ThemeCall(storeType, null, "Read", file).Equals(dark), "Theme: missing theme.txt defaults to Dark");
+                File.WriteAllText(file, "not a theme");
+                Assert(ThemeCall(storeType, null, "Read", file).Equals(dark), "Theme: invalid theme.txt defaults to Dark");
+                File.WriteAllText(file, "light");
+                using (FileStream locked = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    Assert(ThemeCall(storeType, null, "Read", file).Equals(dark), "Theme: unreadable theme.txt defaults to Dark");
+                File.Delete(file);
+
+                object windowsValue = 1;
+                Func<object> readWindows = delegate { return windowsValue; };
+                object ctrl = Activator.CreateInstance(ctrlType, new object[] { real, readWindows, null });
+                current.SetValue(null, ctrl);
+                System.Reflection.PropertyInfo effective = ctrlType.GetProperty("Effective");
+                Assert((AppTheme)effective.GetValue(ctrl, null) == AppTheme.Dark,
+                    "Theme: a new or upgraded install starts Dark even when Windows is light");
+
+                MainWindowViewModel mvm = new MainWindowViewModel(new FakeNetworkService(true), () => "12:00:00");
+                mvm.Initialize();
+                MainWindow main = new MainWindow(mvm, real, AppTheme.Dark, new FakeUpdateService(), false);
+                SettingsViewModel svm = new SettingsViewModel(real, SettingsTab.General);
+                SettingsWindow settings = new SettingsWindow(svm, AppTheme.Dark);
+                windows.Add(main);
+                windows.Add(settings);
+                windows.Add(new AboutWindow(main.CreateAboutViewModel(), AppTheme.Dark));
+                windows.Add(new HelpWindow(new HelpViewModel(null), AppTheme.Dark));
+                windows.Add(new NoticeDialogWindow("Notice", "Message", false, AppTheme.Dark));
+                windows.Add(new DhcpReminderWindow(AppTheme.Dark));
+                windows.Add(new PrivacyConsentWindow("Privacy", AppTheme.Dark));
+                windows.Add(new DisconnectedInterfaceDialogWindow("Message", AppTheme.Dark));
+                foreach (Window w in windows)
+                    ThemeManager.ApplyTheme(w.Resources, AppTheme.Dark);
+
+                ComboBox combo = DialogElement(settings.Content as DependencyObject, "Settings.ThemeCombo") as ComboBox;
+                if (combo == null) return;
+                SettingsView settingsView = (SettingsView)settings.Content;
+                ThemeManager.ApplyTheme(settingsView.Resources, AppTheme.Dark);
+                combo.GetBindingExpression(ComboBox.SelectedIndexProperty);
+                PumpDispatcher();
+                // Standalone views need their data context; force the binding to read its value.
+                combo.DataContext = svm;
+                BindingRefresh(combo);
+
+                List<string> choices = new List<string>();
+                foreach (object item in combo.Items) choices.Add(Convert.ToString(item));
+                Assert(string.Join("|", choices.ToArray()) == "Dark|Light|Auto (match Windows)" && combo.SelectedIndex == 0,
+                    "Theme: dropdown lists Dark, Light, Auto (match Windows), with Dark selected by default");
+                Assert(combo.Style != null, "Theme: dropdown uses the themed combo box style");
+
+                Color darkBg = ((SolidColorBrush)ThemeManager.LoadEmbeddedDictionary(ThemeManager.DarkResourceName)["BgBrush"]).Color;
+                Color lightBg = ((SolidColorBrush)ThemeManager.LoadEmbeddedDictionary(ThemeManager.LightResourceName)["BgBrush"]).Color;
+
+                combo.SelectedIndex = 1;
+                combo.GetBindingExpression(ComboBox.SelectedIndexProperty).UpdateSource();
+                PumpDispatcher();
+                Assert(File.Exists(file) && File.ReadAllText(file).Trim() == "light", "Theme: choosing Light saves theme.txt");
+                bool allLight = ThemeWindowBackground(main) == lightBg;
+                foreach (Window w in windows)
+                    if ((Color)GetThemeColor(w) != lightBg) allLight = false;
+                Assert(allLight, "Theme: choosing Light updates the main window, Settings, About, Help and dialogs live");
+                Assert(ResolveLaterPrompt() == AppTheme.Light, "Theme: prompts created later use the resolved Light theme");
+
+                ThemeCall(ctrlType, ctrl, "WindowsPreferenceChanged");
+                Assert((AppTheme)effective.GetValue(ctrl, null) == AppTheme.Light, "Theme: Light does not change with Windows");
+
+                combo.SelectedIndex = 2;
+                combo.GetBindingExpression(ComboBox.SelectedIndexProperty).UpdateSource();
+                PumpDispatcher();
+                Assert(File.ReadAllText(file).Trim() == "auto", "Theme: choosing Auto saves theme.txt");
+                windowsValue = 0;
+                ThemeCall(ctrlType, ctrl, "WindowsPreferenceChanged");
+                Assert(ThemeWindowBackground(main) == darkBg && ResolveLaterPrompt() == AppTheme.Dark,
+                    "Theme: Auto follows Windows changing to dark");
+                windowsValue = 1;
+                ThemeCall(ctrlType, ctrl, "WindowsPreferenceChanged");
+                Assert(ThemeWindowBackground(main) == lightBg && ResolveLaterPrompt() == AppTheme.Light,
+                    "Theme: Auto follows Windows changing to light");
+
+                object overridden = Activator.CreateInstance(ctrlType, new object[] { real, readWindows, AppTheme.Dark });
+                windowsValue = 1;
+                ThemeCall(ctrlType, overridden, "WindowsPreferenceChanged");
+                Assert((AppTheme)effective.GetValue(overridden, null) == AppTheme.Dark && File.ReadAllText(file).Trim() == "auto",
+                    "Theme: --dark overrides the saved setting without changing it");
+                Assert(Equals(ThemeCall(ctrlType, null, "ParseOverride", new object[] { new string[] { "--light" } }), AppTheme.Light) &&
+                       Equals(ThemeCall(ctrlType, null, "ParseOverride", new object[] { new string[] { "--dark" } }), AppTheme.Dark) &&
+                       ThemeCall(ctrlType, null, "ParseOverride", new object[] { new string[0] }) == null,
+                    "Theme: --dark and --light command-line overrides are recognized");
+
+                combo.SelectedIndex = 0;
+                combo.GetBindingExpression(ComboBox.SelectedIndexProperty).UpdateSource();
+                PumpDispatcher();
+                Assert(File.ReadAllText(file).Trim() == "dark" && ThemeWindowBackground(main) == darkBg,
+                    "Theme: choosing Dark saves it and restores the dark window");
+                object restarted = Activator.CreateInstance(ctrlType, new object[] { new RealSettingsAppService(dir), readWindows, null });
+                Assert((AppTheme)effective.GetValue(restarted, null) == AppTheme.Dark, "Theme: the saved choice is used at the next launch");
+            }
+            catch (Exception ex)
+            {
+                Assert(false, "Theme test threw: " + ex);
+            }
+            finally
+            {
+                current.SetValue(null, previous);
+                if (fallback != null) fallback.SetValue(null, previousFallback);
+                foreach (Window w in windows) { try { w.Close(); } catch { } }
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        static void BindingRefresh(ComboBox combo)
+        {
+            System.Windows.Data.BindingExpression e = combo.GetBindingExpression(ComboBox.SelectedIndexProperty);
+            if (e != null) e.UpdateTarget();
+        }
+
+        static Color GetThemeColor(Window w)
+        {
+            SolidColorBrush b = w.TryFindResource("BgBrush") as SolidColorBrush;
+            return b != null ? b.Color : Colors.Transparent;
+        }
+
+        static AppTheme ResolveLaterPrompt()
+        {
+            System.Reflection.MethodInfo m = typeof(DisconnectedInterfaceDialogWindow).BaseType.GetMethod(
+                "ResolveTheme", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            return (AppTheme)m.Invoke(null, null);
         }
 
         static void TestPart1AuditFixes()

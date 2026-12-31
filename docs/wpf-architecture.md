@@ -65,3 +65,11 @@ Upcoming screens in 2.3.167b:
 - **About window** (version, privacy disclosure, update check).
 - **Help window** with topic registry, starting with the **CIDR Notation & Subnet Reference** topic (computed /0–/32 table, private/localhost ranges, last-octet binary) opened from the main window's `CIDR` link, plus built-in offline **Export PDF** for every Help topic. Footer reserves a slot between About and Settings for the future Help button and manual-IP guide.
 - **Popups** (DHCP reminder, Adapter missing, Update failed, Privacy consent).
+
+## 5. Theme setting (2.3.169b)
+
+- `ThemeMode` is Dark, Light or Auto. `ThemeSettings` reads and writes `theme.txt` through `SettingsStore`, alongside `update-check.txt`, so installed and portable copies keep separate settings. A missing, invalid or unreadable file means Dark.
+- The pure resolver is `ThemeManager.ResolveTheme(mode, windowsValue)`. `ThemeController` owns the current mode and theme. `--dark` and `--light` override it for that run until the user chooses a theme in Settings.
+- Every app window registers with `ThemeManager` when it is created. A change reapplies resources and the title bar to all registered and open windows, and reuses the saved choice for windows created later.
+- In Auto mode, `SystemEvents.UserPreferenceChanged` is marshalled to the UI dispatcher. The subscription ends when the app exits.
+- Tests: `TestThemeSettings` covers defaults, persistence, resolution and live changes across windows; the UIA suite checks the real main window background. Add a new theme by extending `ThemeMode`, the serialization in `ThemeSettings`, the resolver and the choices in `SettingsViewModel.ThemeChoices`.
