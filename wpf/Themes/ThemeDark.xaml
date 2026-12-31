@@ -117,7 +117,6 @@
   <SolidColorBrush x:Key="ReturnDisabledFgBrush" Color="#091E35" />
   <CornerRadius x:Key="ButtonCornerRadius">0</CornerRadius>
   <SolidColorBrush x:Key="ShowCurrentBorderBrush" Color="#808080" />
-  <SolidColorBrush x:Key="BannerDividerBrush" Color="#3A3A3A" />
   <SolidColorBrush x:Key="WarningLabelBrush" Color="#EFB100" />
   <SolidColorBrush x:Key="FooterWarnTextBrush" Color="#EFB100" />
 </ResourceDictionary>

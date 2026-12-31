@@ -3539,6 +3539,22 @@ namespace IPbindTest
             }
         }
 
+        static void CollectBannerElements(DependencyObject node, List<DependencyObject> list)
+        {
+            if (node == null || list.Contains(node)) return;
+            list.Add(node);
+            if (node is Visual || node is System.Windows.Media.Media3D.Visual3D)
+            {
+                int n = VisualTreeHelper.GetChildrenCount(node);
+                for (int i = 0; i < n; i++) CollectBannerElements(VisualTreeHelper.GetChild(node, i), list);
+            }
+            foreach (object child in LogicalTreeHelper.GetChildren(node))
+            {
+                DependencyObject d = child as DependencyObject;
+                if (d != null) CollectBannerElements(d, list);
+            }
+        }
+
         static void TestWarningStyleD()
         {
             foreach (AppTheme theme in new AppTheme[] { AppTheme.Light, AppTheme.Dark })
@@ -3583,17 +3599,66 @@ namespace IPbindTest
                     Color tint = theme == AppTheme.Light ? Color.FromRgb(0xFF, 0xF8, 0xDB) : Color.FromRgb(0x37, 0x33, 0x28);
                     Assert(BrushColor(banner.Background) == tint, "Bound-addresses banner tint (" + tag + "): " + BrushColor(banner.Background));
                 }
-                Border divider = null;
                 Button show = FindByAutomationId<Button>(main, AutomationIds.MainShowCurrentButton);
-                List<DependencyObject> all = new List<DependencyObject>();
-                S9Walk(main, all);
-                foreach (DependencyObject d in all)
+                Button link = FindByAutomationId<Button>(main, AutomationIds.MainGatewayLink);
+                bool bannerReady = banner != null && link != null && show != null && link.ActualWidth > 0 && show.ActualWidth > 0;
+                List<string> between = new List<string>();
+                double gap = -1;
+                if (bannerReady)
                 {
-                    Border b = d as Border;
-                    if (b != null && Math.Abs(b.Width - 1) < 0.1 && Math.Abs(b.Height - 24) < 0.1) divider = b;
+                    Rect linkRect = link.TransformToAncestor(banner).TransformBounds(new Rect(link.RenderSize));
+                    Rect showRect = show.TransformToAncestor(banner).TransformBounds(new Rect(show.RenderSize));
+                    gap = showRect.Left - linkRect.Right;
+                    HashSet<DependencyObject> excluded = new HashSet<DependencyObject>();
+                    foreach (FrameworkElement control in new FrameworkElement[] { link, show, FindByAutomationId<FrameworkElement>(main, AutomationIds.MainBannerTitle), FindByAutomationId<FrameworkElement>(main, AutomationIds.MainBannerSubtitle) })
+                    {
+                        if (control == null) continue;
+                        List<DependencyObject> inside = new List<DependencyObject>();
+                        CollectBannerElements(control, inside);
+                        foreach (DependencyObject d in inside) excluded.Add(d);
+                        for (DependencyObject parent = control; parent != null; parent = LogicalTreeHelper.GetParent(parent) ?? ((parent is Visual) ? VisualTreeHelper.GetParent(parent) : null))
+                        {
+                            excluded.Add(parent);
+                            if (parent == banner) break;
+                        }
+                    }
+                    List<DependencyObject> all = new List<DependencyObject>();
+                    CollectBannerElements(banner, all);
+                    foreach (DependencyObject d in all)
+                    {
+                        FrameworkElement fe = d as FrameworkElement;
+                        if (fe == null || fe == banner) continue;
+                        string id = (fe.Name + " " + AutomationProperties.GetAutomationId(fe)).ToLowerInvariant();
+                        bool named = id.Contains("divider") || id.Contains("separator") || fe is Separator;
+                        bool inOrder = false;
+                        // Structural check also catches collapsed dividers that have no arranged size.
+                        Grid grid = fe.Parent as Grid;
+                        if (grid != null && Grid.GetColumn(fe) == Grid.GetColumn(link.Parent as UIElement) && !excluded.Contains(fe)) inOrder = true;
+                        Panel owner = fe.Parent as Panel;
+                        if (owner != null && owner.Children.Contains(link) && fe != link) inOrder = true;
+                        bool visualBetween = false;
+                        if (!excluded.Contains(fe))
+                        {
+                            bool connected = false;
+                            Rect rect = Rect.Empty;
+                            for (DependencyObject v = fe; v != null; v = (v is Visual) ? VisualTreeHelper.GetParent(v) : null)
+                            {
+                                if (v == banner) { connected = true; break; }
+                            }
+                            if (connected)
+                            {
+                                rect = fe.TransformToAncestor(banner).TransformBounds(new Rect(fe.RenderSize));
+                                double center = (rect.Left + rect.Right) / 2;
+                                visualBetween = fe.ActualWidth > 0 && fe.ActualHeight > 0 &&
+                                    center > linkRect.Right - 0.5 && center < showRect.Left + 0.5;
+                            }
+                        }
+                        if (named || inOrder || visualBetween)
+                            between.Add(fe.GetType().Name + "(" + fe.Width + "x" + fe.Height + ")");
+                    }
                 }
-                Color dividerWant = theme == AppTheme.Light ? Color.FromRgb(0xC8, 0xC8, 0xC8) : Color.FromRgb(0x3A, 0x3A, 0x3A);
-                Assert(divider != null && BrushColor(divider.Background) == dividerWant, "Gateway divider is neutral (" + tag + "): " + BrushColor(divider == null ? null : divider.Background));
+                Assert(bannerReady && between.Count == 0, "Banner has no divider between the gateway link and Show Current (" + tag + "): " + string.Join(", ", between.ToArray()));
+                Assert(bannerReady && gap >= 16 && gap <= 28, "Gateway link and Show Current have a balanced gap (" + tag + "): " + gap + " DIP");
                 Color showWant = theme == AppTheme.Light ? Color.FromRgb(0xC8, 0xC8, 0xC8) : Color.FromRgb(0x80, 0x80, 0x80);
                 Assert(show != null && BrushColor(show.BorderBrush) == showWant, "Show Current has its own neutral border (" + tag + "): " + BrushColor(show == null ? null : show.BorderBrush));
             }

@@ -33,7 +33,6 @@ namespace IPbind.Wpf.Views
         TextBlock bannerTitleText;
         TextBlock bannerSubtitleText;
         StackPanel gatewayPanel;
-        Border gatewayDivider;
         TextBlock gatewayLinkText;
         Button showCurrentButton;
 
@@ -229,7 +228,7 @@ namespace IPbind.Wpf.Views
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(12, 0, 0, 0)
+                Margin = new Thickness(12, 0, 20, 0)
             };
 
             Button gwBtn = new Button { Command = vm.OpenGatewaySettingsCommand };
@@ -250,16 +249,7 @@ namespace IPbind.Wpf.Views
             gwContent.Children.Add(gatewayLinkText);
             gwBtn.Content = gwContent;
 
-            gatewayDivider = new Border
-            {
-                Width = 1,
-                Height = 24,
-                Margin = new Thickness(20, 0, 16, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                SnapsToDevicePixels = true
-            };
             gatewayPanel.Children.Add(gwBtn);
-            gatewayPanel.Children.Add(gatewayDivider);
             Grid.SetColumn(gatewayPanel, 2);
             bg.Children.Add(gatewayPanel);
 
@@ -722,7 +712,6 @@ namespace IPbind.Wpf.Views
                 bannerBorder.Padding = new Thickness(16, 0, 16, 0);
                 bannerBorder.CornerRadius = new CornerRadius(6);
             }
-            gatewayDivider.SetResourceReference(Border.BackgroundProperty, "BannerDividerBrush");
             showCurrentButton.SetResourceReference(Control.BorderBrushProperty, "ShowCurrentBorderBrush");
             if (amber)
                 bannerIconHost.Content = VectorIcons.CreateFilledWarning(22, Brushes.Black);
