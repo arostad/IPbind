@@ -688,6 +688,8 @@ namespace IPbind.Wpf.Views
                 SyncGateway();
             else if (e.PropertyName == "StatusText")
                 SyncStatus();
+            else if (e.PropertyName == "UpdateBannerVisible" || e.PropertyName == "UpdateBannerText" || e.PropertyName == "UpdateActionText")
+                SyncUpdateBanner();
         }
 
         void OnConsoleEntriesChanged(object sender, NotifyCollectionChangedEventArgs e)

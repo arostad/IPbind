@@ -53,6 +53,7 @@ namespace IPbindTest
             TestAboutDeferredPrivacyPrompt();
             TestHeadlessEngineBridge();
             TestPart1AuditFixes();
+            TestLaunchUpdateBannerReachesView();
             TestDeltaAuditFixes();
             TestVisualTreeLayoutAudit();
             TestDesignSpecAudit();
@@ -657,6 +658,84 @@ namespace IPbindTest
             string wantTitle = BuildInfo.AppName + " v" + BuildInfo.DisplayVersion;
             Assert(titleVm.WindowTitle == wantTitle, "D3: main window title is '" + wantTitle + "' (got '" + titleVm.WindowTitle + "')");
             Assert(!BuildInfo.IsBeta || titleVm.WindowTitle.StartsWith("IPbind Beta v", StringComparison.Ordinal), "D3: Beta main window title starts with 'IPbind Beta v'");
+        }
+
+
+        static FrameworkElement FindBannerElementById(DependencyObject root, string id)
+        {
+            if (root == null) return null;
+            FrameworkElement fe = root as FrameworkElement;
+            if (fe != null && AutomationProperties.GetAutomationId(fe) == id) return fe;
+            foreach (object child in LogicalTreeHelper.GetChildren(root))
+            {
+                FrameworkElement hit = FindBannerElementById(child as DependencyObject, id);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        // Andy, Dec 30 2026 9:26 PM CT: 2.3.167b opened with automatic update checks on
+        // did not show "updates available" on the main window, although About > Check for
+        // updates found 2.3.168b. The launch check sets the view-model flag, but the view
+        // only copied it once, in its constructor, and ignored later changes.
+        static void TestLaunchUpdateBannerReachesView()
+        {
+            FakeNetworkService net = new FakeNetworkService(true);
+            FakeSettingsAppService settings = new FakeSettingsAppService(false);
+            settings.LaunchUpdateCheckEnabled = true;
+            FakeUpdateService upd = new FakeUpdateService(new UpdateCheckResult { RemoteVersion = "2.3.999", IsNewer = true });
+            MainWindowViewModel vm = new MainWindowViewModel(net, () => "12:00:00");
+            vm.Initialize();
+            MainWindow win = new MainWindow(vm, settings, AppTheme.Dark, upd, false);
+            DependencyObject view = win.Content as DependencyObject;
+            FrameworkElement banner = FindBannerElementById(view, AutomationIds.MainUpdateBanner);
+            Assert(banner != null, "IPB-32: Main.UpdateBanner exists in the main window view");
+            if (banner == null) return;
+            Assert(banner.Visibility == Visibility.Collapsed, "IPB-32: update banner starts collapsed");
+
+            // Same wiring as MainWindow.OnLoaded: background check, result marshalled to the UI thread.
+            vm.StartLaunchUpdateCheck(
+                settings,
+                upd,
+                delegate(Action a) { win.Dispatcher.BeginInvoke(a); },
+                null);
+            DateTime end = DateTime.UtcNow.AddSeconds(5);
+            while (upd.CheckCalls == 0 && DateTime.UtcNow < end) { PumpDispatcher(); System.Threading.Thread.Sleep(20); }
+            for (int i = 0; i < 5; i++) PumpDispatcher();
+
+            Assert(upd.CheckCalls == 1 && vm.UpdateBannerVisible,
+                "IPB-32: launch check with a newer version sets the view-model banner flag");
+            Assert(banner.Visibility == Visibility.Visible,
+                "IPB-32: launch check with a newer version makes Main.UpdateBanner visible (visibility=" + banner.Visibility + ")");
+            TextBlock text = null;
+            foreach (TextBlock tb in FindBannerTextBlocks(banner))
+            {
+                if ((tb.Text ?? "").Contains("is available")) { text = tb; break; }
+            }
+            Assert(text != null && text.Text.Contains("2.3.999b"),
+                "IPB-32: visible banner text names the newer version (text=" + (text == null ? "<none>" : text.Text) + ")");
+
+            vm.DismissUpdateBannerCommand.Execute(null);
+            PumpDispatcher();
+            Assert(banner.Visibility == Visibility.Collapsed,
+                "IPB-32: Later hides Main.UpdateBanner again (visibility=" + banner.Visibility + ")");
+            win.Close();
+        }
+
+        static List<TextBlock> FindBannerTextBlocks(DependencyObject root)
+        {
+            List<TextBlock> list = new List<TextBlock>();
+            CollectBannerTextBlocks(root, list);
+            return list;
+        }
+
+        static void CollectBannerTextBlocks(DependencyObject root, List<TextBlock> list)
+        {
+            if (root == null) return;
+            TextBlock tb = root as TextBlock;
+            if (tb != null) list.Add(tb);
+            foreach (object child in LogicalTreeHelper.GetChildren(root))
+                CollectBannerTextBlocks(child as DependencyObject, list);
         }
 
         static void TestPart1AuditFixes()
