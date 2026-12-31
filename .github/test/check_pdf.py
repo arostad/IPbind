@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the Help CIDR PDF: one page, text inside page margins, text inside its table."""
+"""Check the Help CIDR PDF: one centered page, aligned address ranges, text inside page margins and tables."""
 import io, re, subprocess, sys
 
 # Usage: python3 .github/test/check_pdf.py <exported.pdf>
@@ -8,7 +8,10 @@ from xml.etree import ElementTree as ET
 
 MARGIN_L, MARGIN_R = 27.0, 612.0 - 27.0
 TOL = 0.6
-VISUAL_TOP_MIN, VISUAL_TOP_MAX = 26.0, 28.0
+# Content is centered vertically. Retain the minimum 27 pt margin on all sides.
+VISUAL_TOP_MIN = 26.0
+CENTER_TOLERANCE = 2.0
+FOOTER_ZONE = 30.0
 RENDER_SCALE = 4  # 288 dpi
 
 def streams(data):
@@ -17,8 +20,39 @@ def streams(data):
         out.append(m.group(1).decode('latin1'))
     return out
 
-def visual_top_gap(path, page):
-    """Measure the first non-white rendered pixel from the top of the page, in points."""
+def flatten(content):
+    """Return content with the centering translation applied to drawing coordinates."""
+    lines = content.splitlines(keepends=True)
+    shift = 0.0
+    out = []
+    num = r'(-?[\d.]+)'
+    for line in lines:
+        m = re.match(r'^q 1 0 0 1 0 ' + num + r' cm\s*$', line)
+        if m:
+            shift = float(m.group(1))
+            continue
+        if line.strip() == 'Q':
+            shift = 0.0
+            continue
+        if shift:
+            def moved(v):
+                return '%.2f' % (float(v) + shift)
+            m = re.match(r'^(.*? BT /\S+ [\d.]+ Tf [\d.]+ )' + num + r'( Td .*)$', line, re.S)
+            if m:
+                line = m.group(1) + moved(m.group(2)) + m.group(3)
+            else:
+                m = re.match(r'^(.*? w [\d.]+ )' + num + r'( m [\d.]+ )' + num + r'( l S.*)$', line, re.S)
+                if m:
+                    line = m.group(1) + moved(m.group(2)) + m.group(3) + moved(m.group(4)) + m.group(5)
+                else:
+                    m = re.match(r'^(.*? [\d.]+ )' + num + r'( [\d.]+ [\d.]+ re f.*)$', line, re.S)
+                    if m:
+                        line = m.group(1) + moved(m.group(2)) + m.group(3)
+        out.append(line)
+    return ''.join(out)
+
+def visual_gaps(path, page):
+    """Measure rendered content gaps in points, excluding the anchored footer."""
     result = subprocess.run(
         ['pdftoppm', '-gray', '-r', str(72 * RENDER_SCALE), '-f', str(page), '-l', str(page), '-singlefile', path],
         capture_output=True, check=True)
@@ -37,14 +71,56 @@ def visual_top_gap(path, page):
     if magic != b'P5' or maxval != 255:
         raise ValueError('unexpected pdftoppm output')
     pixels = f.read()
-    for row in range(height):
-        if min(pixels[row * width:(row + 1) * width]) < 245:
-            return row / float(RENDER_SCALE)
-    return None
+    # The footer baseline is 14 pt; 30 pt leaves a clear separation below the content.
+    footer_top = int((792.0 - FOOTER_ZONE) * RENDER_SCALE)
+    def ink(row):
+        return min(pixels[row * width:(row + 1) * width]) < 245
+    content = [row for row in range(footer_top) if ink(row)]
+    footer = [row for row in range(footer_top, height) if ink(row)]
+    top = content[0] / float(RENDER_SCALE) if content else None
+    bottom = (height - content[-1] - 1) / float(RENDER_SCALE) if content else None
+    footer_gap = (height - footer[-1] - 1) / float(RENDER_SCALE) if footer else None
+    footer_upper = (height - footer[0]) / float(RENDER_SCALE) if footer else None
+    return top, bottom, footer_gap, footer_upper
+
+def check_ranges(pi, words, fails):
+    expected = [
+        ('10.0.0.0', '10.255.255.255'),
+        ('172.16.0.0', '172.31.255.255'),
+        ('192.168.0.0', '192.168.255.255'),
+        ('127.0.0.0', '127.255.255.255'),
+    ]
+    header = next((w for w in words if w[4] == 'Address'), None)
+    notes = None
+    if header is not None:
+        notes = next((w for w in words if w[4] == 'Notes' and abs(w[1] - header[1]) < 1 and w[0] > header[0]), None)
+    if header is None or notes is None:
+        fails.append("page %d: Address Range header not found" % (pi+1))
+        return
+    starts, dashes, ends = [], [], []
+    for start, end in expected:
+        a = next((w for w in words if w[4] == start and abs(w[0] - header[0]) < 20 and w[1] > header[1]), None)
+        if a is None:
+            fails.append("page %d: address range starting at %s not found" % (pi+1, start))
+            continue
+        row = sorted([w for w in words if abs(w[1] - a[1]) < 1 and header[0] - 1 <= w[0] < notes[0] - 1],
+                     key=lambda w: w[0])
+        if [w[4] for w in row] != [start, '-', end]:
+            fails.append("page %d: unexpected address range row %s" % (pi+1, [w[4] for w in row]))
+            continue
+        if not (row[0][2] < row[1][0] and row[1][2] < row[2][0] and row[2][2] < notes[0]):
+            fails.append("page %d: address range sub-columns overlap for %s" % (pi+1, start))
+        starts.append(row[0][0])
+        dashes.append(row[1][0])
+        ends.append(row[2][0])
+        print("  range: start %.2f  dash %.2f  end %.2f  (%s - %s)" % (row[0][0], row[1][0], row[2][0], start, end))
+    for name, xs in [('start addresses', starts), ('dashes', dashes), ('end addresses', ends)]:
+        if xs and max(xs) - min(xs) > 0.5:
+            fails.append("page %d: address range %s differ by %.2f pt (max 0.5 pt)" % (pi+1, name, max(xs)-min(xs)))
 
 def main(path):
     data = open(path, 'rb').read()
-    pages = streams(data)
+    pages = [flatten(p) for p in streams(data)]
     fails = []
     if len(pages) != 1:
         fails.append("page count %d != 1" % len(pages))
@@ -101,13 +177,26 @@ def main(path):
                     if x1 > right + TOL:
                         fails.append("page %d: '%s' ends at %.1f, past its table right edge %.1f" % (pi+1, txt, x1, right))
                     break
-        gap = visual_top_gap(path, pi + 1)
-        if gap is None:
-            fails.append("page %d: rendered page is blank" % (pi+1))
-        elif gap < VISUAL_TOP_MIN or gap > VISUAL_TOP_MAX:
-            fails.append("page %d: visual top gap %.2f pt is outside %.0f-%.0f pt" % (pi+1, gap, VISUAL_TOP_MIN, VISUAL_TOP_MAX))
-        print("page %d: bands=%d tables=%d words=%d visual top gap=%s pt" % (
-            pi+1, len(bands), len(tables), len(words), "none" if gap is None else "%.2f" % gap))
+        gap, bottom_gap, footer_gap, footer_upper = visual_gaps(path, pi + 1)
+        if gap is None or bottom_gap is None:
+            fails.append("page %d: rendered content is blank" % (pi+1))
+        else:
+            if gap < VISUAL_TOP_MIN:
+                fails.append("page %d: visual top gap %.2f pt is below %.0f pt" % (pi+1, gap, VISUAL_TOP_MIN))
+            if abs(gap - bottom_gap) > CENTER_TOLERANCE:
+                fails.append("page %d: content is not centered vertically: top gap %.2f pt, bottom gap %.2f pt" % (pi+1, gap, bottom_gap))
+        if footer_gap is None:
+            fails.append("page %d: footer is missing from the bottom edge" % (pi+1))
+        else:
+            if not (10.0 <= footer_gap <= 20.0):
+                fails.append("page %d: footer is not anchored near the bottom edge (%.2f pt)" % (pi+1, footer_gap))
+            if bottom_gap is not None and bottom_gap - footer_upper < 6.0:
+                fails.append("page %d: content collides with or is too close to the footer" % (pi+1))
+        print("page %d: bands=%d tables=%d words=%d visual top gap=%s pt visual bottom gap=%s pt" % (
+            pi+1, len(bands), len(tables), len(words),
+            "none" if gap is None else "%.2f" % gap,
+            "none" if bottom_gap is None else "%.2f" % bottom_gap))
+        check_ranges(pi, words, fails)
     text = subprocess.run(['pdftotext', path, '-'], capture_output=True, text=True).stdout
     if 'Page 1 of 1' not in text:
         fails.append("footer does not say 'Page 1 of 1'")

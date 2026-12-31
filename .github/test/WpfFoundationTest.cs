@@ -350,6 +350,50 @@ namespace IPbindTest
                 {
                     Assert(ascii.Contains("4,294,967,296") && ascii.Contains("255.255.255.0") && ascii.Contains("10.0.0.0/8") && ascii.Contains("127.0.0.0/8") && ascii.Contains("11111111"),
                         "CIDR PDF contains key computed rows and private ranges");
+                    int transform = ascii.IndexOf("q 1 0 0 1 0 -", StringComparison.Ordinal);
+                    int footer = ascii.IndexOf("(IPbind v", StringComparison.Ordinal);
+                    Assert(transform >= 0 && footer > transform && ascii.IndexOf("\nQ\n", transform, StringComparison.Ordinal) > transform &&
+                           ascii.IndexOf("\nQ\n", transform, StringComparison.Ordinal) < footer,
+                        "CIDR PDF centers its content and keeps the footer outside the translated block");
+                    string[][] ranges = {
+                        new string[] { "10.0.0.0", "10.255.255.255" },
+                        new string[] { "172.16.0.0", "172.31.255.255" },
+                        new string[] { "192.168.0.0", "192.168.255.255" },
+                        new string[] { "127.0.0.0", "127.255.255.255" }
+                    };
+                    double[][] positions = new double[3][];
+                    for (int j = 0; j < 3; j++) positions[j] = new double[ranges.Length];
+                    System.Text.RegularExpressions.MatchCollection texts =
+                        System.Text.RegularExpressions.Regex.Matches(ascii,
+                            @"([\d.]+) ([\d.]+) Td \((\d+\.\d+\.\d+\.\d+)\) Tj");
+                    bool allFound = true;
+                    for (int row = 0; row < ranges.Length; row++)
+                    {
+                        System.Text.RegularExpressions.Match first = null;
+                        string baseline = null;
+                        foreach (System.Text.RegularExpressions.Match m in texts)
+                        {
+                            if (m.Groups[3].Value == ranges[row][0]) { first = m; baseline = m.Groups[2].Value; break; }
+                        }
+                        if (first == null) { allFound = false; continue; }
+                        positions[0][row] = double.Parse(first.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                        string rowLine = System.Text.RegularExpressions.Regex.Escape(baseline);
+                        System.Text.RegularExpressions.Match dash = System.Text.RegularExpressions.Regex.Match(ascii,
+                            @"([\d.]+) " + rowLine + @" Td \(-\) Tj");
+                        System.Text.RegularExpressions.Match end = System.Text.RegularExpressions.Regex.Match(ascii,
+                            @"([\d.]+) " + rowLine + @" Td \(" + System.Text.RegularExpressions.Regex.Escape(ranges[row][1]) + @"\) Tj");
+                        if (!dash.Success || !end.Success) { allFound = false; continue; }
+                        positions[1][row] = double.Parse(dash.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                        positions[2][row] = double.Parse(end.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    }
+                    Assert(allFound, "CIDR PDF draws each address range as start, dash and end");
+                    string[] rangeNames = { "start addresses", "dashes", "end addresses" };
+                    for (int j = 0; j < 3; j++)
+                    {
+                        double min = positions[j][0], max = positions[j][0];
+                        foreach (double v in positions[j]) { min = Math.Min(min, v); max = Math.Max(max, v); }
+                        Assert(max - min <= 0.5, "CIDR PDF address range " + rangeNames[j] + " are aligned within 0.5 pt");
+                    }
                 }
             }
 

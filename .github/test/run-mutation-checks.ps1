@@ -362,8 +362,8 @@ namespace IPbind {
   }
 }
 Test-WpfMutant 'WPF accent color changed' 'wpf\Themes\ThemeDark.xaml' '#195AA0' '#FF00FF'
-Test-WpfMutant 'WPF SettingsWindow height clips Gateway card' 'wpf\Views\SettingsView.cs' 'DefaultHeight = 530;' 'DefaultHeight = 490;'
-Test-WpfMutant 'WPF About deferred privacy prompt reverted' 'wpf\Views\AboutView.cs' 'chkLaunch.SetCurrentValue(CheckBox.IsCheckedProperty, vm.LaunchUpdateCheck);' 'vm.LaunchUpdateCheck = target;'
+Test-WpfMutant 'WPF SettingsWindow height clips Gateway card' 'wpf\Views\SettingsView.cs' 'DefaultHeight = 600;' 'DefaultHeight = 490;'
+Test-WpfMutant 'WPF About deferred privacy prompt reverted' 'wpf\ViewModels\AboutViewModel.cs' 'else System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(ask);' 'else ask();'
 Test-WpfMutant 'WPF status bar Apply text reverted to Ready' 'wpf\ViewModels\MainWindowViewModel.cs' 'OK - Static IPs applied' 'Ready.'
 Test-WpfMutant 'WPF C1 About update service unwired' 'wpf\Views\MainWindow.cs' 'updateService: updateSvc,' 'updateService: null,'
 Test-WpfMutant 'WPF C2 update-check writes 0 instead of manual' 'wpf\Services\ISettingsAppService.cs' 'value ? "auto" : "manual"' 'value ? "1" : "0"'

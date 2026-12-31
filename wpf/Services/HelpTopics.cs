@@ -84,11 +84,13 @@ namespace IPbind.Wpf.Services
             List<string[]> privRows = new List<string[]>();
             foreach (PrivateRangeRow r in CidrReference.BuildPrivateRanges())
                 privRows.Add(new string[] { r.Label, r.Cidr, r.Range, r.Notes });
+            pdf.CenterContentVertically = true;
             pdf.AddTable(
                 new string[] { "Type", "CIDR", "Address Range", "Notes" },
                 privRows,
                 new double[] { 105, 78, 147, 228 },
-                new int[] { 0, 0, 0, 0 });
+                new int[] { 0, 0, 0, 0 },
+                2);
 
             pdf.AddHeading("Last-Octet Binary Reference (/24 to /32)");
             List<string[]> binRows = new List<string[]>();
