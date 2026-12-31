@@ -3,6 +3,8 @@ namespace IPbind.Wpf.Infrastructure
     public static class AutomationIds
     {
         // Main window
+        public const string MainAppTitle = "Main.AppTitle";
+        public const string MainAppSubtitle = "Main.AppSubtitle";
         public const string MainUpdateBanner = "Main.UpdateBanner";
         public const string MainUpdateNowButton = "Main.UpdateNowButton";
         public const string MainUpdateLaterButton = "Main.UpdateLaterButton";
@@ -31,6 +33,7 @@ namespace IPbind.Wpf.Infrastructure
         public const string MainStatusText = "Main.StatusText";
         public const string MainAboutButton = "Main.AboutButton";
         public const string MainHelpButtonSlot = "Main.HelpButtonSlot";
+        public const string MainHelpButton = "Main.HelpButton";
         public const string MainSettingsButton = "Main.SettingsButton";
 
         // Settings window
@@ -75,6 +78,9 @@ namespace IPbind.Wpf.Infrastructure
         public const string HelpCloseButton = "Help.CloseButton";
 
         // Popups
+        public const string DhcpReminderFooter = "Popup.DhcpReminder.Footer";
+        public const string DhcpReminderWarningIcon = "Popup.DhcpReminder.WarningIcon";
+        public const string NoticeFooter = "Popup.Notice.Footer";
         public const string DhcpReminderTitle = "Popup.DhcpReminder.Title";
         public const string DhcpReminderUnderstandCheck = "Popup.DhcpReminder.UnderstandCheck";
         public const string DhcpReminderDontShowCheck = "Popup.DhcpReminder.DontShowCheck";

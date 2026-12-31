@@ -1,3 +1,4 @@
+using System.Windows.Media.TextFormatting;
 using System.Windows.Controls.Primitives;
 using IPbind;
 using System;
@@ -54,6 +55,19 @@ namespace IPbindTest
             TestPart1AuditFixes();
             TestDeltaAuditFixes();
             TestVisualTreeLayoutAudit();
+            TestDesignSpecAudit();
+            TestStage2Checks();
+            TestAboutSymmetry();
+            TestAboutPrivacyExactText();
+            TestStartupWarningMatchesProd();
+            TestMainFooterHelpButton();
+            TestNoticeDialogMatchesProd();
+            TestStage7ProdGaps();
+            TestStage8IconsAndFooters();
+            TestStage9ProdGaps();
+            TestStage10ButtonsAndGold();
+            TestStage10BetaIconGold();
+            TestHelpWhatSection();
 
             if (!string.IsNullOrEmpty(snapDir))
             {
@@ -161,6 +175,189 @@ namespace IPbindTest
                 "Last-octet binary table /24 to /32 exact");
         }
 
+
+        static void TestHelpWhatSection()
+        {
+            IList<HelpTopic> topics = HelpTopicRegistry.CreateAll();
+            Assert(topics.Count >= 2 && topics[0].Id == HelpTopicRegistry.WhatTopicId,
+                "What is this app actually doing? is the first Help topic");
+            Assert(topics[0].NavTitle == "What is this app actually doing?",
+                "First Help topic nav title is What is this app actually doing?");
+
+            string whatSrc = ReadRepoFile("wpf/Views/HelpView.cs");
+            string[] required = new string[] {
+                "The addresses in the list are given to YOUR laptop, not to the equipment.",
+                "so the laptop gets one address in each range at the same time.",
+                "Return to DHCP gives those houses back and moves the laptop home to its usual neighborhood",
+                "Devices can only talk directly to neighbors on the same street.",
+                "What DHCP is",
+                "That's the gap IPbind fills.",
+                "nobody answers. Windows then gives itself a placeholder 169.254.x.x address",
+                "you never have to set your computer's IP address by hand.",
+                "using Windows' built-in netsh tool.",
+                "Apply Static IPs adds every address in the 'IP addresses to bind' list to the network adapter you selected, using Windows' built-in netsh tool. With Keep DHCP on (the default on Windows 10 version 1703 and later), those addresses sit alongside any address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace it. IPbind doesn't add a gateway, so these addresses only reach equipment in their own ranges, and your laptop's regular internet connection, like Wi-Fi, keeps working as usual.",
+                "Advanced: Gateway support (optional)",
+                "Most people never need this. If you're just reaching equipment, you can skip this section.",
+                "IPbind never uploads your address list or adapter choices."
+            };
+            foreach (string phrase in required)
+                Assert(whatSrc.Contains(phrase), "Help section contains: " + phrase);
+            Assert(!whatSrc.Contains("Devices talk directly only to neighbors on the same street.") && !whatSrc.Contains("Return to DHCP moves the laptop back to its normal home."),
+                "Old street-analogy ending is gone");
+
+            foreach (string copyFile in new string[] { "wpf/Views/HelpView.cs", "wpf/Services/HelpTopics.cs", "wpf/Views/SettingsView.cs", "README.md" })
+            {
+                string copy = ReadRepoFile(copyFile);
+                Assert(!copy.Contains("toward the equipment network") && !copy.Contains("adds no route to the internet"),
+                    "Gateway copy avoids traffic-toward-equipment wording in " + copyFile);
+                Assert(copy.Contains("only reach equipment in their own ranges"),
+                    "Gateway copy says the addresses reach equipment in their own ranges in " + copyFile);
+            }
+            string releaseWorkflow = ReadRepoFile(".github/workflows/beta.yml");
+            string[] notes167 = new string[] {
+                "Beta now uses a new WPF interface (Layout C)",
+                "added a Settings window with General",
+                "portable copies now store settings in a .settings.ini file",
+                "added a built-in Help window with a CIDR Notation & Subnet Reference topic",
+                "wired launch and manual in-app update checks in the WPF UI",
+                "fixed mixed-DPI window scaling and clipping"
+            };
+            foreach (string note in notes167)
+                Assert(releaseWorkflow.Contains("- New in 2.3.167b: " + note),
+                    "2.3.167b release note is pinned to its version: " + note);
+            Assert(!releaseWorkflow.Contains("New in ${VERSION}"),
+                "Beta release notes do not use a version placeholder that relabels historical bullets");
+
+            foreach (string dnsFile in new string[] { "wpf/Views/SettingsView.cs", "wpf/Views/HelpView.cs", "wpf/Services/HelpTopics.cs", "README.md" })
+            {
+                string dnsCopy = ReadRepoFile(dnsFile);
+                Assert(!dnsCopy.Contains("and replaces the DNS servers"),
+                    "DNS sentence uses plural verb agreement in " + dnsFile);
+                if (dnsFile != "wpf/Services/HelpTopics.cs")
+                    Assert(dnsCopy.Contains("and replace the DNS servers DHCP provided") || dnsCopy.Contains("replacing the ones DHCP provided"),
+                        "DNS sentence says entered DNS servers replace DHCP DNS in " + dnsFile);
+            }
+
+            string main = ReadRepoFile("wpf/Views/MainWindow.cs");
+            Assert(main.Contains("HelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.WhatTopicId);"),
+                "Footer Help opens the What is this app actually doing? topic");
+            Assert(main.Contains("OpenHelp(HelpTopicRegistry.CidrTopicId)"),
+                "CIDR link still opens the CIDR topic");
+
+            AppTheme[] themes = new AppTheme[] { AppTheme.Dark, AppTheme.Light };
+            int[] dpis = new int[] { 100, 150, 175 };
+            foreach (AppTheme theme in themes)
+            {
+                foreach (int dpi in dpis)
+                {
+                    HelpViewModel hvm = new HelpViewModel(HelpTopicRegistry.WhatTopicId);
+                    HelpView help = new HelpView(hvm);
+                    ThemeManager.ApplyTheme(help.Resources, theme);
+                    LayoutControl(help, 980, 644);
+                    HashSet<string> ids = CollectIds(help);
+                    string tag = theme + "@" + dpi + "%";
+                    Assert(ids.Contains("Help.WhatSection"), "What section present " + tag);
+                    Assert(ids.Contains("Help.WhatDiagram"), "What diagram AutomationId present " + tag);
+                    Assert(ids.Contains("Help.WhatLegend"), "Centered legend present " + tag);
+                    Assert(ids.Contains("Help.Topic.what") && ids.Contains("Help.Topic.cidr"),
+                        "Help navigation lists both topics " + tag);
+
+                    FrameworkElement diagram = FindByAutomationId(help, "Help.WhatDiagram");
+                    FrameworkElement section = FindByAutomationId(help, "Help.WhatSection");
+                    Assert(diagram != null && diagram.ActualWidth > 200 && diagram.ActualHeight > 120,
+                        "Diagram has a rendered size " + tag);
+                    if (diagram != null && section != null)
+                    {
+                        Assert(diagram.ActualWidth <= section.ActualWidth + 1.0,
+                            "Diagram fits the section width " + tag + " (" + diagram.ActualWidth.ToString("F1") + " <= " + section.ActualWidth.ToString("F1") + ")");
+                        Point at = diagram.TransformToAncestor(help).Transform(new Point(0, 0));
+                        Assert(at.X >= -0.5 && at.X + diagram.ActualWidth <= help.ActualWidth + 0.5,
+                            "Diagram is not clipped horizontally " + tag);
+                        AssertDiagramLabelsDoNotOverlap(diagram, tag);
+                    }
+                    ScrollViewer sv = FindByAutomationId(help, AutomationIds.HelpContentScroll) as ScrollViewer;
+                    if (sv != null)
+                        Assert(sv.ExtentWidth <= sv.ViewportWidth + 1.0,
+                            "What section does not scroll sideways " + tag);
+
+                    TextBlock title = FindByAutomationId(help, AutomationIds.HelpTopicTitle) as TextBlock;
+                    Assert(title != null && title.Text == "What is this app actually doing?",
+                        "What topic is reachable and titled " + tag);
+                }
+            }
+        }
+
+
+        static void AssertDiagramLabelsDoNotOverlap(FrameworkElement diagram, string tag)
+        {
+            List<FrameworkElement> items = new List<FrameworkElement>();
+            CollectDiagramLabels(diagram, items);
+            int names = 0, ips = 0;
+            foreach (FrameworkElement el in items)
+            {
+                string id = AutomationProperties.GetAutomationId(el);
+                if (id == "Help.WhatDeviceName") names++;
+                if (id == "Help.WhatDeviceIp") ips++;
+            }
+            Assert(names == 5 && ips == 5, "Diagram has five device names and five device IPs " + tag + " (names=" + names + ", ips=" + ips + ")");
+            for (int i = 0; i < items.Count; i++)
+            {
+                Rect a = items[i].TransformToAncestor(diagram).TransformBounds(new Rect(0, 0, items[i].ActualWidth, items[i].ActualHeight));
+                Assert(a.Left >= -0.5 && a.Top >= -0.5 && a.Right <= diagram.ActualWidth + 0.5 && a.Bottom <= diagram.ActualHeight + 0.5,
+                    "Diagram label stays inside the drawing " + tag + " " + AutomationProperties.GetAutomationId(items[i]));
+                TextBlock tb = items[i] as TextBlock;
+                if (tb != null)
+                    Assert(tb.ActualWidth + 0.5 >= tb.DesiredSize.Width || tb.TextWrapping != TextWrapping.NoWrap,
+                        "Device name is not clipped " + tag + " " + tb.Text);
+                for (int j = i + 1; j < items.Count; j++)
+                {
+                    Rect b = items[j].TransformToAncestor(diagram).TransformBounds(new Rect(0, 0, items[j].ActualWidth, items[j].ActualHeight));
+                    Rect hit = Rect.Intersect(a, b);
+                    bool overlap = !hit.IsEmpty && hit.Width > 0.6 && hit.Height > 0.6;
+                    Assert(!overlap, "Diagram labels do not overlap " + tag + " " + LabelText(items[i]) + " / " + LabelText(items[j]));
+                }
+            }
+        }
+
+        static string LabelText(FrameworkElement el)
+        {
+            TextBlock tb = el as TextBlock;
+            if (tb != null) return tb.Text;
+            Border b = el as Border;
+            TextBlock inner = b == null ? null : b.Child as TextBlock;
+            return inner == null ? AutomationProperties.GetAutomationId(el) : inner.Text;
+        }
+
+        static void CollectDiagramLabels(DependencyObject root, List<FrameworkElement> items)
+        {
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, i);
+                FrameworkElement fe = child as FrameworkElement;
+                if (fe != null)
+                {
+                    string id = AutomationProperties.GetAutomationId(fe);
+                    if (id == "Help.WhatDeviceName" || id == "Help.WhatDeviceIp") items.Add(fe);
+                }
+                CollectDiagramLabels(child, items);
+            }
+        }
+
+        static FrameworkElement FindByAutomationId(DependencyObject root, string id)
+        {
+            if (root == null) return null;
+            FrameworkElement fe = root as FrameworkElement;
+            if (fe != null && AutomationProperties.GetAutomationId(fe) == id) return fe;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                FrameworkElement hit = FindByAutomationId(VisualTreeHelper.GetChild(root, i), id);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
         static void TestHelpAndPdfExport(string snapDir)
         {
             IList<HelpTopic> topics = HelpTopicRegistry.CreateAll();
@@ -178,6 +375,50 @@ namespace IPbindTest
                 {
                     Assert(ascii.Contains("4,294,967,296") && ascii.Contains("255.255.255.0") && ascii.Contains("10.0.0.0/8") && ascii.Contains("127.0.0.0/8") && ascii.Contains("11111111"),
                         "CIDR PDF contains key computed rows and private ranges");
+                    int transform = ascii.IndexOf("q 1 0 0 1 0 -", StringComparison.Ordinal);
+                    int footer = ascii.IndexOf("(IPbind v", StringComparison.Ordinal);
+                    Assert(transform >= 0 && footer > transform && ascii.IndexOf("\nQ\n", transform, StringComparison.Ordinal) > transform &&
+                           ascii.IndexOf("\nQ\n", transform, StringComparison.Ordinal) < footer,
+                        "CIDR PDF centers its content and keeps the footer outside the translated block");
+                    string[][] ranges = {
+                        new string[] { "10.0.0.0", "10.255.255.255" },
+                        new string[] { "172.16.0.0", "172.31.255.255" },
+                        new string[] { "192.168.0.0", "192.168.255.255" },
+                        new string[] { "127.0.0.0", "127.255.255.255" }
+                    };
+                    double[][] positions = new double[3][];
+                    for (int j = 0; j < 3; j++) positions[j] = new double[ranges.Length];
+                    System.Text.RegularExpressions.MatchCollection texts =
+                        System.Text.RegularExpressions.Regex.Matches(ascii,
+                            @"([\d.]+) ([\d.]+) Td \((\d+\.\d+\.\d+\.\d+)\) Tj");
+                    bool allFound = true;
+                    for (int row = 0; row < ranges.Length; row++)
+                    {
+                        System.Text.RegularExpressions.Match first = null;
+                        string baseline = null;
+                        foreach (System.Text.RegularExpressions.Match m in texts)
+                        {
+                            if (m.Groups[3].Value == ranges[row][0]) { first = m; baseline = m.Groups[2].Value; break; }
+                        }
+                        if (first == null) { allFound = false; continue; }
+                        positions[0][row] = double.Parse(first.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                        string rowLine = System.Text.RegularExpressions.Regex.Escape(baseline);
+                        System.Text.RegularExpressions.Match dash = System.Text.RegularExpressions.Regex.Match(ascii,
+                            @"([\d.]+) " + rowLine + @" Td \(-\) Tj");
+                        System.Text.RegularExpressions.Match end = System.Text.RegularExpressions.Regex.Match(ascii,
+                            @"([\d.]+) " + rowLine + @" Td \(" + System.Text.RegularExpressions.Regex.Escape(ranges[row][1]) + @"\) Tj");
+                        if (!dash.Success || !end.Success) { allFound = false; continue; }
+                        positions[1][row] = double.Parse(dash.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                        positions[2][row] = double.Parse(end.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    }
+                    Assert(allFound, "CIDR PDF draws each address range as start, dash and end");
+                    string[] rangeNames = { "start addresses", "dashes", "end addresses" };
+                    for (int j = 0; j < 3; j++)
+                    {
+                        double min = positions[j][0], max = positions[j][0];
+                        foreach (double v in positions[j]) { min = Math.Min(min, v); max = Math.Max(max, v); }
+                        Assert(max - min <= 0.5, "CIDR PDF address range " + rangeNames[j] + " are aligned within 0.5 pt");
+                    }
                 }
             }
 
@@ -223,6 +464,15 @@ namespace IPbindTest
             Assert(!vmInst.IsPortable && vmInst.SelectedTabIndex == 0, "Installed copy hides Storage tab and falls back to General");
         }
 
+        static void PumpDispatcher()
+        {
+            System.Windows.Threading.DispatcherFrame frame = new System.Windows.Threading.DispatcherFrame();
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(delegate { frame.Continue = false; }));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+        }
+
         static void TestAboutViewModel()
         {
             FakeSettingsAppService svc = new FakeSettingsAppService(false);
@@ -231,10 +481,12 @@ namespace IPbindTest
             AboutViewModel vm = new AboutViewModel(svc, () => consentAnswer, () => "Up to date.");
 
             vm.LaunchUpdateCheck = true;
+            PumpDispatcher();
             Assert(!vm.LaunchUpdateCheck && !svc.LaunchUpdateCheckEnabled, "Declining privacy consent keeps launch update check off");
 
             consentAnswer = true;
             vm.LaunchUpdateCheck = true;
+            PumpDispatcher();
             Assert(vm.LaunchUpdateCheck && svc.LaunchUpdateCheckEnabled, "Accepting privacy consent turns launch update check on");
 
             vm.CheckForUpdatesCommand.Execute(null);
@@ -255,7 +507,7 @@ namespace IPbindTest
                 AutomationIds.MainBanner, AutomationIds.MainGatewayLink, AutomationIds.MainShowCurrentButton,
                 AutomationIds.MainAdapterCombo, AutomationIds.MainCidrHelpLink, AutomationIds.MainIpListTextBox,
                 AutomationIds.MainApplyButton, AutomationIds.MainReturnToDhcpButton, AutomationIds.MainAboutButton,
-                AutomationIds.MainHelpButtonSlot, AutomationIds.MainSettingsButton
+                AutomationIds.MainHelpButton, AutomationIds.MainSettingsButton
             }) Assert(mainIds.Contains(id), "Main AutomationId present: " + id);
 
             // Settings window
@@ -317,8 +569,39 @@ namespace IPbindTest
             AboutView view = new AboutView(vm);
             CheckBox chk = FindLogicalByAutomationId(view, AutomationIds.AboutLaunchUpdateCheck) as CheckBox;
             Assert(chk != null, "AboutView exposes About.LaunchUpdateCheck CheckBox");
+            ThemeManager.ApplyTheme(view.Resources, AppTheme.Dark);
+            LayoutControl(view, AboutWindow.DefaultWidth, AboutWindow.DefaultHeight);
             chk.IsChecked = true;
             Assert(!promptCalledSync, "Toggling About.LaunchUpdateCheck defers privacy consent off synchronous UIA TogglePattern");
+            Assert(chk.IsChecked == false, "About.LaunchUpdateCheck stays unchecked until privacy consent is given");
+            PumpDispatcher();
+            Assert(promptCalledSync, "Deferred privacy consent prompt runs after the toggle returns");
+            Assert(chk.IsChecked == false && !svc.LaunchUpdateCheckEnabled, "Declining the deferred privacy consent keeps launch update check off");
+
+            // MainWindow.CreateAboutViewModel supplies a dispatcher callback.
+            // Exercise that same branch, which the default constructor path above does not use.
+            bool appPromptCalled = false;
+            var queue = new System.Collections.Generic.Queue<Action>();
+            FakeSettingsAppService appSvc = new FakeSettingsAppService(true);
+            appSvc.LaunchUpdateCheckEnabled = false;
+            AboutViewModel appVm = new AboutViewModel(appSvc,
+                delegate { appPromptCalled = true; return false; },
+                null, null, delegate(Action action) { queue.Enqueue(action); });
+            AboutView appView = new AboutView(appVm);
+            CheckBox appChk = FindLogicalByAutomationId(appView, AutomationIds.AboutLaunchUpdateCheck) as CheckBox;
+            Assert(appChk != null, "AboutView with the app dispatcher exposes About.LaunchUpdateCheck");
+            ThemeManager.ApplyTheme(appView.Resources, AppTheme.Dark);
+            LayoutControl(appView, AboutWindow.DefaultWidth, AboutWindow.DefaultHeight);
+            appChk.IsChecked = true;
+            Assert(!appPromptCalled && queue.Count == 1,
+                "About with the app dispatcher defers privacy consent off the synchronous toggle");
+            Assert(appChk.IsChecked == false,
+                "About with the app dispatcher stays unchecked until privacy consent is given");
+            while (queue.Count > 0) queue.Dequeue()();
+            Assert(appPromptCalled && appChk.IsChecked == false && !appSvc.LaunchUpdateCheckEnabled,
+                "About with the app dispatcher runs the deferred prompt and respects declined consent");
+            Assert(ReadRepoFile("wpf/Views/MainWindow.cs").Contains("uiInvokeAction: delegate(Action a) { Dispatcher.BeginInvoke(a); },"),
+                "MainWindow gives About the deferred production dispatcher");
         }
 
         static void TestHeadlessEngineBridge()
@@ -572,6 +855,1177 @@ namespace IPbindTest
                 "M3: Title bar dark mode value follows AppTheme (Dark=1, Light=0)");
         }
 
+        
+
+        static void TestStage2Checks()
+        {
+            // 1. IP list viewport fits all 8 default addresses without scrolling (100/150/175, dark & light)
+            int[] dpis = new int[] { 100, 150, 175 };
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                foreach (int dpi in dpis)
+                {
+                    string tag = theme + "@" + dpi + "%";
+                    MainWindowViewModel mvm = new MainWindowViewModel(new FakeNetworkService(true));
+                    mvm.Initialize();
+                    MainWindowView mv = new MainWindowView(mvm);
+                    ThemeManager.ApplyTheme(mv.Resources, theme);
+                    // Client area of the default window: outer size minus the ~32 DIP title bar and borders.
+                    LayoutControl(mv, 1120 - 16, MainWindow.DefaultHeightForTest - 40);
+                    TextBox ipBox = FindByAutomationId<TextBox>(mv, AutomationIds.MainIpListTextBox);
+                    int lines = 0;
+                    if (ipBox != null)
+                        foreach (string s in ipBox.Text.Replace("\r", "").Split('\n'))
+                            if (s.Trim().Length > 0) lines++;
+                    double lineH = 0, viewH = 0;
+                    if (ipBox != null)
+                    {
+                        FormattedText ft = new FormattedText("10.10.10.98/24", System.Globalization.CultureInfo.InvariantCulture,
+                            FlowDirection.LeftToRight, new Typeface(ipBox.FontFamily, ipBox.FontStyle, ipBox.FontWeight, ipBox.FontStretch),
+                            ipBox.FontSize, Brushes.Black, 1.0);
+                        lineH = ft.Height;
+                        viewH = ipBox.ViewportHeight > 0 ? ipBox.ViewportHeight : ipBox.ActualHeight - ipBox.Padding.Top - ipBox.Padding.Bottom - 2;
+                    }
+                    bool fits = ipBox != null && lines == 8 && viewH + 0.5 >= 8 * lineH && ipBox.ExtentHeight <= ipBox.ViewportHeight + 0.5;
+                    Assert(fits, "Stage2 IP list viewport fits all 8 default addresses without scrolling (" + tag + "): lines=" + lines
+                        + " viewport=" + viewH.ToString("F1") + " extent=" + (ipBox != null ? ipBox.ExtentHeight.ToString("F1") : "null")
+                        + " lineH=" + lineH.ToString("F2") + " need=" + (8 * lineH).ToString("F1"));
+                }
+            }
+
+            // 2. Settings copy fixes
+            SettingsView gen = new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General));
+            ThemeManager.ApplyTheme(gen.Resources, AppTheme.Dark);
+            LayoutControl(gen, 700, 520);
+            string genText = CollectAllText(gen);
+            Assert(genText.Contains("If you turned off any of these popups, you can turn them back on here."),
+                "Stage2 Settings General uses generic dismissed-popups wording");
+            Assert(!genText.Contains("Don't show this again") && !genText.Contains("ticked"),
+                "Stage2 Settings General no longer quotes a checkbox label that does not exist");
+
+            SettingsView gw = new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.Gateway));
+            ThemeManager.ApplyTheme(gw.Resources, AppTheme.Dark);
+            LayoutControl(gw, 700, 520);
+            string gwText = CollectAllText(gw);
+            Assert(!gwText.Contains("steals internet routes"), "Stage2 Gateway copy no longer says equipment steals internet routes");
+            Assert(gwText.Contains("By default IPbind doesn't add a gateway") && gwText.Contains("the added addresses only reach equipment in their own ranges") && gwText.Contains("regular internet connection, like Wi-Fi, keeps working as usual"),
+                "Stage2 Gateway copy says IPbind adds no gateway by default and keeps the regular internet connection working");
+            Assert(gwText.Contains("9999"), "Stage2 Gateway copy keeps the 9999 metric wording");
+            Assert(gwText.Contains("adapter-wide") && gwText.Contains("and replace the DNS servers DHCP provided") && !gwText.Contains("and replaces the DNS servers") && gwText.Contains("Return to DHCP") && gwText.Contains("Keep DHCP"),
+                "Stage2 Gateway copy says DNS is adapter-wide and replaces DHCP DNS until Return to DHCP, including Keep DHCP");
+            Assert(gwText.Contains("Attach to address") && gwText.Contains("only to the gateway"),
+                "Stage2 Gateway copy says Attach to address applies only to the gateway");
+
+            string readme = ReadRepoFile("README.md");
+            Assert(readme.Contains("adapter-wide") && readme.Contains("Return to DHCP"),
+                "Stage2 README says DNS is adapter-wide until Return to DHCP");
+            string help = ReadRepoFile("wpf/Services/HelpTopics.cs");
+            Assert(help.Contains("adapter-wide") && help.Contains("Return to DHCP"),
+                "Stage2 Help text says DNS is adapter-wide until Return to DHCP");
+
+            // 3. Privacy consent must not open synchronously from the setter (also when the view is loaded)
+            bool promptSync = false;
+            FakeSettingsAppService svc = new FakeSettingsAppService(true);
+            svc.LaunchUpdateCheckEnabled = false;
+            AboutViewModel avm = new AboutViewModel(svc, delegate { promptSync = true; return false; });
+            avm.LaunchUpdateCheck = true;
+            Assert(!promptSync, "Stage2 Setting AboutViewModel.LaunchUpdateCheck=true does not open privacy consent synchronously");
+            Assert(!avm.LaunchUpdateCheck && !svc.LaunchUpdateCheckEnabled,
+                "Stage2 Launch update check stays off until privacy consent is given");
+        }
+
+        static string ReadRepoFile(string rel)
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            for (int i = 0; i < 6 && dir != null; i++)
+            {
+                string cand = System.IO.Path.Combine(dir, rel);
+                if (File.Exists(cand)) return File.ReadAllText(cand);
+                dir = System.IO.Path.GetDirectoryName(dir);
+            }
+            return "";
+        }
+
+
+
+
+
+
+
+
+        static void TestStage10ButtonsAndGold()
+        {
+            Color gold = Color.FromRgb(0xEF, 0xB1, 0x00);
+            // Prod 2.3.166 UiCopy constants and the colours WinForms derives for FlatStyle.Flat buttons.
+            Color apply = Color.FromRgb(46, 125, 50);        // #2E7D32
+            Color applyHover = Color.FromRgb(0x37, 0x96, 0x3C);
+            Color applyPressed = Color.FromRgb(0x75, 0xBC, 0x79);
+            Color applyDisabledText = Color.FromRgb(0x10, 0x29, 0x11);
+            Color ret = Color.FromRgb(25, 90, 160);           // #195AA0
+            Color retHover = Color.FromRgb(0x1E, 0x6C, 0xC0);
+            Color retPressed = Color.FromRgb(0x68, 0x99, 0xD1);
+            Color retDisabledText = Color.FromRgb(0x09, 0x1E, 0x35);
+
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                string tag = theme.ToString();
+                DhcpReminderView warn = new DhcpReminderView();
+                ThemeManager.ApplyTheme(warn.Resources, theme);
+                LayoutControl(warn, 640, 700);
+
+                // 1. Gold
+                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush", "LogWarnBrush" })
+                {
+                    object o = warn.TryFindResource(key);
+                    Assert(BrushColor(o as Brush) == gold, "Gold token " + key + " is #EFB100 (" + tag + "): " + BrushColor(o as Brush));
+                }
+                TextBlock eyebrow = null;
+                List<DependencyObject> wt = new List<DependencyObject>();
+                S9Walk(warn, wt);
+                foreach (DependencyObject d in wt) { TextBlock tb = d as TextBlock; if (tb != null && tb.Text == "BEFORE YOU START") eyebrow = tb; }
+                Assert(eyebrow != null && BrushColor(eyebrow.Foreground) == gold, "BEFORE YOU START eyebrow is #EFB100 (" + tag + "): " + BrushColor(eyebrow == null ? null : eyebrow.Foreground));
+                List<Shape> tri = new List<Shape>();
+                foreach (DependencyObject d in wt) { Shape s = d as Shape; if (s != null) tri.Add(s); }
+                int goldShapes = 0, otherAmber = 0;
+                foreach (Shape s in tri)
+                {
+                    Color f = BrushColor(s.Fill), st = BrushColor(s.Stroke);
+                    if (f == gold || st == gold) goldShapes++;
+                    if ((f.A > 0 && f != gold && IsAmberish(f)) || (st.A > 0 && st != gold && IsAmberish(st))) otherAmber++;
+                }
+                Assert(goldShapes >= 4 && otherAmber == 0, "Warning triangle and risk icons are #EFB100 (" + tag + "): gold shapes=" + goldShapes + " other amber=" + otherAmber);
+
+                MainWindowViewModel mainVm = new MainWindowViewModel(new FakeNetworkService(true), () => "19:12:30");
+                mainVm.Initialize();
+                MainWindowView main = new MainWindowView(mainVm);
+                ThemeManager.ApplyTheme(main.Resources, theme);
+                LayoutControl(main, 1120, 782);
+                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush", "LogWarnBrush" })
+                    Assert(BrushColor(main.TryFindResource(key) as Brush) == gold, "Main gold token " + key + " is #EFB100 (" + tag + "): " + BrushColor(main.TryFindResource(key) as Brush));
+
+                // 2. Apply / Return colours, borders, glyphs, size, type
+                Button applyBtn = FindByAutomationId<Button>(main, AutomationIds.MainApplyButton);
+                Button retBtn = FindByAutomationId<Button>(main, AutomationIds.MainReturnToDhcpButton);
+                S10Action(applyBtn, "Apply", apply, applyHover, applyPressed, applyDisabledText, tag);
+                S10Action(retBtn, "Return", ret, retHover, retPressed, retDisabledText, tag);
+                Assert(applyBtn != null && applyBtn.Content is string && (string)applyBtn.Content == "Apply Static IPs", "Apply has no glyph prefix, as in prod (" + tag + "): " + (applyBtn == null ? "null" : applyBtn.Content.GetType().Name));
+                Assert(retBtn != null && retBtn.Content is string && (string)retBtn.Content == "Return to DHCP", "Return has no glyph prefix, as in prod (" + tag + "): " + (retBtn == null ? "null" : retBtn.Content.GetType().Name));
+                Assert(applyBtn != null && Math.Abs(applyBtn.Height - 58) < 0.1 && Math.Abs(applyBtn.FontSize - 16) < 0.1 && applyBtn.FontWeight == FontWeights.Bold, "Apply keeps 58 DIP and 16 Bold (" + tag + ")");
+                Assert(retBtn != null && Math.Abs(retBtn.Height - 58) < 0.1 && Math.Abs(retBtn.FontSize - 16) < 0.1 && retBtn.FontWeight == FontWeights.Bold, "Return keeps 58 DIP and 16 Bold (" + tag + ")");
+
+                // 3. Replica identical to main Return
+                Border replica = null;
+                foreach (DependencyObject d in wt)
+                {
+                    Border b = d as Border;
+                    TextBlock t = b == null ? null : b.Child as TextBlock;
+                    if (t != null && t.Text == "Return to DHCP") replica = b;
+                }
+                TextBlock rt = replica == null ? null : replica.Child as TextBlock;
+                Assert(replica != null && BrushColor(replica.Background) == ret, "Replica fill equals main Return #195AA0 (" + tag + "): " + BrushColor(replica == null ? null : replica.Background));
+                Assert(replica != null && S9Radius(replica.CornerRadius, 0), "Replica corners are square like main Return (" + tag + "): " + (replica == null ? "null" : replica.CornerRadius.ToString()));
+                Assert(replica != null && replica.BorderThickness.Left == 0 && replica.BorderThickness.Top == 0, "Replica has no border, like prod Return (" + tag + ")");
+                Assert(rt != null && retBtn != null && Math.Abs(rt.FontSize - retBtn.FontSize) < 0.1 && rt.FontWeight == retBtn.FontWeight && BrushColor(rt.Foreground) == Colors.White, "Replica type equals main Return 16 Bold white (" + tag + "): " + (rt == null ? "null" : rt.FontSize + " " + rt.FontWeight));
+                Assert(replica != null && replica.Child is TextBlock, "Replica has no glyph, like main Return (" + tag + ")");
+
+                // 4. Dialog footer buttons share the main secondary style family
+                Button saveList = FindByAutomationId<Button>(main, AutomationIds.MainSaveListButton);
+                NoticeDialogView notice = new NoticeDialogView("Adapter not connected", "The adapter is not connected.", true);
+                PrivacyConsentView privacy = new PrivacyConsentView("Privacy");
+                AboutView about = new AboutView(new AboutViewModel(new FakeSettingsAppService(false)));
+                SettingsView settings = new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General));
+                HelpView help = new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId));
+                FrameworkElement[] roots = new FrameworkElement[] { warn, warn, notice, privacy, privacy, about, about, settings, settings, help };
+                string[] ids = new string[] { AutomationIds.DhcpReminderContinueButton, AutomationIds.DhcpReminderExitButton, AutomationIds.NoticeOkButton, AutomationIds.PrivacyAgreeButton, AutomationIds.PrivacyCancelButton, AutomationIds.AboutCheckUpdatesButton, AutomationIds.AboutCloseButton, AutomationIds.SettingsSaveButton, AutomationIds.SettingsCloseButton, AutomationIds.HelpCloseButton };
+                for (int i = 0; i < roots.Length; i++)
+                {
+                    ThemeManager.ApplyTheme(roots[i].Resources, theme);
+                    LayoutControl(roots[i], roots[i] == help ? 980 : roots[i] == notice ? 520 : 640, 700);
+                    Button b = FindByAutomationId<Button>(roots[i], ids[i]);
+                    Border bd = b == null ? null : FindTemplateBorder(b);
+                    Border sb = saveList == null ? null : FindTemplateBorder(saveList);
+                    bool same = b != null && saveList != null && bd != null && sb != null
+                        && BrushColor(b.Background) == BrushColor(saveList.Background)
+                        && BrushColor(b.BorderBrush) == BrushColor(saveList.BorderBrush)
+                        && b.BorderThickness == saveList.BorderThickness
+                        && bd.CornerRadius == sb.CornerRadius
+                        && Math.Abs(b.FontSize - saveList.FontSize) < 0.1
+                        && b.FontWeight == saveList.FontWeight
+                        && S10TriggerBrush(b, "IsMouseOver") == S10TriggerBrush(saveList, "IsMouseOver")
+                        && S10TriggerBrush(b, "IsPressed") == S10TriggerBrush(saveList, "IsPressed");
+                    Assert(same, "Dialog footer button " + ids[i] + " shares main secondary style (" + tag + "): fill=" + BrushColor(b == null ? null : b.Background) + " vs " + BrushColor(saveList == null ? null : saveList.Background) + " border=" + BrushColor(b == null ? null : b.BorderBrush) + " vs " + BrushColor(saveList == null ? null : saveList.BorderBrush) + " font=" + (b == null ? 0 : b.FontSize) + "/" + (b == null ? "" : b.FontWeight.ToString()) + " vs " + (saveList == null ? 0 : saveList.FontSize));
+                }
+
+                // 5. Every button radius 0
+                FrameworkElement[] all = new FrameworkElement[] { warn, notice, privacy, about, settings, help, main };
+                foreach (FrameworkElement root in all)
+                {
+                    List<DependencyObject> tree = new List<DependencyObject>();
+                    S9Walk(root, tree);
+                    int n = 0, bad = 0;
+                    foreach (DependencyObject d in tree)
+                    {
+                        Button b = d as Button;
+                        if (b == null) continue;
+                        Border bd = FindTemplateBorder(b);
+                        if (bd == null) continue;
+                        n++;
+                        if (!S9Radius(bd.CornerRadius, 0)) bad++;
+                    }
+                    Assert(n > 0 && bad == 0, "All buttons have radius 0 (" + root.GetType().Name + ", " + tag + "): buttons=" + n + " rounded=" + bad);
+                }
+                object tok = main.TryFindResource("ButtonCornerRadius");
+                Assert(tok is CornerRadius && S9Radius((CornerRadius)tok, 0), "Design token ButtonCornerRadius is 0 (" + tag + ")");
+                Assert(BrushColor(main.TryFindResource("ApplyBgBrush") as Brush) == apply && BrushColor(main.TryFindResource("ReturnBgBrush") as Brush) == ret, "Apply/Return tokens equal prod constants (" + tag + ")");
+            }
+        }
+
+        static bool IsAmberish(Color c)
+        {
+            return c.R > 120 && c.G > 70 && c.B < 140 && c.R >= c.G && c.G > c.B + 20;
+        }
+
+        static Color S10TriggerBrush(Button b, string property)
+        {
+            if (b == null || b.Template == null) return Colors.Transparent;
+            foreach (Trigger t in b.Template.Triggers)
+            {
+                if (t.Property == null || t.Property.Name != property) continue;
+                foreach (SetterBase sb in t.Setters)
+                {
+                    Setter s = sb as Setter;
+                    if (s == null || s.Property != Border.BackgroundProperty) continue;
+                    Brush direct = s.Value as Brush;
+                    if (direct != null) return BrushColor(direct);
+                    DynamicResourceExtension dyn = s.Value as DynamicResourceExtension;
+                    if (dyn != null) return BrushColor(b.TryFindResource(dyn.ResourceKey) as Brush);
+                }
+            }
+            return Colors.Transparent;
+        }
+
+        static void S10Action(Button b, string name, Color normal, Color hover, Color pressed, Color disabledText, string tag)
+        {
+            Border bd = b == null ? null : FindTemplateBorder(b);
+            Assert(b != null && BrushColor(b.Background) == normal, name + " normal fill equals prod " + normal + " (" + tag + "): " + BrushColor(b == null ? null : b.Background));
+            Assert(b != null && S10TriggerBrush(b, "IsMouseOver") == hover, name + " hover fill equals prod flat hover " + hover + " (" + tag + "): " + S10TriggerBrush(b, "IsMouseOver"));
+            Assert(b != null && S10TriggerBrush(b, "IsPressed") == pressed, name + " pressed fill equals prod flat pressed " + pressed + " (" + tag + "): " + S10TriggerBrush(b, "IsPressed"));
+            Assert(bd != null && bd.BorderThickness.Left == 0 && bd.BorderThickness.Top == 0, name + " has prod BorderSize 0 (" + tag + "): " + (bd == null ? "null" : bd.BorderThickness.ToString()));
+            if (b != null)
+            {
+                b.IsEnabled = false;
+                b.ApplyTemplate();
+                LayoutControl(b, b.ActualWidth > 0 ? b.ActualWidth : 200, 58);
+                bd = FindTemplateBorder(b);
+                Color fill = BrushColor(bd == null ? null : bd.Background);
+                Assert(Math.Abs(b.Opacity - 1) < 0.01 && fill == normal && BrushColor(b.Foreground) == disabledText,
+                    name + " disabled keeps prod fill and uses prod disabled text " + disabledText + " (" + tag + "): opacity=" + b.Opacity + " fill=" + fill + " text=" + BrushColor(b.Foreground));
+                b.IsEnabled = true;
+            }
+        }
+
+
+        static void TestStage10BetaIconGold()
+        {
+            string path = System.IO.Path.Combine(Environment.CurrentDirectory, "app-beta.ico");
+            if (!File.Exists(path)) path = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app-beta.ico");
+            Assert(File.Exists(path), "Beta icon app-beta.ico found for gold check: " + path);
+            if (!File.Exists(path)) return;
+            int gold = 0, oldAmber = 0;
+            using (FileStream fs = File.OpenRead(path))
+            {
+                IconBitmapDecoder dec = new IconBitmapDecoder(fs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                foreach (BitmapFrame frame in dec.Frames)
+                {
+                    FormatConvertedBitmap conv = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+                    int stride = conv.PixelWidth * 4;
+                    byte[] px = new byte[stride * conv.PixelHeight];
+                    conv.CopyPixels(px, stride, 0);
+                    for (int i = 0; i < px.Length; i += 4)
+                    {
+                        if (px[i + 3] < 250) continue;
+                        if (px[i + 2] == 0xEF && px[i + 1] == 0xB1 && px[i] == 0x00) gold++;
+                        if (px[i + 2] == 0xFF && px[i + 1] == 0xC8 && px[i] == 0x3D) oldAmber++;
+                    }
+                }
+            }
+            Assert(gold > 0 && oldAmber == 0, "Beta icon glyph is #EFB100: gold=" + gold + " old #FFC83D=" + oldAmber);
+        }
+
+        static void TestStage9ProdGaps()
+        {
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                string tag = theme.ToString();
+                bool dark = theme == AppTheme.Dark;
+                Color muted = dark ? Color.FromRgb(0xC8, 0xC8, 0xC8) : Color.FromRgb(0x5A, 0x5A, 0x5A);
+                Color panel = dark ? Color.FromRgb(0x1F, 0x1F, 0x1F) : Colors.White;
+                Color panelBorder = dark ? Color.FromRgb(0x3A, 0x3A, 0x3A) : Color.FromRgb(0xC8, 0xC8, 0xC8);
+                Color footerColor = dark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xEB, 0xEB, 0xEB);
+
+                DhcpReminderView warn = new DhcpReminderView();
+                ThemeManager.ApplyTheme(warn.Resources, theme);
+                LayoutControl(warn, 640, 700);
+                List<DependencyObject> all = new List<DependencyObject>();
+                S9Walk(warn, all);
+                string[] mutedTexts = new string[] {
+                    "Clicking it removes the addresses you bound and returns your selected interface to DHCP, ready for a live network.",
+                    "If you skip it and plug into a live network (office, home, or public):",
+                    "No web, email, or network drives until the addresses are removed.",
+                    "One of your addresses may already belong to something on that network.",
+                    "Network admins may block your laptop until it\u2019s sorted out."
+                };
+                foreach (string s in mutedTexts)
+                {
+                    TextBlock found = null;
+                    foreach (DependencyObject d in all)
+                    {
+                        TextBlock tb = d as TextBlock;
+                        if (tb != null && tb.Text == s) found = tb;
+                    }
+                    Color c = BrushColor(found == null ? null : found.Foreground);
+                    Assert(found != null && c == muted, "Warning muted text matches prod " + muted + " (" + tag + "): " + c + " / " + s);
+                }
+                Border card = null;
+                foreach (DependencyObject d in all)
+                {
+                    TextBlock tb = d as TextBlock;
+                    if (tb != null && tb.Text == "Look for this button in the main window")
+                    {
+                        DependencyObject p = VisualTreeHelper.GetParent(tb);
+                        while (p != null && !(p is Border)) p = VisualTreeHelper.GetParent(p);
+                        card = p as Border;
+                    }
+                }
+                Color cardColor = BrushColor(card == null ? null : card.Background);
+                Color cardEdge = BrushColor(card == null ? null : card.BorderBrush);
+                Assert(card != null && cardColor == panel, "Warning replica panel matches prod " + panel + " (" + tag + "): " + cardColor);
+                Assert(card != null && cardEdge == panelBorder, "Warning replica panel border matches prod " + panelBorder + " (" + tag + "): " + cardEdge);
+
+                NoticeDialogView notice = new NoticeDialogView("Adapter not connected", "The remembered adapter 'Nonexistent-UIA-Adapter' (Test Missing NIC, MAC AA-BB-CC-DD-EE-FF) isn't connected. Plug it in and click Refresh, or pick a different interface.", true);
+                NoticeDialogView update = new NoticeDialogView("Update failed", "The update failed.", false);
+                PrivacyConsentView privacy = new PrivacyConsentView("Privacy");
+                AboutView about = new AboutView(new AboutViewModel(new FakeSettingsAppService(false)));
+                SettingsView settings = new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General));
+                HelpView help = new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId));
+                MainWindowViewModel mainVm = new MainWindowViewModel(new FakeNetworkService(true), () => "19:12:30");
+                mainVm.Initialize();
+                MainWindowView main = new MainWindowView(mainVm);
+                FrameworkElement[] views = new FrameworkElement[] { warn, notice, update, privacy, about, settings, help, main };
+                string[] names = new string[] { "warning", "notice", "update failed", "privacy", "about", "settings", "help", "main" };
+                for (int i = 0; i < views.Length; i++)
+                {
+                    ThemeManager.ApplyTheme(views[i].Resources, theme);
+                    double w = views[i] == main ? 1120 : views[i] == help ? 980 : views[i] == notice || views[i] == update ? 520 : 640;
+                    double h = views[i] == main ? 782 : 700;
+                    LayoutControl(views[i], w, h);
+                    List<DependencyObject> tree = new List<DependencyObject>();
+                    S9Walk(views[i], tree);
+                    int buttonCount = 0, badButtons = 0, checkCount = 0, badChecks = 0;
+                    double expectedCheckRadius = views[i] == main ? 2 : 3;
+                    string details = "";
+                    foreach (DependencyObject d in tree)
+                    {
+                        Button b = d as Button;
+                        if (b != null)
+                        {
+                            b.ApplyTemplate();
+                            Border bd = b.Template == null ? null : b.Template.FindName("Bd", b) as Border;
+                            if (bd != null)
+                            {
+                                buttonCount++;
+                                if (!S9Radius(bd.CornerRadius, 0)) { badButtons++; details += " " + (b.Content as string ?? AutomationProperties.GetAutomationId(b)) + "=" + bd.CornerRadius.TopLeft; }
+                            }
+                        }
+                        CheckBox cb = d as CheckBox;
+                        if (cb != null)
+                        {
+                            Border box = FindNamedBorder(cb, "Box");
+                            if (box != null)
+                            {
+                                checkCount++;
+                                if (!S9Radius(box.CornerRadius, expectedCheckRadius)) badChecks++;
+                            }
+                        }
+                    }
+                    Assert(buttonCount > 0 && badButtons == 0, "Buttons are square as in prod: " + names[i] + " (" + tag + "), checked=" + buttonCount + ", rounded=" + badButtons + details);
+                    if (checkCount > 0)
+                        Assert(badChecks == 0, "Checkboxes use prod " + expectedCheckRadius + " DIP radius: " + names[i] + " (" + tag + "), checked=" + checkCount + ", different=" + badChecks);
+                }
+                CheckBox ack = FindByAutomationId<CheckBox>(warn, AutomationIds.DhcpReminderUnderstandCheck);
+                if (ack != null)
+                {
+                    ack.IsChecked = true;
+                    LayoutControl(warn, 640, 700);
+                    Border box = FindNamedBorder(ack, "Box");
+                    Assert(box != null && BrushColor(box.Background) == Color.FromRgb(25, 90, 160), "Checked warning checkbox keeps #195AA0 (" + tag + ")");
+                }
+
+                TextBlock msg = FindByAutomationId<TextBlock>(notice, AutomationIds.NoticeMessage);
+                TextBlock natural = new TextBlock
+                {
+                    Text = msg == null ? "" : msg.Text,
+                    FontFamily = notice.FontFamily,
+                    FontSize = 15,
+                    TextWrapping = TextWrapping.Wrap
+                };
+                TextOptions.SetTextFormattingMode(natural, TextFormattingMode.Display);
+                double msgWidth = msg == null ? 456 : msg.ActualWidth;
+                natural.Measure(new Size(msgWidth, double.PositiveInfinity));
+                if (msg != null) msg.Measure(new Size(msgWidth, double.PositiveInfinity));
+                Assert(msg != null && double.IsNaN(msg.LineHeight) && Math.Abs(msg.ActualHeight - natural.DesiredSize.Height) <= 1.5,
+                    "Notice message uses natural prod line spacing (" + tag + "): lineHeight=" + (msg == null ? double.NaN : msg.LineHeight) + " actual=" + (msg == null ? 0 : msg.ActualHeight) + " natural=" + natural.DesiredSize.Height);
+
+                CheckBox dontShow = FindByAutomationId<CheckBox>(warn, AutomationIds.DhcpReminderDontShowCheck);
+                Assert(dontShow != null && BrushColor(dontShow.Foreground) == muted, "Warning don't-show text matches prod muted " + muted + " (" + tag + "): " + BrushColor(dontShow == null ? null : dontShow.Foreground));
+
+                S9Footer(settings, AutomationIds.SettingsCloseButton, footerColor, "Settings", tag);
+                S9Footer(help, AutomationIds.HelpCloseButton, footerColor, "Help", tag);
+            }
+        }
+
+        static void S9Footer(FrameworkElement root, string id, Color expected, string name, string tag)
+        {
+            DependencyObject p = FindByAutomationId<Button>(root, id);
+            if (p != null) p = VisualTreeHelper.GetParent(p);
+            while (p != null)
+            {
+                Border b = p as Border;
+                if (b != null && b.BorderThickness.Top > 0 && b.ActualWidth >= root.ActualWidth - 1)
+                {
+                    Color c = BrushColor(b.Background);
+                    Assert(c == expected, name + " footer uses dialog band " + expected + " (" + tag + "): " + c);
+                    return;
+                }
+                p = VisualTreeHelper.GetParent(p);
+            }
+            Assert(false, name + " footer band found (" + tag + ")");
+        }
+
+        static bool S9Radius(CornerRadius r, double v)
+        {
+            return Math.Abs(r.TopLeft - v) < 0.01 && Math.Abs(r.TopRight - v) < 0.01 && Math.Abs(r.BottomLeft - v) < 0.01 && Math.Abs(r.BottomRight - v) < 0.01;
+        }
+
+        static void S9Walk(DependencyObject root, List<DependencyObject> list)
+        {
+            if (root == null) return;
+            list.Add(root);
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) S9Walk(VisualTreeHelper.GetChild(root, i), list);
+        }
+
+        static void TestStage8IconsAndFooters()
+        {
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                string tag = theme.ToString();
+                Color amber = Color.FromRgb(0xEF, 0xB1, 0x00); // Andy: every gold/amber element is #EFB100
+                DhcpReminderView view = new DhcpReminderView();
+                ThemeManager.ApplyTheme(view.Resources, theme);
+                LayoutControl(view, 640, 700);
+                string[] heads = new string[] { "Your laptop may not have internet", "You could knock an existing device offline", "You could set off security alerts" };
+                for (int i = 0; i < 3; i++)
+                {
+                    FrameworkElement icon = S8RowIcon(view, heads[i]);
+                    List<Shape> shapes = new List<Shape>();
+                    S8Shapes(icon, shapes);
+                    Assert(icon != null && Math.Abs(icon.Width - 22) < 0.01 && Math.Abs(icon.Height - 22) < 0.01 && Math.Abs(icon.ActualWidth - 22) <= 0.5 && Math.Abs(icon.ActualHeight - 22) <= 0.5,
+                        "Risk icon " + (i + 1) + " is prod 22 DIP (" + tag + "): " + (icon == null ? "null" : icon.ActualWidth + "x" + icon.ActualHeight + " desired " + icon.Width));
+                    string geometry = "";
+                    bool colorOk = shapes.Count > 0, strokeOk = shapes.Count > 0;
+                    foreach (Shape sh in shapes)
+                    {
+                        System.Windows.Shapes.Path path = sh as System.Windows.Shapes.Path;
+                        if (path != null && path.Data != null && BrushColor(path.Stroke) == amber) geometry += NormalizePath(path.Data) + ";";
+                        else if (path != null && path.Data != null) geometry += NormalizePath(path.Data) + ";";
+                    }
+                    Viewbox vb = icon as Viewbox;
+                    Canvas canvas = vb == null ? null : vb.Child as Canvas;
+                    bool strokes = shapes.Count > 0;
+                    double scale = canvas != null && canvas.Width > 0 && icon != null ? icon.ActualWidth / canvas.Width : 1;
+                    int amberCount = 0;
+                    foreach (Shape sh in shapes)
+                    {
+                        Color c = BrushColor(sh.Stroke);
+                        if (c == amber) { amberCount++; if (Math.Abs(sh.StrokeThickness * scale - 1.6) > 0.05) strokes = false; }
+                        else if (c != Colors.Transparent)
+                        {
+                            Color body = BrushColor(view.Background);
+                            if (c != body) { colorOk = false; strokes = false; }
+                        }
+                    }
+                    colorOk = colorOk && amberCount > 0;
+                    Assert(colorOk, "Risk icon " + (i + 1) + " uses prod amber " + amber + " (" + tag + ")");
+                    Assert(strokes, "Risk icon " + (i + 1) + " uses prod 1.6 stroke (" + tag + ")");
+                    if ((i == 0 || i == 1) && canvas != null)
+                    {
+                        Rect bounds = Rect.Empty;
+                        foreach (Shape sh in shapes)
+                        {
+                            if (BrushColor(sh.Stroke) != amber) continue;
+                            GeneralTransform tr = sh.TransformToAncestor(canvas);
+                            Geometry rendered = sh.RenderedGeometry;
+                            if (rendered != null) bounds.Union(tr.TransformBounds(rendered.Bounds));
+                        }
+                        // Prod geometry centerlines: globe spans x=3..19; devices span x=2.5..19.5.
+                        double left = i == 0 ? 3.0 : 2.5;
+                        double right = i == 0 ? 19.0 : 19.5;
+                        Assert(!bounds.IsEmpty && Math.Abs(bounds.Left - left) <= 0.3 && Math.Abs(bounds.Right - right) <= 0.3,
+                            "Risk icon " + (i + 1) + " rendered bounds match prod (" + tag + "): " + bounds);
+                    }
+                    bool shapeOk = canvas != null && Math.Abs(canvas.Width - 22) < 0.1;
+                    if (i == 0) shapeOk = shapeOk && geometry.Contains("M3,11") && geometry.Contains("C");
+                    if (i == 1) shapeOk = shapeOk && geometry.Contains("M6,10");
+                    if (i == 2) shapeOk = shapeOk && geometry.Contains("M11,7.5");
+                    Assert(shapeOk, "Risk icon " + (i + 1) + " matches prod glyph shape (" + tag + "): " + geometry);
+                }
+            }
+
+            foreach (bool both in new bool[] { true, false })
+            {
+                NoticeDialogView notice = new NoticeDialogView("Adapter not connected", "The adapter is not connected.", both);
+                ThemeManager.ApplyTheme(notice.Resources, AppTheme.Dark);
+                notice.Measure(new Size(520, double.PositiveInfinity));
+                LayoutControl(notice, 520, 360);
+                string tag = both ? "adapter" : "update failed";
+                Border footer = FindByAutomationId<Border>(notice, AutomationIds.NoticeFooter);
+                Button ok = FindByAutomationId<Button>(notice, AutomationIds.NoticeOkButton);
+                CheckBox chk = FindByAutomationId<CheckBox>(notice, AutomationIds.NoticeDontRemindCheck);
+                Assert(ok != null && Math.Abs(ok.ActualWidth - 150) < 0.6 && Math.Abs(ok.ActualHeight - 40) < 0.6,
+                    "Notice OK is prod 150x40 (" + tag + "): " + (ok == null ? "null" : ok.ActualWidth + "x" + ok.ActualHeight));
+                Assert(ok != null && Math.Abs(ok.FontSize - 13.5) < 0.1 && ok.FontWeight == FontWeights.Normal,
+                    "Notice OK uses the shared secondary button type, 13.5 regular (" + tag + ")");
+                if (footer != null && ok != null)
+                {
+                    Point p = ok.TranslatePoint(new Point(0, 0), footer);
+                    double right = footer.ActualWidth - p.X - ok.ActualWidth;
+                    double bottom = footer.ActualHeight - p.Y - ok.ActualHeight;
+                    Assert(Math.Abs(right - 32) <= 1 && Math.Abs(bottom - 22) <= 1,
+                        "Notice OK keeps prod footer padding 32 right / 22 bottom (" + tag + "): " + right + "," + bottom);
+                    if (both)
+                    {
+                        Assert(footer.ActualHeight >= 18 + 26 + 16 + 40 + 22 && footer.ActualHeight <= 18 + 32 + 16 + 40 + 22 + 2,
+                            "Notice footer is prod stacked height (" + tag + "): " + footer.ActualHeight);
+                        if (chk != null)
+                        {
+                            Point c = chk.TranslatePoint(new Point(0, 0), footer);
+                            Assert(Math.Abs(c.X - 32) <= 1 && c.Y >= 17 && p.Y >= c.Y + chk.ActualHeight + 15,
+                                "Notice checkbox sits above OK with prod spacing (" + tag + ")");
+                        }
+                        else Assert(false, "Notice checkbox present (" + tag + ")");
+                    }
+                    else
+                    {
+                        Assert(footer.ActualHeight >= 80 && footer.ActualHeight <= 82,
+                            "Notice footer without checkbox is prod 80 DIP (" + tag + "): " + footer.ActualHeight);
+                    }
+                }
+                else Assert(false, "Notice footer and OK present (" + tag + ")");
+            }
+
+            DhcpReminderView warn = new DhcpReminderView();
+            ThemeManager.ApplyTheme(warn.Resources, AppTheme.Dark);
+            LayoutControl(warn, 640, 700);
+            S8Button(warn, AutomationIds.DhcpReminderContinueButton, 150, 150, 40);
+            S8Button(warn, AutomationIds.DhcpReminderExitButton, 150, 150, 40);
+
+            PrivacyConsentView privacy = new PrivacyConsentView("Privacy");
+            ThemeManager.ApplyTheme(privacy.Resources, AppTheme.Dark);
+            LayoutControl(privacy, 540, 420);
+            S8Button(privacy, AutomationIds.PrivacyAgreeButton, 100, 100, 32);
+            S8Button(privacy, AutomationIds.PrivacyCancelButton, 98, 98, 32);
+
+            AboutView about = new AboutView(new AboutViewModel(new FakeSettingsAppService(false)));
+            ThemeManager.ApplyTheme(about.Resources, AppTheme.Dark);
+            LayoutControl(about, 520, 460);
+            S8Button(about, AutomationIds.AboutCheckUpdatesButton, 96, 0, 32);
+            S8Button(about, AutomationIds.AboutCloseButton, 96, 0, 32);
+
+            SettingsView settings = new SettingsView(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General));
+            ThemeManager.ApplyTheme(settings.Resources, AppTheme.Dark);
+            LayoutControl(settings, 600, 600);
+            S8Button(settings, AutomationIds.SettingsSaveButton, 96, 0, 32);
+            S8Button(settings, AutomationIds.SettingsCloseButton, 96, 0, 32);
+
+            HelpView help = new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId));
+            ThemeManager.ApplyTheme(help.Resources, AppTheme.Dark);
+            LayoutControl(help, 980, 680);
+            S8Button(help, AutomationIds.HelpCloseButton, 96, 0, 32);
+        }
+
+        static void S8Button(FrameworkElement root, string id, double width, double exact, double height)
+        {
+            Button b = FindByAutomationId<Button>(root, id);
+            bool ok = b != null && Math.Abs(b.ActualHeight - height) < 0.6 && Math.Abs(b.FontSize - 13.5) < 0.1
+                && (exact > 0 ? Math.Abs(b.ActualWidth - exact) < 0.6 : b.ActualWidth >= width - 0.6 && Math.Abs(b.MinWidth - width) < 0.6);
+            Assert(ok, "Dialog footer button " + id + " uses prod size tokens: " + (b == null ? "null" : b.ActualWidth + "x" + b.ActualHeight + " font=" + b.FontSize + " min=" + b.MinWidth));
+        }
+
+        static string NormalizePath(Geometry g)
+        {
+            // PathGeometry string form may differ; keep original when available.
+            return g.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        static FrameworkElement S8RowIcon(DependencyObject root, string head)
+        {
+            Grid g = root as Grid;
+            if (g != null && g.Children.Count == 2)
+            {
+                StackPanel sp = g.Children[1] as StackPanel;
+                if (sp != null && sp.Children.Count > 0)
+                {
+                    TextBlock t = sp.Children[0] as TextBlock;
+                    if (t != null && t.Text == head) return g.Children[0] as FrameworkElement;
+                }
+            }
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                FrameworkElement found = S8RowIcon(VisualTreeHelper.GetChild(root, i), head);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static void S8Shapes(DependencyObject root, List<Shape> list)
+        {
+            if (root == null) return;
+            Shape sh = root as Shape;
+            if (sh != null) list.Add(sh);
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) S8Shapes(VisualTreeHelper.GetChild(root, i), list);
+        }
+
+        static void TestStage7ProdGaps()
+        {
+            DhcpReminderView view = new DhcpReminderView();
+            ThemeManager.ApplyTheme(view.Resources, AppTheme.Dark);
+            view.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            LayoutControl(view, 640, 700);
+
+            FrameworkElement icon = FindByAutomationId<FrameworkElement>(view, AutomationIds.DhcpReminderWarningIcon);
+            bool filled = false;
+            if (icon != null) filled = HasFilledTriangle(icon);
+            Assert(filled, "Startup warning header triangle is a filled amber vector");
+
+            Button cont = FindByAutomationId<Button>(view, AutomationIds.DhcpReminderContinueButton);
+            Assert(cont != null && !cont.IsEnabled, "Continue is disabled for disabled-look check");
+            Border bd = cont == null ? null : FindTemplateBorder(cont);
+            Color bg = BrushColor(bd == null ? null : bd.Background);
+            Assert(cont != null && Math.Abs(cont.Opacity - 0.45) < 0.01, "Disabled Continue uses the shared secondary disabled look (opacity 0.45): " + (cont == null ? "null" : cont.Opacity.ToString()));
+            Assert(IsGray(bg), "Disabled primary button uses prod gray fill, got " + bg);
+
+            CheckBox ack = FindByAutomationId<CheckBox>(view, AutomationIds.DhcpReminderUnderstandCheck);
+            Border box = ack == null ? null : FindNamedBorder(ack, "Box");
+            Assert(box != null && Math.Abs(box.CornerRadius.TopLeft - 3) < 0.01 && Math.Abs(box.CornerRadius.TopRight - 3) < 0.01, "Checkbox corners use prod 3 DIP radius, radius=" + (box == null ? "null" : box.CornerRadius.TopLeft.ToString()));
+
+            Border footer = FindByAutomationId<Border>(view, AutomationIds.DhcpReminderFooter);
+            Color footerC = BrushColor(footer == null ? null : footer.Background);
+            Color bodyC = BrushColor(view.Background);
+            Assert(footer != null && footerC.R == 0x20 && footerC.G == 0x20 && footerC.B == 0x20, "Warning footer band is prod dark #202020, got " + footerC);
+            Assert(footerC.R < bodyC.R || footerC.G < bodyC.G, "Warning footer band is darker than the body footer=" + footerC + " body=" + bodyC);
+
+            NoticeDialogView notice = new NoticeDialogView("Saved adapter not found", "The adapter is not connected.", true);
+            ThemeManager.ApplyTheme(notice.Resources, AppTheme.Dark);
+            LayoutControl(notice, 520, 280);
+            Border nf = FindByAutomationId<Border>(notice, AutomationIds.NoticeFooter);
+            Color nc = BrushColor(nf == null ? null : nf.Background);
+            Assert(nf != null && nc.R == 0x20 && nc.G == 0x20 && nc.B == 0x20, "Notice footer band is prod dark #202020, got " + nc);
+
+        }
+
+        static bool HasFilledTriangle(DependencyObject root)
+        {
+            System.Windows.Shapes.Path p = root as System.Windows.Shapes.Path;
+            if (p != null && p.Fill != null && !(p.Fill is SolidColorBrush && ((SolidColorBrush)p.Fill).Color.A == 0))
+                return true;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) if (HasFilledTriangle(VisualTreeHelper.GetChild(root, i))) return true;
+            return false;
+        }
+
+        static Border FindTemplateBorder(Control c)
+        {
+            c.ApplyTemplate();
+            if (c.Template == null) return null;
+            return c.Template.FindName("Bd", c) as Border;
+        }
+
+        static Border FindNamedBorder(Control c, string name)
+        {
+            c.ApplyTemplate();
+            if (c.Template == null) return null;
+            return c.Template.FindName(name, c) as Border;
+        }
+
+        static Color BrushColor(Brush b)
+        {
+            SolidColorBrush s = b as SolidColorBrush;
+            return s == null ? Colors.Transparent : s.Color;
+        }
+
+        static bool IsGray(Color c)
+        {
+            return c.A == 255 && Math.Abs(c.R - c.G) < 8 && Math.Abs(c.G - c.B) < 8 && c.R < 0x60;
+        }
+
+        static void TestStartupWarningMatchesProd()
+        {
+            DhcpReminderView view = new DhcpReminderView();
+            view.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            LayoutControl(view, 640, 620);
+            string all = CollectText(view);
+            string[] required = new string[] {
+                "Return to DHCP before joining a live network",
+                "The addresses you bind using this app stay on your selected interface until you click the ",
+                "Look for this button in the main window",
+                "If you skip it and plug into a live network (office, home, or public):",
+                "Your laptop may not have internet",
+                "No web, email, or network drives until the addresses are removed.",
+                "You could knock an existing device offline",
+                "One of your addresses may already belong to something on that network.",
+                "You could set off security alerts",
+                "I\u2019ll click Return to DHCP before I plug into a live network",
+                "Don\u2019t show this again"
+            };
+            foreach (string s in required)
+                Assert(all.Contains(s), "Startup warning contains prod copy: " + s);
+            Assert(!all.Contains("No internet or corporate access"), "Startup warning does not use rewritten bullet copy");
+            Assert(!all.Contains("I understand I must click"), "Startup warning acknowledgement matches prod wording");
+            Assert(!all.Contains("Don't show this reminder again"), "Startup warning dont-show label matches prod wording");
+
+            CheckBox ack = FindByAutomationId<CheckBox>(view, AutomationIds.DhcpReminderUnderstandCheck);
+            CheckBox again = FindByAutomationId<CheckBox>(view, AutomationIds.DhcpReminderDontShowCheck);
+            Button cont = FindByAutomationId<Button>(view, AutomationIds.DhcpReminderContinueButton);
+            Assert(ack != null && ack.IsChecked != true, "Startup warning acknowledgement starts unchecked");
+            Assert(again != null && again.IsChecked != true, "Startup warning dont-show starts unchecked");
+            Assert(cont != null && !cont.IsEnabled, "Startup warning Continue starts disabled until acknowledgement is ticked");
+
+            TextBlock title = FindByAutomationId<TextBlock>(view, AutomationIds.DhcpReminderTitle);
+            Assert(title != null && Math.Abs(title.FontSize - 22) < 0.1, "Startup warning title is prod 22px: " + (title == null ? "null" : title.FontSize.ToString()));
+            Assert(Math.Abs(DhcpReminderWindow.DefaultWidth - 640) < 0.1, "Startup warning window width is prod 640: " + DhcpReminderWindow.DefaultWidth);
+        }
+
+        static string CollectText(DependencyObject root)
+        {
+            StringBuilder sb = new StringBuilder();
+            CollectTextInto(root, sb);
+            return sb.ToString();
+        }
+
+        static void CollectTextInto(DependencyObject root, StringBuilder sb)
+        {
+            if (root == null) return;
+            TextBlock tb = root as TextBlock;
+            if (tb != null)
+            {
+                if (!string.IsNullOrEmpty(tb.Text)) sb.Append(tb.Text).Append('\n');
+                foreach (Inline inl in tb.Inlines)
+                {
+                    Run run = inl as Run;
+                    if (run != null) sb.Append(run.Text);
+                }
+                sb.Append('\n');
+            }
+            CheckBox cb = root as CheckBox;
+            if (cb != null && cb.Content is string) sb.Append((string)cb.Content).Append('\n');
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) CollectTextInto(VisualTreeHelper.GetChild(root, i), sb);
+        }
+
+
+        static void TestNoticeDialogMatchesProd()
+        {
+            NoticeDialogView view = new NoticeDialogView("Saved adapter not found", "The adapter IPbind used last time is not connected.", true);
+            view.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            LayoutControl(view, 520, 280);
+            TextBlock title = FindByAutomationId<TextBlock>(view, AutomationIds.NoticeTitle);
+            TextBlock msg = FindByAutomationId<TextBlock>(view, AutomationIds.NoticeMessage);
+            CheckBox again = FindByAutomationId<CheckBox>(view, AutomationIds.NoticeDontRemindCheck);
+            Assert(title != null && Math.Abs(title.FontSize - 22) < 0.1, "Notice title is prod 22px: " + (title == null ? "null" : title.FontSize.ToString()));
+            Assert(msg != null && Math.Abs(msg.FontSize - 15) < 0.1, "Notice message is prod 15px: " + (msg == null ? "null" : msg.FontSize.ToString()));
+            Assert(again != null && (again.Content as string) == "Don\u2019t remind me again", "Notice dont-remind label matches prod curly apostrophe");
+            Assert(Math.Abs(NoticeDialogWindow.DefaultWidth - 520) < 0.1, "Notice window width is prod 520: " + NoticeDialogWindow.DefaultWidth);
+        }
+
+        static void TestMainFooterHelpButton()
+        {
+            MainWindowViewModel vm = new MainWindowViewModel(new FakeNetworkService(true));
+            MainWindowView view = new MainWindowView(vm);
+            view.Measure(new Size(1120, 782));
+            LayoutControl(view, 1120, 782);
+            Button about = FindByAutomationId<Button>(view, AutomationIds.MainAboutButton);
+            Button help = FindByAutomationId<Button>(view, AutomationIds.MainHelpButton);
+            Button settings = FindByAutomationId<Button>(view, AutomationIds.MainSettingsButton);
+            Assert(help != null, "Main footer has Help button with AutomationId Main.HelpButton");
+            if (about != null && help != null && settings != null)
+            {
+                Point a = about.TranslatePoint(new Point(0, 0), view);
+                Point h = help.TranslatePoint(new Point(0, 0), view);
+                Point s = settings.TranslatePoint(new Point(0, 0), view);
+                Assert(a.X < h.X && h.X < s.X, "Main footer order is About, Help, Settings: about=" + a.X.ToString("F0") + " help=" + h.X.ToString("F0") + " settings=" + s.X.ToString("F0"));
+            }
+            else Assert(false, "Main footer About, Help, Settings buttons all present");
+        }
+
+        static void TestAboutPrivacyExactText()
+        {
+            string expected = AboutForm.PrivacyText(true);
+            FakeSettingsAppService fake = new FakeSettingsAppService(false);
+            Assert(fake.GetAboutPrivacyText() == expected,
+                "FakeSettingsAppService.GetAboutPrivacyText equals prod AboutForm.PrivacyText(true)");
+            AboutViewModel vm = new AboutViewModel(fake);
+            AboutView av = new AboutView(vm);
+            ThemeManager.ApplyTheme(av.Resources, AppTheme.Dark);
+            LayoutControl(av, 520, 520);
+            TextBlock privacy = FindByAutomationId<TextBlock>(av, AutomationIds.AboutPrivacyNote);
+            string shown = privacy == null ? "" : (privacy.Text ?? "");
+            Assert(shown == expected,
+                "About privacy note equals prod PrivacyLine1/PrivacyLine2Beta text: got " + shown.Replace("\r", " ").Replace("\n", " "));
+        }
+
+        static void TestAboutSymmetry()
+        {
+            int[] dpis = new int[] { 100, 150, 175 };
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                foreach (int dpi in dpis)
+                {
+                    string tag = theme + "@" + dpi + "%";
+                    AboutViewModel avm = new AboutViewModel(new RealSettingsAppService());
+                    AboutView av = new AboutView(avm);
+                    ThemeManager.ApplyTheme(av.Resources, theme);
+                    av.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    double w = AboutWindow.SizeToContentWidth ? av.DesiredSize.Width : AboutWindow.DefaultWidth;
+                    double h = Math.Max(av.DesiredSize.Height, 300);
+                    LayoutControl(av, w, h);
+
+                    double leftPad = 28;
+                    double maxRight = 0;
+                    string longest = "";
+                    List<TextBlock> blocks = new List<TextBlock>();
+                    CollectTextBlocks(av, blocks);
+                    foreach (TextBlock tb in blocks)
+                    {
+                        string text = tb.Text;
+                        if (string.IsNullOrEmpty(text)) text = InlineText(tb);
+                        if (string.IsNullOrEmpty(text)) continue;
+                        double lineW = MaxLineWidth(tb, text);
+                        Point origin = tb.TranslatePoint(new Point(0, 0), av);
+                        double right = origin.X + lineW;
+                        if (right > maxRight) { maxRight = right; longest = text.Length > 40 ? text.Substring(0, 40) : text; }
+                    }
+                    CheckBox chk = FindByAutomationId<CheckBox>(av, AutomationIds.AboutLaunchUpdateCheck);
+                    if (chk != null)
+                    {
+                        Point o = chk.TranslatePoint(new Point(0, 0), av);
+                        string label = chk.Content as string ?? "";
+                        FormattedText cft = new FormattedText(label, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                            new Typeface(chk.FontFamily, chk.FontStyle, chk.FontWeight, chk.FontStretch), chk.FontSize, Brushes.Black, 1.0);
+                        double right = o.X + 18 + 10 + cft.WidthIncludingTrailingWhitespace;
+                        if (right > maxRight) { maxRight = right; longest = "checkbox:" + label; }
+                    }
+                    double rightGap = av.ActualWidth - maxRight;
+                    Assert(Math.Abs(rightGap - leftPad) <= 1.0,
+                        "About right gap equals left padding within 1 DIP (" + tag + "): left=" + leftPad.ToString("F1")
+                        + " right=" + rightGap.ToString("F1") + " width=" + av.ActualWidth.ToString("F1")
+                        + " longestRight=" + maxRight.ToString("F1") + " (" + longest + ")");
+
+                    TextBlock tagline = FindTextBlockContaining(av, "One-click Static IP Binder");
+                    if (tagline != null)
+                    {
+                        List<string> lines = LineTexts(tagline, tagline.Text);
+                        bool prodBreak = lines.Count == 2 && lines[0].TrimEnd().EndsWith("equipment") && lines[1].TrimStart().StartsWith("spread");
+                        Assert(prodBreak, "About description keeps prod line break after 'equipment' (" + tag + "): " + string.Join(" | ", lines.ToArray()));
+                    }
+                }
+            }
+        }
+
+        static void CollectTextBlocks(DependencyObject root, List<TextBlock> list)
+        {
+            if (root == null) return;
+            TextBlock tb = root as TextBlock;
+            if (tb != null) list.Add(tb);
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) CollectTextBlocks(VisualTreeHelper.GetChild(root, i), list);
+        }
+
+        static string InlineText(TextBlock tb)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (Inline inl in tb.Inlines)
+            {
+                Run r = inl as Run;
+                if (r != null) sb.Append(r.Text);
+                Span sp = inl as Span;
+                if (sp != null)
+                    foreach (Inline sub in sp.Inlines) { Run rr = sub as Run; if (rr != null) sb.Append(rr.Text); }
+            }
+            return sb.ToString();
+        }
+
+        static double MaxLineWidth(TextBlock tb, string text)
+        {
+            double max = 0;
+            foreach (string line in LineTexts(tb, text))
+            {
+                FormattedText ft = new FormattedText(line, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                    new Typeface(tb.FontFamily, tb.FontStyle, tb.FontWeight, tb.FontStretch), tb.FontSize, Brushes.Black, 1.0);
+                if (ft.WidthIncludingTrailingWhitespace > max) max = ft.WidthIncludingTrailingWhitespace;
+            }
+            return max;
+        }
+
+        static List<string> LineTexts(TextBlock tb, string text)
+        {
+            List<string> lines = new List<string>();
+            TextFormatter fmt = TextFormatter.Create(TextFormattingMode.Display);
+            double wrap = tb.ActualWidth > 0 ? tb.ActualWidth : double.PositiveInfinity;
+            SimpleSource src = new SimpleSource(text, tb);
+            int start = 0;
+            while (start < text.Length)
+            {
+                TextLine line = fmt.FormatLine(src, start, wrap, new TextParagraphPropertiesImpl(tb), null);
+                int len = line.Length;
+                if (len <= 0) { line.Dispose(); break; }
+                int take = Math.Min(len, text.Length - start);
+                lines.Add(text.Substring(start, take));
+                len = take;
+                start += len;
+                line.Dispose();
+            }
+            if (lines.Count == 0) lines.Add(text);
+            return lines;
+        }
+
+        sealed class SimpleSource : TextSource
+        {
+            readonly string text;
+            readonly TextBlock tb;
+            public SimpleSource(string t, TextBlock b) { text = t; tb = b; }
+            public override TextRun GetTextRun(int index)
+            {
+                if (index >= text.Length) return new TextEndOfParagraph(1);
+                return new TextCharacters(text, index, text.Length - index, new SimpleProps(tb));
+            }
+            public override TextSpan<CultureSpecificCharacterBufferRange> GetPrecedingText(int index)
+            {
+                return new TextSpan<CultureSpecificCharacterBufferRange>(0, new CultureSpecificCharacterBufferRange(System.Globalization.CultureInfo.CurrentUICulture, new CharacterBufferRange(string.Empty, 0, 0)));
+            }
+            public override int GetTextEffectCharacterIndexFromTextSourceCharacterIndex(int index) { return index; }
+        }
+
+        sealed class SimpleProps : TextRunProperties
+        {
+            readonly TextBlock tb;
+            public SimpleProps(TextBlock b) { tb = b; }
+            public override Typeface Typeface { get { return new Typeface(tb.FontFamily, tb.FontStyle, tb.FontWeight, tb.FontStretch); } }
+            public override double FontRenderingEmSize { get { return tb.FontSize; } }
+            public override double FontHintingEmSize { get { return tb.FontSize; } }
+            public override TextDecorationCollection TextDecorations { get { return null; } }
+            public override Brush ForegroundBrush { get { return Brushes.Black; } }
+            public override Brush BackgroundBrush { get { return null; } }
+            public override System.Globalization.CultureInfo CultureInfo { get { return System.Globalization.CultureInfo.CurrentUICulture; } }
+            public override TextEffectCollection TextEffects { get { return null; } }
+        }
+
+        sealed class TextParagraphPropertiesImpl : TextParagraphProperties
+        {
+            readonly TextBlock tb;
+            public TextParagraphPropertiesImpl(TextBlock b) { tb = b; }
+            public override FlowDirection FlowDirection { get { return FlowDirection.LeftToRight; } }
+            public override TextAlignment TextAlignment { get { return TextAlignment.Left; } }
+            public override double LineHeight { get { return double.NaN; } }
+            public override bool FirstLineInParagraph { get { return true; } }
+            public override TextRunProperties DefaultTextRunProperties { get { return new SimpleProps(tb); } }
+            public override TextWrapping TextWrapping { get { return TextWrapping.Wrap; } }
+            public override TextMarkerProperties TextMarkerProperties { get { return null; } }
+            public override double Indent { get { return 0; } }
+        }
+
+        static void TestDesignSpecAudit()
+        {
+            const string ExpectedProdTagline = "One-click Static IP Binder for easily accessing air-gapped equipment spread across multiple IP ranges";
+            const string ExpectedMainSubtitle = "Static IP Binder for easily accessing air-gapped equipment spread across multiple IP ranges";
+
+            ResourceDictionary styles = ThemeManager.LoadEmbeddedDictionary(ThemeManager.StylesResourceName);
+            string[] requiredTokens = new string[]
+            {
+                "AboutTitleFontSize", "AboutVersionFontSize", "AboutBodyFontSize",
+                "AboutPrivacyFontSize", "AboutIconSize",
+                "MainTitleFontSize", "MainSubtitleFontSize",
+                "ActionButtonHeight", "ActionButtonFontSize",
+                "DialogButtonFontSize", "DialogButtonHeight", "DialogButtonMinWidth"
+            };
+            foreach (string tok in requiredTokens)
+                Assert(styles != null && styles.Contains(tok), "DesignSpec token present in Styles.xaml: " + tok);
+
+            Assert(AboutWindow.DefaultWidth >= 496 && AboutWindow.DefaultWidth <= 516,
+                "DesignSpec AboutWindow.DefaultWidth matches prod (~500 client DIP): got " + AboutWindow.DefaultWidth);
+
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                string tname = theme.ToString();
+                AboutViewModel avm = new AboutViewModel(new FakeSettingsAppService(false));
+                AboutView av = new AboutView(avm);
+                ThemeManager.ApplyTheme(av.Resources, theme);
+                LayoutControl(av, AboutWindow.DefaultWidth, AboutWindow.DefaultHeight);
+
+                TextBlock appName = FindByAutomationId<TextBlock>(av, AutomationIds.AboutAppName);
+                Assert(appName != null && appName.FontSize >= 22.0,
+                    "DesignSpec About AppName FontSize >= 22 (" + tname + "): got " + (appName != null ? appName.FontSize.ToString() : "null"));
+
+                TextBlock verTb = FindByAutomationId<TextBlock>(av, AutomationIds.AboutVersion);
+                Assert(verTb != null && verTb.FontSize >= 14.0,
+                    "DesignSpec About Version FontSize >= 14 (" + tname + "): got " + (verTb != null ? verTb.FontSize.ToString() : "null"));
+
+                string allAboutText = CollectAllText(av);
+                Assert(allAboutText.Replace("\r", " ").Replace("\n", " ").Contains(ExpectedProdTagline),
+                    "DesignSpec About has exact prod description copy (" + tname + ")");
+
+                TextBlock taglineTb = FindTextBlockContaining(av, "One-click Static IP Binder");
+                Assert(taglineTb != null && taglineTb.FontSize >= 14.0,
+                    "DesignSpec About description FontSize >= 14 (" + tname + "): got " + (taglineTb != null ? taglineTb.FontSize.ToString() : "null"));
+
+                CheckBox launchChk = FindByAutomationId<CheckBox>(av, AutomationIds.AboutLaunchUpdateCheck);
+                Assert(launchChk != null && launchChk.FontSize >= 14.0,
+                    "DesignSpec About launch checkbox FontSize >= 14 (" + tname + "): got " + (launchChk != null ? launchChk.FontSize.ToString() : "null"));
+
+                TextBlock privacyTb = FindByAutomationId<TextBlock>(av, AutomationIds.AboutPrivacyNote);
+                bool privacyUnboxed = privacyTb != null && !IsInsideCardBorder(privacyTb, (DependencyObject)av.Content);
+                Assert(privacyTb != null && privacyTb.FontSize >= 12.0 && privacyUnboxed,
+                    "DesignSpec About privacy note is unboxed plain text >= 12 DIP (" + tname + "): font=" + (privacyTb != null ? privacyTb.FontSize.ToString() : "null") + " unboxed=" + privacyUnboxed);
+
+                double iconSize = FindAboutIconSize(av);
+                Assert(iconSize >= 64.0,
+                    "DesignSpec About icon tile size >= 64 DIP (" + tname + "): got " + iconSize);
+
+                Button checkBtn = FindByAutomationId<Button>(av, AutomationIds.AboutCheckUpdatesButton);
+                Button closeBtn = FindByAutomationId<Button>(av, AutomationIds.AboutCloseButton);
+                Assert(checkBtn != null && Math.Abs(checkBtn.FontSize - 13.5) < 0.1 && checkBtn.ActualHeight >= 32.0 && checkBtn.MinWidth >= 96.0,
+                    "DesignSpec About Check button shared secondary 13.5 DIP font, >=32 H, >=96 MinW (" + tname + "): font=" + (checkBtn != null ? checkBtn.FontSize.ToString() : "null") + " h=" + (checkBtn != null ? checkBtn.ActualHeight.ToString() : "null") + " minW=" + (checkBtn != null ? checkBtn.MinWidth.ToString() : "null"));
+                Assert(closeBtn != null && Math.Abs(closeBtn.FontSize - 13.5) < 0.1 && closeBtn.ActualHeight >= 32.0 && closeBtn.MinWidth >= 96.0 && closeBtn.FontWeight == FontWeights.Normal,
+                    "DesignSpec About Close button shared secondary 13.5 DIP, >=32 H, >=96 MinW (" + tname + "): font=" + (closeBtn != null ? closeBtn.FontSize.ToString() : "null") + " h=" + (closeBtn != null ? closeBtn.ActualHeight.ToString() : "null") + " minW=" + (closeBtn != null ? closeBtn.MinWidth.ToString() : "null"));
+            }
+
+            int[] dpis = new int[] { 100, 150, 175 };
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                foreach (int dpi in dpis)
+                {
+                    string tag = theme + "@" + dpi + "%";
+                    MainWindowViewModel mvm = new MainWindowViewModel(new FakeNetworkService(true));
+                    mvm.Initialize();
+                    MainWindowView mv = new MainWindowView(mvm);
+                    ThemeManager.ApplyTheme(mv.Resources, theme);
+                    LayoutControl(mv, 1120, 740);
+
+                    if (dpi == 100)
+                    {
+                        TextBlock titleTb = FindByAutomationId<TextBlock>(mv, "Main.AppTitle");
+                        Assert(titleTb != null && titleTb.FontSize >= 21.0 && titleTb.FontWeight == FontWeights.Bold,
+                            "DesignSpec Main app title >= 21 DIP Bold (" + tag + "): got " + (titleTb != null ? (titleTb.FontSize + " " + titleTb.FontWeight) : "null"));
+
+                        TextBlock subTb = FindByAutomationId<TextBlock>(mv, "Main.AppSubtitle");
+                        Assert(subTb != null && subTb.Text == ExpectedMainSubtitle && subTb.FontStyle == FontStyles.Italic && subTb.FontSize >= 12.0,
+                            "DesignSpec Main app subtitle exact italic >= 12 DIP (" + tag + "): got " + (subTb != null ? (subTb.FontSize + " " + subTb.FontStyle) : "null"));
+
+                        Button applyBtn = FindByAutomationId<Button>(mv, AutomationIds.MainApplyButton);
+                        Button returnBtn = FindByAutomationId<Button>(mv, AutomationIds.MainReturnToDhcpButton);
+                        Assert(applyBtn != null && applyBtn.ActualHeight >= 56.0 && applyBtn.FontSize >= 16.0 && applyBtn.FontWeight == FontWeights.Bold,
+                            "DesignSpec Main Apply button >=56 H, >=16 Bold (" + tag + "): h=" + (applyBtn != null ? applyBtn.ActualHeight.ToString() : "null") + " font=" + (applyBtn != null ? (applyBtn.FontSize + " " + applyBtn.FontWeight) : "null"));
+                        Assert(returnBtn != null && returnBtn.ActualHeight >= 56.0 && returnBtn.FontSize >= 16.0 && returnBtn.FontWeight == FontWeights.Bold,
+                            "DesignSpec Main Return button >=56 H, >=16 Bold (" + tag + "): h=" + (returnBtn != null ? returnBtn.ActualHeight.ToString() : "null") + " font=" + (returnBtn != null ? (returnBtn.FontSize + " " + returnBtn.FontWeight) : "null"));
+                    }
+
+                    Border b1 = FindStepBadge(mv, "1");
+                    Border b2 = FindStepBadge(mv, "2");
+                    Border b3 = FindStepBadge(mv, "3");
+                    if (b1 == null || b2 == null || b3 == null)
+                    {
+                        Assert(false, "DesignSpec Step 1/2/3 badges all found (" + tag + ")");
+                    }
+                    else
+                    {
+                        Point p1 = b1.TranslatePoint(new Point(b1.ActualWidth / 2.0, 0), mv);
+                        Point p2 = b2.TranslatePoint(new Point(b2.ActualWidth / 2.0, 0), mv);
+                        Point p3 = b3.TranslatePoint(new Point(b3.ActualWidth / 2.0, 0), mv);
+                        double dx12 = Math.Abs(p1.X - p2.X);
+                        double dx23 = Math.Abs(p2.X - p3.X);
+                        bool sameSize = Math.Abs(b1.ActualWidth - b2.ActualWidth) < 0.5 && Math.Abs(b2.ActualWidth - b3.ActualWidth) < 0.5
+                            && Math.Abs(b1.ActualHeight - b2.ActualHeight) < 0.5 && Math.Abs(b2.ActualHeight - b3.ActualHeight) < 0.5;
+                        Assert(dx12 <= 0.5 && dx23 <= 0.5 && sameSize,
+                            "DesignSpec Step 1/2/3 badges aligned within 0.5 DIP & same size (" + tag + "): X=(" + p1.X.ToString("F1") + "," + p2.X.ToString("F1") + "," + p3.X.ToString("F1") + ") size=(" + b1.ActualWidth.ToString("F0") + "," + b2.ActualWidth.ToString("F0") + "," + b3.ActualWidth.ToString("F0") + ")");
+                    }
+                }
+            }
+        }
+
+        static TextBlock FindTextBlockContaining(DependencyObject root, string snippet)
+        {
+            if (root == null) return null;
+            TextBlock tb = root as TextBlock;
+            if (tb != null && !string.IsNullOrEmpty(tb.Text) && tb.Text.Contains(snippet)) return tb;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                TextBlock f = FindTextBlockContaining(VisualTreeHelper.GetChild(root, i), snippet);
+                if (f != null) return f;
+            }
+            return null;
+        }
+
+        static bool IsInsideCardBorder(DependencyObject node, DependencyObject stopAt)
+        {
+            DependencyObject cur = VisualTreeHelper.GetParent(node);
+            while (cur != null && cur != stopAt)
+            {
+                Border b = cur as Border;
+                if (b != null)
+                {
+                    bool hasBorder = b.BorderThickness.Left > 0 || b.BorderThickness.Top > 0 || b.BorderThickness.Right > 0 || b.BorderThickness.Bottom > 0;
+                    bool hasBg = b.Background != null && b.Background != Brushes.Transparent;
+                    if (hasBorder || hasBg) return true;
+                }
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+            return false;
+        }
+
+        static double FindAboutIconSize(DependencyObject root)
+        {
+            if (root == null) return 0;
+            Image img = root as Image;
+            if (img != null && img.Width >= 32) return img.Width;
+            Border b = root as Border;
+            if (b != null && b.Width >= 32 && Math.Abs(b.Width - b.Height) < 0.5 && b.CornerRadius.TopLeft >= 8) return b.Width;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                double s = FindAboutIconSize(VisualTreeHelper.GetChild(root, i));
+                if (s > 0) return s;
+            }
+            return 0;
+        }
+
+        static Border FindStepBadge(DependencyObject root, string num)
+        {
+            if (root == null) return null;
+            Border b = root as Border;
+            if (b != null && b.Child is TextBlock && ((TextBlock)b.Child).Text == num && b.CornerRadius.TopLeft >= 10)
+                return b;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                Border f = FindStepBadge(VisualTreeHelper.GetChild(root, i), num);
+                if (f != null) return f;
+            }
+            return null;
+        }
+
         static void TestVisualTreeLayoutAudit()
         {
             int[] scales = new int[] { 100, 150, 175, 225 };
@@ -608,8 +2062,14 @@ namespace IPbindTest
                     AuditScreen("Help-CIDR(" + tag + ")", new HelpView(new HelpViewModel(HelpTopicRegistry.CidrTopicId)), 980, 644, theme, allowedScrolls);
 
                     // Popups
-                    AuditScreen("Popup-DhcpReminder(" + tag + ")", new DhcpReminderView(), 600, 474, theme, allowedScrolls);
-                    AuditScreen("Popup-Notice(" + tag + ")", new NoticeDialogView("Adapter not connected", "The remembered adapter 'Onboard Ethernet' is not connected.", true), 480, 214, theme, allowedScrolls);
+                    AuditScreen("Popup-DhcpReminder(" + tag + ")", new DhcpReminderView(), 640, 760, theme, allowedScrolls);
+                    foreach (bool noticeCheck in new bool[] { true, false })
+                    {
+                        NoticeDialogView noticeAudit = new NoticeDialogView("Adapter not connected", "The remembered adapter 'Onboard Ethernet' is not connected.", noticeCheck);
+                        ThemeManager.ApplyTheme(noticeAudit.Resources, theme);
+                        noticeAudit.Measure(new Size(520, double.PositiveInfinity));
+                        AuditScreen("Popup-Notice(" + tag + (noticeCheck ? "" : ", no checkbox") + ")", noticeAudit, 520, Math.Ceiling(noticeAudit.DesiredSize.Height), theme, allowedScrolls);
+                    }
                     AuditScreen("Popup-Privacy(" + tag + ")", new PrivacyConsentView(new FakeSettingsAppService(false).GetFullPrivacyDocument()), 540, 384, theme, allowedScrolls);
                 }
             }
@@ -743,6 +2203,7 @@ namespace IPbindTest
             RenderMain(outDir, "main-dark-175.png", AppTheme.Dark, 175);
             RenderMain(outDir, "main-dark-225.png", AppTheme.Dark, 225);
             RenderMain(outDir, "main-light-100.png", AppTheme.Light, 100);
+            RenderMain(outDir, "main-light-175.png", AppTheme.Light, 175);
 
             // 2. Settings window (General, Gateway, Storage)
             RenderSettings(outDir, "settings-general-dark-100.png", SettingsTab.General, AppTheme.Dark, 100);
@@ -757,16 +2218,25 @@ namespace IPbindTest
             RenderAbout(outDir, "about-dark-175.png", AppTheme.Dark, 175);
             RenderAbout(outDir, "about-dark-225.png", AppTheme.Dark, 225);
             RenderAbout(outDir, "about-light-100.png", AppTheme.Light, 100);
+            RenderAbout(outDir, "about-light-175.png", AppTheme.Light, 175);
 
             // 4. Help window (CIDR topic)
             RenderHelp(outDir, "help-cidr-dark-100.png", AppTheme.Dark, 100);
             RenderHelp(outDir, "help-cidr-dark-175.png", AppTheme.Dark, 175);
             RenderHelp(outDir, "help-cidr-dark-225.png", AppTheme.Dark, 225);
             RenderHelp(outDir, "help-cidr-light-100.png", AppTheme.Light, 100);
+            RenderHelpTopic(outDir, "help-what-dark-100.png", HelpTopicRegistry.WhatTopicId, AppTheme.Dark, 100);
+            RenderHelpTopic(outDir, "help-what-dark-150.png", HelpTopicRegistry.WhatTopicId, AppTheme.Dark, 150);
+            RenderHelpTopic(outDir, "help-what-dark-175.png", HelpTopicRegistry.WhatTopicId, AppTheme.Dark, 175);
+            RenderHelpTopic(outDir, "help-what-light-100.png", HelpTopicRegistry.WhatTopicId, AppTheme.Light, 100);
+            RenderHelpTopic(outDir, "help-what-light-150.png", HelpTopicRegistry.WhatTopicId, AppTheme.Light, 150);
+            RenderHelpTopic(outDir, "help-what-light-175.png", HelpTopicRegistry.WhatTopicId, AppTheme.Light, 175);
+            RenderFramed(outDir, "help-what-full-dark-100.png", "Help - " + BuildInfo.AppName, new HelpView(new HelpViewModel(HelpTopicRegistry.WhatTopicId)), 980, 1280, AppTheme.Dark, 100, true);
+            RenderFramed(outDir, "help-what-full-light-100.png", "Help - " + BuildInfo.AppName, new HelpView(new HelpViewModel(HelpTopicRegistry.WhatTopicId)), 980, 1280, AppTheme.Light, 100, true);
 
             // 5. Popups (DHCP reminder)
-            RenderFramed(outDir, "popup-dhcp-reminder-dark-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 600, 510, AppTheme.Dark, 100, false);
-            RenderFramed(outDir, "popup-dhcp-reminder-light-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 600, 510, AppTheme.Light, 100, false);
+            RenderFramed(outDir, "popup-dhcp-reminder-dark-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Dark, 100, false);
+            RenderFramed(outDir, "popup-dhcp-reminder-light-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Light, 100, false);
         }
 
         static void RenderMain(string outDir, string name, AppTheme theme, int dpi)
@@ -780,7 +2250,7 @@ namespace IPbindTest
             vm.SaveListCommand.Execute(null);
             vm.AppendLog("Gateway support on (remembered).", "INFO");
             vm.AppendLog("Gateway: 192.168.1.1. DNS servers will be set on Apply.", "INFO");
-            RenderFramed(outDir, name, vm.WindowTitle, new MainWindowView(vm), 1120, 720, theme, dpi, true);
+            RenderFramed(outDir, name, vm.WindowTitle, new MainWindowView(vm), 1120, 782, theme, dpi, true);
         }
 
         static void RenderSettings(string outDir, string name, SettingsTab tab, AppTheme theme, int dpi)
@@ -793,6 +2263,12 @@ namespace IPbindTest
         {
             AboutViewModel vm = new AboutViewModel(new FakeSettingsAppService(false));
             RenderFramed(outDir, name, "About " + BuildInfo.AppName, new AboutView(vm), AboutWindow.DefaultWidth, AboutWindow.DefaultHeight, theme, dpi, false);
+        }
+
+        static void RenderHelpTopic(string outDir, string name, string topicId, AppTheme theme, int dpi)
+        {
+            HelpViewModel vm = new HelpViewModel(topicId);
+            RenderFramed(outDir, name, "Help - " + BuildInfo.AppName, new HelpView(vm), 980, 680, theme, dpi, true);
         }
 
         static void RenderHelp(string outDir, string name, AppTheme theme, int dpi)

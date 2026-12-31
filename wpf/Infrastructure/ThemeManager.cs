@@ -57,7 +57,11 @@ namespace IPbind.Wpf.Infrastructure
             {
                 if (s == null)
                     throw new InvalidOperationException("Missing embedded XAML resource: " + resourceName);
-                return (ResourceDictionary)XamlReader.Load(s);
+                ResourceDictionary loaded = (ResourceDictionary)XamlReader.Load(s);
+                // CornerRadius has no standalone XAML element; store the prod checkbox radius here.
+                if (resourceName == StylesResourceName)
+                    loaded["CheckBoxCornerRadius"] = new CornerRadius(3);
+                return loaded;
             }
         }
 

@@ -7,21 +7,37 @@ using System.Text;
 namespace IPbind.Wpf.Services
 {
     /// <summary>
-    /// Minimal offline PDF 1.4 writer with standard Type1 fonts (Helvetica, Helvetica-Bold, Courier),
-    /// wrapped paragraphs, ruled tables, and automatic pagination. Zero third-party dependencies.
+    /// Minimal offline PDF 1.4 writer with standard Type1 fonts (Helvetica, Helvetica-Bold),
+    /// wrapped paragraphs, ruled tables with wrapped cells, and side-by-side tables.
+    /// Zero third-party dependencies. Vector text only.
     /// </summary>
     public sealed class SimplePdfWriter
     {
         const double PageWidth = 612.0;   // US Letter 8.5 in
         const double PageHeight = 792.0;  // US Letter 11 in
-        const double MarginLeft = 48.0;
-        const double MarginRight = 48.0;
-        const double MarginTop = 48.0;
-        const double MarginBottom = 52.0;
+        const double MarginLeft = 27.0;
+        const double MarginRight = 27.0;
+        const double MarginTop = 40.5;    // Baseline: the 18 pt title extends 13.5 pt above it, leaving a 27 pt visual top gap.
+        const double MarginBottom = 32.0;
+        const double ContentWidth = PageWidth - MarginLeft - MarginRight;
+        const double CellPad = 5.0;
+        const double TableSize = 9.0;
+        const double TableLine = 10.2;
+
+        // Accent #195AA0 and near-black body text.
+        const string AccentRg = "0.098 0.353 0.627";
+        const string BodyRg = "0.102 0.102 0.102";
+        const string RuleG = "0.80 G";
 
         readonly List<StringBuilder> pages = new List<StringBuilder>();
         StringBuilder current;
         double y;
+        readonly List<double[]> inkBounds = new List<double[]>();
+
+        /// <summary>Centers a single page's content vertically; the footer remains at the bottom.</summary>
+        public bool CenterContentVertically { get; set; }
+
+        public int PageCount { get { return pages.Count; } }
 
         public SimplePdfWriter()
         {
@@ -32,6 +48,7 @@ namespace IPbind.Wpf.Services
         {
             current = new StringBuilder();
             pages.Add(current);
+            inkBounds.Add(new double[] { double.MaxValue, double.MinValue });
             y = PageHeight - MarginTop;
         }
 
@@ -43,93 +60,225 @@ namespace IPbind.Wpf.Services
         public void AddTitle(string text, string subtitle = null)
         {
             EnsureSpace(42);
-            DrawText("F2", 18, MarginLeft, y, text);
-            y -= 20;
+            DrawText("F2", 18, MarginLeft, y, text, AccentRg);
+            y -= 19;
             if (!string.IsNullOrEmpty(subtitle))
             {
-                DrawText("F1", 10, MarginLeft, y, subtitle);
-                y -= 16;
+                DrawText("F1", 10, MarginLeft, y, subtitle, BodyRg);
+                y -= 13;
             }
-            DrawLine(MarginLeft, y + 6, PageWidth - MarginRight, y + 6, 0.8);
-            y -= 10;
+            // Thin accent rule under the header.
+            TrackInk(y + 4 - 0.6, y + 4 + 0.6);
+            current.AppendFormat(CultureInfo.InvariantCulture,
+                "{0} RG 1.2 w {1:F1} {2:F1} m {3:F1} {2:F1} l S 0 G\n", AccentRg, MarginLeft, y + 4, PageWidth - MarginRight);
+            y -= 8;
         }
 
         public void AddHeading(string text)
         {
-            EnsureSpace(28);
-            y -= 6;
-            DrawText("F2", 12, MarginLeft, y, text);
-            y -= 16;
+            // Keep a heading with at least the start of the content under it.
+            EnsureSpace(232);
+            y -= 5;
+            DrawText("F2", 11.5, MarginLeft, y, text, AccentRg);
+            y -= 14;
         }
 
         public void AddParagraph(string text)
         {
             if (string.IsNullOrEmpty(text)) return;
-            List<string> lines = WrapText(text, 88);
+            List<string> lines = WrapToWidth(text, "F1", 10, ContentWidth);
             foreach (string line in lines)
             {
-                EnsureSpace(14);
-                DrawText("F1", 10, MarginLeft, y, line);
-                y -= 13.5;
+                EnsureSpace(13);
+                DrawText("F1", 10, MarginLeft, y, line, BodyRg);
+                y -= 12.2;
             }
-            y -= 4;
+            y -= 2;
         }
 
-        public void AddTable(string[] headers, IList<string[]> rows, double[] colWidths, bool monoBody = true)
+        /// <summary>Draws a table across the full content width. Numeric columns can be right aligned.</summary>
+        public void AddTable(string[] headers, IList<string[]> rows, double[] colWidths, int[] align)
         {
-            if (headers == null || rows == null || colWidths == null) return;
-            DrawTableHeader(headers, colWidths);
-            string bodyFont = monoBody ? "F3" : "F1";
-            double bodySize = monoBody ? 8.5 : 9.0;
-            double rowHeight = 13.0;
+            AddTable(headers, rows, colWidths, align, -1);
+        }
 
+        /// <summary>
+        /// Draws a table with one optional address-range column. That column draws
+        /// start address, dash and end address as three aligned sub-columns under one header.
+        /// </summary>
+        public void AddTable(string[] headers, IList<string[]> rows, double[] colWidths, int[] align, int rangeColumn)
+        {
+            double total = Sum(colWidths);
+            if (Math.Abs(total - ContentWidth) > 0.5)
+                throw new ArgumentException("Table columns must span the content width.");
+            if (rangeColumn < -1 || rangeColumn >= colWidths.Length)
+                throw new ArgumentOutOfRangeException("rangeColumn");
+            activeRangeColumn = rangeColumn;
+            try
+            {
+                if (rangeColumn >= 0)
+                {
+                    double startWidth = 0, endWidth = 0;
+                    foreach (string[] row in rows)
+                    {
+                        string[] parts = SplitRange(rangeColumn < row.Length ? row[rangeColumn] : "");
+                        startWidth = Math.Max(startWidth, TextWidth(parts[0], "F1", TableSize));
+                        endWidth = Math.Max(endWidth, TextWidth(parts[1], "F1", TableSize));
+                    }
+                    const double rangeGap = 6.0;
+                    double dashWidth = TextWidth("-", "F1", TableSize);
+                    rangeDashOffset = startWidth + rangeGap;
+                    rangeEndOffset = rangeDashOffset + dashWidth + rangeGap;
+                    double needed = rangeEndOffset + endWidth + 2 * CellPad;
+                    if (needed > colWidths[rangeColumn] + 0.01)
+                        throw new ArgumentException("Address range column is too narrow.");
+                }
+                DrawTable(MarginLeft, headers, rows, colWidths, align);
+            }
+            finally
+            {
+                activeRangeColumn = -1;
+            }
+            y -= 6;
+        }
+
+        /// <summary>Draws two tables side by side, starting at the same height.</summary>
+        public void AddTablePair(string[] headers, IList<string[]> leftRows, IList<string[]> rightRows, double[] colWidths, int[] align, double gap)
+        {
+            double half = Sum(colWidths);
+            if (Math.Abs(half * 2 + gap - ContentWidth) > 0.5)
+                throw new ArgumentException("Side-by-side tables must span the content width.");
+            int rows = Math.Max(leftRows.Count, rightRows.Count);
+            double pairHeight = 15.5 + rows * (TableLine + 1.6);
+            EnsureSpace(pairHeight);
+            double startY = y;
+            DrawTable(MarginLeft, headers, leftRows, colWidths, align);
+            double leftEnd = y;
+            y = startY;
+            DrawTable(MarginLeft + half + gap, headers, rightRows, colWidths, align);
+            y = Math.Min(leftEnd, y) - 6;
+        }
+
+        int activeRangeColumn = -1;
+        double rangeDashOffset;
+        double rangeEndOffset;
+
+        static string[] SplitRange(string value)
+        {
+            string[] parts = (value ?? "").Split(new string[] { " - " }, StringSplitOptions.None);
+            if (parts.Length != 2)
+                throw new ArgumentException("Address range must contain a start and an end address.");
+            return parts;
+        }
+
+        void DrawTable(double left, string[] headers, IList<string[]> rows, double[] colWidths, int[] align)
+        {
+            DrawTableHeader(left, headers, colWidths, align);
             foreach (string[] row in rows)
             {
+                List<string>[] cellLines = new List<string>[colWidths.Length];
+                int maxLines = 1;
+                for (int c = 0; c < colWidths.Length; c++)
+                {
+                    string text = c < row.Length ? (row[c] ?? "") : "";
+                    cellLines[c] = c == activeRangeColumn
+                        ? new List<string> { text }
+                        : WrapToWidth(text, "F1", TableSize, colWidths[c] - 2 * CellPad);
+                    if (cellLines[c].Count > maxLines) maxLines = cellLines[c].Count;
+                }
+                double rowHeight = maxLines * TableLine + 1.6;
                 if (y - rowHeight < MarginBottom)
                 {
                     NewPage();
-                    DrawTableHeader(headers, colWidths);
+                    DrawTableHeader(left, headers, colWidths, align);
                 }
-                double x = MarginLeft;
-                for (int c = 0; c < colWidths.Length && c < row.Length; c++)
+                double x = left;
+                for (int c = 0; c < colWidths.Length; c++)
                 {
-                    DrawText(bodyFont, bodySize, x + 3, y, row[c] ?? "");
+                    for (int li = 0; li < cellLines[c].Count; li++)
+                    {
+                        string line = cellLines[c][li];
+                        if (c == activeRangeColumn)
+                        {
+                            string[] parts = SplitRange(line);
+                            double start = x + CellPad;
+                            DrawText("F1", TableSize, start, y, parts[0], BodyRg);
+                            // The middle sub-column has equal spacing on both sides of one dash.
+                            DrawText("F1", TableSize, start + rangeDashOffset, y, "-", BodyRg);
+                            DrawText("F1", TableSize, start + rangeEndOffset, y, parts[1], BodyRg);
+                            continue;
+                        }
+                        double tx = x + CellPad;
+                        if (align != null && c < align.Length && align[c] == 1)
+                            tx = x + colWidths[c] - CellPad - TextWidth(line, "F1", TableSize);
+                        else if (align != null && c < align.Length && align[c] == 2)
+                            tx = x + (colWidths[c] - TextWidth(line, "F1", TableSize)) / 2.0;
+                        DrawText("F1", TableSize, tx, y - li * TableLine, line, BodyRg);
+                    }
                     x += colWidths[c];
                 }
-                DrawLine(MarginLeft, y - 3.5, MarginLeft + Sum(colWidths), y - 3.5, 0.25);
+                double ruleY = y - (maxLines - 1) * TableLine - 3;
+                DrawRule(left, ruleY, left + Sum(colWidths));
                 y -= rowHeight;
             }
-            y -= 8;
         }
 
-        void DrawTableHeader(string[] headers, double[] colWidths)
+        void DrawTableHeader(double left, string[] headers, double[] colWidths, int[] align)
         {
-            EnsureSpace(24);
+            EnsureSpace(34);
             double totalW = Sum(colWidths);
+            TrackInk(y - 4.5, y + 11.5);
             current.AppendFormat(CultureInfo.InvariantCulture,
-                "0.93 g {0:F1} {1:F1} {2:F1} 15 re f 0 g\n", MarginLeft, y - 4, totalW);
-            double x = MarginLeft;
+                "{0} rg {1:F1} {2:F1} {3:F1} 16 re f 0 g\n", AccentRg, left, y - 4.5, totalW);
+            double x = left;
             for (int c = 0; c < colWidths.Length && c < headers.Length; c++)
             {
-                DrawText("F2", 9, x + 3, y, headers[c] ?? "");
+                string h = headers[c] ?? "";
+                double tx = x + CellPad;
+                if (align != null && c < align.Length && align[c] == 1)
+                    tx = x + colWidths[c] - CellPad - TextWidth(h, "F2", TableSize);
+                else if (align != null && c < align.Length && align[c] == 2)
+                    tx = x + (colWidths[c] - TextWidth(h, "F2", TableSize)) / 2.0;
+                DrawText("F2", TableSize, tx, y, h, "1 1 1");
                 x += colWidths[c];
             }
-            DrawLine(MarginLeft, y - 4, MarginLeft + totalW, y - 4, 0.7);
-            y -= 16;
+            y -= 15.5;
         }
 
-        void DrawText(string fontKey, double size, double x, double yPos, string text)
+        void TrackInk(double bottom, double top)
         {
-            current.AppendFormat(CultureInfo.InvariantCulture,
-                "BT /{0} {1:F1} Tf {2:F1} {3:F1} Td ({4}) Tj ET\n",
-                fontKey, size, x, yPos, EscapePdfText(text ?? ""));
+            double[] b = inkBounds[inkBounds.Count - 1];
+            b[0] = Math.Min(b[0], bottom);
+            b[1] = Math.Max(b[1], top);
         }
 
-        void DrawLine(double x1, double y1, double x2, double y2, double width)
+        void DrawText(string fontKey, double size, double x, double yPos, string text, string rgb)
         {
+            double ascent = 0, descent = 0;
+            foreach (char ch in text ?? "")
+            {
+                double a = 0.72;
+                if (ch == ' ') continue;
+                if (ch >= 'a' && ch <= 'z')
+                    a = "bdfhiklt".IndexOf(ch) >= 0 ? 0.75 : 0.54;
+                else if (ch == '-' || ch == '.' || ch == ',') a = 0.35;
+                else a = 0.75;
+                double d = "gjpqy,;()[]{}|/".IndexOf(ch) >= 0 ? 0.21 : 0;
+                ascent = Math.Max(ascent, a);
+                descent = Math.Max(descent, d);
+            }
+            if (!string.IsNullOrEmpty(text))
+                TrackInk(yPos - descent * size, yPos + ascent * size);
             current.AppendFormat(CultureInfo.InvariantCulture,
-                "0.75 G {0:F2} w {1:F1} {2:F1} m {3:F1} {4:F1} l S 0 G\n",
-                width, x1, y1, x2, y2);
+                "{0} rg BT /{1} {2:F1} Tf {3:F1} {4:F1} Td ({5}) Tj ET 0 g\n",
+                rgb, fontKey, size, x, yPos, EscapePdfText(text ?? ""));
+        }
+
+        void DrawRule(double x1, double y1, double x2)
+        {
+            TrackInk(y1 - 0.2, y1 + 0.2);
+            current.AppendFormat(CultureInfo.InvariantCulture,
+                "{0} 0.4 w {1:F1} {2:F1} m {3:F1} {2:F1} l S 0 G\n", RuleG, x1, y1, x2);
         }
 
         public byte[] BuildBytes()
@@ -147,16 +296,25 @@ namespace IPbind.Wpf.Services
             objects.Add("<< /Type /Pages /Kids [" + kids + "] /Count " + totalPages + " >>");
             objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
             objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
-            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>");
+            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
 
             for (int i = 0; i < totalPages; i++)
             {
                 int pageObj = 6 + i * 2;
                 int contentObj = pageObj + 1;
                 string footer = string.Format(CultureInfo.InvariantCulture,
-                    "BT /F1 8 Tf {0:F1} 26 Td (IPbind v{1} - Page {2} of {3}) Tj ET\n",
-                    MarginLeft, BuildInfo.DisplayVersion, i + 1, totalPages);
-                string stream = pages[i].ToString() + footer;
+                    "{0} rg BT /F1 8.5 Tf {1:F1} 14 Td (IPbind v{2} - Page {3} of {4}) Tj ET 0 g\n",
+                    BodyRg, MarginLeft, BuildInfo.DisplayVersion, i + 1, totalPages);
+                string content = pages[i].ToString();
+                if (CenterContentVertically && totalPages == 1 && inkBounds[i][0] <= inkBounds[i][1])
+                {
+                    double bottom = inkBounds[i][0];
+                    double top = inkBounds[i][1];
+                    double shift = ((PageHeight - top) - bottom) / 2.0; // PDF y increases upward.
+                    content = string.Format(CultureInfo.InvariantCulture,
+                        "q 1 0 0 1 0 {0:F2} cm\n", shift) + content + "Q\n";
+                }
+                string stream = content + footer;
                 byte[] streamBytes = Encoding.ASCII.GetBytes(stream);
 
                 objects.Add(string.Format(CultureInfo.InvariantCulture,
@@ -202,25 +360,58 @@ namespace IPbind.Wpf.Services
             return t;
         }
 
-        static List<string> WrapText(string text, int maxChars)
+        // Adobe Helvetica / Helvetica-Bold widths for ASCII 32..126, in 1/1000 em.
+        static readonly int[] Helv = {
+            278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,
+            556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,
+            1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,
+            667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,
+            333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,
+            556,556,333,500,278,556,500,722,500,500,500,334,260,334,584 };
+        static readonly int[] HelvBold = {
+            278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,
+            556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,
+            975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,
+            667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,
+            333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,
+            611,611,389,556,333,611,556,778,556,556,500,389,280,389,584 };
+
+        public static double TextWidth(string text, string fontKey, double size)
+        {
+            int[] w = fontKey == "F2" ? HelvBold : Helv;
+            // Measure the glyphs that are actually drawn. EscapePdfText adds a
+            // backslash before parentheses, and those backslashes are not glyphs.
+            string s = text ?? "";
+            double total = 0;
+            foreach (char ch in s)
+            {
+                int i = ch - 32;
+                total += (i >= 0 && i < w.Length) ? w[i] : 556;
+            }
+            return total * size / 1000.0;
+        }
+
+        static List<string> WrapToWidth(string text, string fontKey, double size, double maxWidth)
         {
             List<string> lines = new List<string>();
-            foreach (string para in text.Replace("\r", "").Split('\n'))
+            string[] words = (text ?? "").Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            StringBuilder cur = new StringBuilder();
+            foreach (string w in words)
             {
-                string[] words = para.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                StringBuilder cur = new StringBuilder();
-                foreach (string w in words)
+                string candidate = cur.Length == 0 ? w : cur + " " + w;
+                if (cur.Length > 0 && TextWidth(candidate, fontKey, size) > maxWidth)
                 {
-                    if (cur.Length > 0 && cur.Length + 1 + w.Length > maxChars)
-                    {
-                        lines.Add(cur.ToString());
-                        cur.Length = 0;
-                    }
-                    if (cur.Length > 0) cur.Append(' ');
+                    lines.Add(cur.ToString());
+                    cur.Length = 0;
                     cur.Append(w);
                 }
-                lines.Add(cur.ToString());
+                else
+                {
+                    cur.Length = 0;
+                    cur.Append(candidate);
+                }
             }
+            lines.Add(cur.ToString());
             return lines;
         }
 

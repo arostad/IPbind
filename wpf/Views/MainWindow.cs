@@ -15,6 +15,7 @@ namespace IPbind.Wpf.Views
     public sealed class MainWindow : Window
     {
         readonly MainWindowViewModel vm;
+        public const double DefaultHeightForTest = 782;
         readonly ISettingsAppService settingsSvc;
         readonly IUpdateService updateSvc;
         readonly AppTheme theme;
@@ -37,7 +38,7 @@ namespace IPbind.Wpf.Views
 
             Title = viewModel.WindowTitle;
             Width = 1120;
-            Height = 720;
+            Height = 782;
             MinWidth = 860;
             MinHeight = 580;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -53,6 +54,7 @@ namespace IPbind.Wpf.Views
             vm.GatewaySettingsRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenSettings(SettingsTab.Gateway); }), System.Windows.Threading.DispatcherPriority.Background); };
             vm.AboutRequested += delegate { Dispatcher.BeginInvoke(new Action(OpenAbout), System.Windows.Threading.DispatcherPriority.Background); };
             vm.CidrHelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.CidrTopicId); }), System.Windows.Threading.DispatcherPriority.Background); };
+            vm.HelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.WhatTopicId); }), System.Windows.Threading.DispatcherPriority.Background); };
 
             Content = new MainWindowView(viewModel);
             SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };

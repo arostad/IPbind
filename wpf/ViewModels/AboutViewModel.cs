@@ -18,6 +18,7 @@ namespace IPbind.Wpf.ViewModels
         string statusText = "";
         string checkButtonText = "Check for updates";
         bool isBusy;
+        bool consentPending;
         UpdateCheckResult availableUpdate;
 
         public AboutViewModel(
@@ -42,7 +43,7 @@ namespace IPbind.Wpf.ViewModels
 
         public string AppName { get { return BuildInfo.AppName; } }
         public string VersionText { get { return "Version " + BuildInfo.DisplayVersion; } }
-        public string Tagline { get { return "Static IPv4 binder for accessing air-gapped industrial equipment across multiple subnets."; } }
+        public string Tagline { get { return "One-click Static IP Binder for easily accessing air-gapped equipment spread across multiple IP ranges"; } }
         public string SiteUrl { get { return "https://ipbind.com"; } }
         public string RepoUrl { get { return "https://github.com/arostad/IPbind"; } }
         public string AuthorUrl { get { return "https://github.com/arostad"; } }
@@ -57,14 +58,33 @@ namespace IPbind.Wpf.ViewModels
             set
             {
                 if (value == launchUpdateCheck) return;
-                if (value && confirmPrivacyConsent != null && !confirmPrivacyConsent())
+                if (!value || confirmPrivacyConsent == null)
                 {
+                    launchUpdateCheck = value;
+                    svc.LaunchUpdateCheckEnabled = value;
                     OnPropertyChanged("LaunchUpdateCheck");
                     return;
                 }
-                launchUpdateCheck = value;
-                svc.LaunchUpdateCheckEnabled = value;
+                // Turning it on needs privacy consent. Never open that modal from inside the
+                // setter: UI Automation's Toggle and keyboard toggles call it synchronously and
+                // would block until the dialog closes. Keep the box off and ask afterwards.
                 OnPropertyChanged("LaunchUpdateCheck");
+                if (consentPending) return;
+                consentPending = true;
+                Action ask = delegate
+                {
+                    bool ok;
+                    try { ok = confirmPrivacyConsent(); }
+                    finally { consentPending = false; }
+                    if (ok)
+                    {
+                        launchUpdateCheck = true;
+                        svc.LaunchUpdateCheckEnabled = true;
+                    }
+                    OnPropertyChanged("LaunchUpdateCheck");
+                };
+                if (uiInvoke != null) uiInvoke(ask);
+                else System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(ask);
             }
         }
 

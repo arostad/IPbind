@@ -1,7 +1,7 @@
 """Generates app-beta.ico (IPbind Beta) from app.ico.
 
 Each frame is decomposed in the original background / teal / white triangle,
-then rebuilt with a dark-gray background (#2E2E30) and amber glyph (#FFC83D).
+then rebuilt with a dark-gray background (#2E2E30) and gold glyph (#EFB100).
 The white hub, edges, residual, and every alpha value stay unchanged.
 
 Run from anywhere:  python3 icons/make-beta-icon.py   (needs Pillow + numpy)
@@ -19,7 +19,7 @@ W = np.array([255, 255, 255], float)
 
 # Beta palette (white is unchanged)
 B2 = np.array([0x2E, 0x2E, 0x30], float)  # #2E2E30
-T2 = np.array([0xFF, 0xC8, 0x3D], float)  # #FFC83D
+T2 = np.array([0xEF, 0xB1, 0x00], float)  # #EFB100
 W2 = W
 
 

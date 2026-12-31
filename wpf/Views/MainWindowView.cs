@@ -146,13 +146,41 @@ namespace IPbind.Wpf.Views
             updateBannerBorder.Child = ubDock;
             header.Children.Add(updateBannerBorder);
 
-            // --- Banner (56 DIP, rounded top corners, 1-DIP border) ---
+            // --- Prod-style App Header (prominent bold title + italic subtitle) ---
+            TextBlock appTitle = new TextBlock
+            {
+                Text = BuildInfo.AppName,
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 2)
+            };
+            appTitle.SetResourceReference(TextBlock.FontSizeProperty, "MainTitleFontSize");
+            appTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            AutomationProperties.SetAutomationId(appTitle, AutomationIds.MainAppTitle);
+            header.Children.Add(appTitle);
+
+            TextBlock appSubtitle = new TextBlock
+            {
+                Text = "Static IP Binder for easily accessing air-gapped equipment spread across multiple IP ranges",
+                FontStyle = FontStyles.Italic,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            appSubtitle.SetResourceReference(TextBlock.FontSizeProperty, "MainSubtitleFontSize");
+            appSubtitle.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+            AutomationProperties.SetAutomationId(appSubtitle, AutomationIds.MainAppSubtitle);
+            header.Children.Add(appSubtitle);
+
+            // --- Standalone Status Banner (full-width rounded strip) ---
             bannerBorder = new Border
             {
-                Height = 56,
+                Height = 54,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6, 6, 0, 0),
+                CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(16, 0, 16, 0),
+                Margin = new Thickness(0, 0, 0, 14),
                 SnapsToDevicePixels = true
             };
             AutomationProperties.SetAutomationId(bannerBorder, AutomationIds.MainBanner);
@@ -175,9 +203,9 @@ namespace IPbind.Wpf.Views
             StackPanel copy = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             bannerTitleText = new TextBlock
             {
-                FontSize = 16,
+                FontSize = 15.5,
                 FontWeight = FontWeights.SemiBold,
-                LineHeight = 22
+                LineHeight = 21
             };
             bannerTitleText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             AutomationProperties.SetAutomationId(bannerTitleText, AutomationIds.MainBannerTitle);
@@ -213,7 +241,7 @@ namespace IPbind.Wpf.Views
             ((FrameworkElement)gwIcon).Margin = new Thickness(0, 0, 8, 0);
             gatewayLinkText = new TextBlock
             {
-                FontSize = 13,
+                FontSize = 13.5,
                 TextDecorations = TextDecorations.Underline,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -250,57 +278,53 @@ namespace IPbind.Wpf.Views
             bannerBorder.Child = bg;
             header.Children.Add(bannerBorder);
 
-            // --- Adapter Strip (Step 1, joined seamlessly below banner) ---
-            Border strip = new Border
-            {
-                BorderThickness = new Thickness(1, 0, 1, 1),
-                CornerRadius = new CornerRadius(0, 0, 6, 6),
-                Padding = new Thickness(12, 8, 12, 8),
-                SnapsToDevicePixels = true
-            };
-            strip.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
-            strip.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-
-            StackPanel stripRows = new StackPanel();
-
-            // Row 1: (1) Select your LAN interface | ComboBox | Refresh
-            Grid r1 = new Grid { Height = 32 };
-            r1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(212) });
-            r1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
-            r1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            r1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            // --- Step 1 (uncarded, directly on main background in the exact same 240 | 16 | 1* grid as Steps 2 & 3) ---
+            Grid step1Grid = new Grid();
+            step1Grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
+            step1Grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            step1Grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            step1Grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            step1Grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             UIElement step1 = MakeStepHeading("1", "Select your LAN interface");
+            Grid.SetRow(step1, 0);
             Grid.SetColumn(step1, 0);
-            r1.Children.Add(step1);
+            step1Grid.Children.Add(step1);
+
+            Grid comboRow = new Grid();
+            comboRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            comboRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            comboRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             ComboBox adapterCombo = new ComboBox();
             adapterCombo.SetResourceReference(StyleProperty, "ThemedComboBoxStyle");
             adapterCombo.SetBinding(ItemsControl.ItemsSourceProperty, new Binding("Adapters"));
             adapterCombo.SetBinding(ComboBox.SelectedItemProperty, new Binding("SelectedAdapter") { Mode = BindingMode.TwoWay });
             AutomationProperties.SetAutomationId(adapterCombo, AutomationIds.MainAdapterCombo);
-            Grid.SetColumn(adapterCombo, 2);
-            r1.Children.Add(adapterCombo);
+            Grid.SetColumn(adapterCombo, 0);
+            comboRow.Children.Add(adapterCombo);
 
             Button refreshBtn = new Button
             {
                 Command = vm.RefreshAdaptersCommand,
+                Height = 34,
                 Content = MakeIconLabel(VectorIcons.Kind.Refresh, 14, "TextBrush", "Refresh", 8)
             };
             refreshBtn.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
             AutomationProperties.SetAutomationId(refreshBtn, AutomationIds.MainRefreshButton);
-            Grid.SetColumn(refreshBtn, 4);
-            r1.Children.Add(refreshBtn);
+            Grid.SetColumn(refreshBtn, 2);
+            comboRow.Children.Add(refreshBtn);
 
-            stripRows.Children.Add(r1);
+            Grid.SetRow(comboRow, 0);
+            Grid.SetColumn(comboRow, 2);
+            step1Grid.Children.Add(comboRow);
 
-            // Row 2: checkboxes aligned directly under adapter dropdown (228 DIP indent)
+            // Row 2: checkboxes aligned directly under adapter dropdown (aligned with console left edge)
             StackPanel r2 = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Margin = new Thickness(228, 8, 0, 0),
-                Height = 22
+                Margin = new Thickness(0, 8, 0, 0),
+                Height = 24
             };
 
             CheckBox chkAll = new CheckBox
@@ -309,21 +333,24 @@ namespace IPbind.Wpf.Views
                 Margin = new Thickness(0, 0, 24, 0)
             };
             chkAll.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
+            chkAll.Resources["CheckBoxCornerRadius"] = new CornerRadius(2);
             chkAll.SetBinding(CheckBox.IsCheckedProperty, new Binding("ShowAllAdapters") { Mode = BindingMode.TwoWay });
             AutomationProperties.SetAutomationId(chkAll, AutomationIds.MainShowAllAdaptersCheck);
 
             CheckBox chkKeep = new CheckBox { Content = "Keep DHCP" };
             chkKeep.SetResourceReference(StyleProperty, "ThemedCheckBoxStyle");
+            chkKeep.Resources["CheckBoxCornerRadius"] = new CornerRadius(2);
             chkKeep.SetBinding(CheckBox.IsCheckedProperty, new Binding("KeepDhcp") { Mode = BindingMode.TwoWay });
             chkKeep.SetBinding(UIElement.IsEnabledProperty, new Binding("KeepDhcpSupported"));
             AutomationProperties.SetAutomationId(chkKeep, AutomationIds.MainKeepDhcpCheck);
 
             r2.Children.Add(chkAll);
             r2.Children.Add(chkKeep);
-            stripRows.Children.Add(r2);
+            Grid.SetRow(r2, 1);
+            Grid.SetColumn(r2, 2);
+            step1Grid.Children.Add(r2);
 
-            strip.Child = stripRows;
-            header.Children.Add(strip);
+            header.Children.Add(step1Grid);
 
             return header;
         }
@@ -331,7 +358,7 @@ namespace IPbind.Wpf.Views
         UIElement BuildLowerWorkspace()
         {
             Grid main = new Grid { Margin = new Thickness(16, 12, 16, 12) };
-            main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(212) });
+            main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
             main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -417,7 +444,7 @@ namespace IPbind.Wpf.Views
             {
                 Command = vm.ApplyCommand,
                 Margin = new Thickness(0, 8, 0, 8),
-                Content = MakeIconLabel(VectorIcons.Kind.Play, 15, null, "Apply Static IPs", 8, Brushes.White)
+                Content = "Apply Static IPs"
             };
             applyBtn.SetResourceReference(StyleProperty, "ApplyButtonStyle");
             AutomationProperties.SetAutomationId(applyBtn, AutomationIds.MainApplyButton);
@@ -427,7 +454,7 @@ namespace IPbind.Wpf.Views
             Button returnBtn = new Button
             {
                 Command = vm.ReturnToDhcpCommand,
-                Content = MakeIconLabel(VectorIcons.Kind.Undo, 15, null, "Return to DHCP", 8, Brushes.White)
+                Content = "Return to DHCP"
             };
             returnBtn.SetResourceReference(StyleProperty, "ReturnButtonStyle");
             AutomationProperties.SetAutomationId(returnBtn, AutomationIds.MainReturnToDhcpButton);
@@ -458,7 +485,7 @@ namespace IPbind.Wpf.Views
                 Padding = new Thickness(16, 0, 12, 0),
                 SnapsToDevicePixels = true
             };
-            consoleHead.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+            consoleHead.SetResourceReference(Border.BackgroundProperty, "ConsoleBrush");
             consoleHead.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
 
             DockPanel headRow = new DockPanel();
@@ -520,7 +547,7 @@ namespace IPbind.Wpf.Views
                 Padding = new Thickness(16, 0, 16, 0),
                 SnapsToDevicePixels = true
             };
-            footer.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
+            footer.SetResourceReference(Border.BackgroundProperty, "BgBrush");
             footer.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
 
             DockPanel row = new DockPanel();
@@ -541,9 +568,15 @@ namespace IPbind.Wpf.Views
             aboutBtn.SetResourceReference(StyleProperty, "FooterButtonStyle");
             AutomationProperties.SetAutomationId(aboutBtn, AutomationIds.MainAboutButton);
 
-            // Reserved slot for future Help button between About and Settings (Stage 2b / later Beta)
-            ContentControl helpSlot = new ContentControl { Visibility = Visibility.Collapsed };
-            AutomationProperties.SetAutomationId(helpSlot, AutomationIds.MainHelpButtonSlot);
+            Button helpBtn = new Button
+            {
+                Command = vm.OpenHelpCommand,
+                Margin = new Thickness(0, 0, 8, 0),
+                Content = MakeIconLabel(VectorIcons.Kind.Book, 14, "TextBrush", "Help", 6)
+            };
+            helpBtn.SetResourceReference(StyleProperty, "FooterButtonStyle");
+            AutomationProperties.SetAutomationId(helpBtn, AutomationIds.MainHelpButton);
+            AutomationProperties.SetName(helpBtn, "Help");
 
             Button settingsBtn = new Button
             {
@@ -554,7 +587,7 @@ namespace IPbind.Wpf.Views
             AutomationProperties.SetAutomationId(settingsBtn, AutomationIds.MainSettingsButton);
 
             rightBtns.Children.Add(aboutBtn);
-            rightBtns.Children.Add(helpSlot);
+            rightBtns.Children.Add(helpBtn);
             rightBtns.Children.Add(settingsBtn);
             DockPanel.SetDock(rightBtns, Dock.Right);
             row.Children.Add(rightBtns);
@@ -623,10 +656,10 @@ namespace IPbind.Wpf.Views
             TextBlock lbl = new TextBlock
             {
                 Text = text,
-                FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            lbl.SetResourceReference(TextBlock.FontSizeProperty, "StepHeadingFontSize");
             lbl.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
 
             sp.Children.Add(badge);

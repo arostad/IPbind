@@ -127,7 +127,7 @@ namespace IPbind.Wpf.Services
 
         public string GetAboutPrivacyText()
         {
-            return "IPbind Beta never collects telemetry. When update checks are enabled, the check sends only the app version and receives country and region counts on the Beta update worker.";
+            return AboutForm.PrivacyText(true);
         }
 
         public string GetFullPrivacyDocument()

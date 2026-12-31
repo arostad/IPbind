@@ -6,7 +6,7 @@ One-click Static IP Binder for easily accessing air-gapped equipment spread acro
 
 A compiled .NET WinForms tool that binds a set of static IPv4 addresses onto one chosen LAN interface so you can reach gear that lives on different `/24` subnets, then revert that interface to DHCP with one click.
 
-By default IPbind sets no gateway and no DNS. Most equipment only needs an address on its own subnet. If you're on a LAN that also has internet, turn on **Gateway support** for one address and enter the router's gateway and up to two DNS servers. You can reach the local devices and stay online. The gateway gets a high route metric, so it won't take over internet traffic from your Wi-Fi or office network. IPbind remembers the setting, and Return to DHCP clears it from the interface.
+By default IPbind doesn't add a gateway and sets no DNS, so the added addresses only reach equipment in their own ranges, and your laptop's regular internet connection, like Wi-Fi, keeps working as usual. Most equipment only needs an address on its own subnet. If you're on a LAN that also has internet, turn on **Gateway support** for one address and enter the router's gateway and up to two DNS servers. You can reach the local devices and stay online. The gateway gets a high route metric, so it won't take over internet traffic from your Wi-Fi or office network. IPbind remembers the setting, and Return to DHCP clears it from the interface. DNS is adapter-wide: the DNS servers you enter apply to the whole adapter, including in Keep DHCP mode, and replace the DNS servers DHCP provided until Return to DHCP. "Attach to address" applies only to the gateway.
 
 **Keep DHCP** is on by default. It adds the static addresses alongside the adapter's DHCP address (Windows 10 version 1703 or later). Return to DHCP removes only what IPbind added. Untick it for static addresses only.
 
@@ -16,13 +16,13 @@ App created by [Andy Rostad](https://github.com/arostad).  Released under the [M
 
 <br clear="all">
 
-Current version: **2.3.167**
+Current version: **2.3.168**
 
 ## Download
 
-> **Beta line note (remove when this line is promoted to prod):** the two links below name the prod release for this version, 2.3.167, which does not exist until the Beta line is promoted, so they return 404 today. To try the Beta, use the pre-release: [IPbind Beta 2.3.167b](https://github.com/arostad/IPbind/releases/tag/beta) (installer: [IPbind-Installer-v2.3.167b-beta.exe](https://github.com/arostad/IPbind/releases/download/beta/IPbind-Installer-v2.3.167b-beta.exe)).
+> **Beta line note (remove when this line is promoted to prod):** the two links below name the prod release for this version, 2.3.168, which does not exist until the Beta line is promoted, so they return 404 today. To try the Beta, use the pre-release: [IPbind Beta 2.3.168b](https://github.com/arostad/IPbind/releases/tag/beta) (installer: [IPbind-Installer-v2.3.168b-beta.exe](https://github.com/arostad/IPbind/releases/download/beta/IPbind-Installer-v2.3.168b-beta.exe)).
 
-### Download installer: [IPbind-Installer-v2.3.167.exe](https://github.com/arostad/IPbind/releases/download/latest/IPbind-Installer-v2.3.167.exe)
+### Download installer: [IPbind-Installer-v2.3.168.exe](https://github.com/arostad/IPbind/releases/download/latest/IPbind-Installer-v2.3.168.exe)
 
 The installer is recommended. It installs per-user under LocalAppData. IPbind asks for administrator approval when it starts, because Windows requires it to change adapter settings.
 

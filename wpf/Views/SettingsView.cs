@@ -45,7 +45,7 @@ namespace IPbind.Wpf.Views
                 Padding = new Thickness(16, 0, 16, 0),
                 SnapsToDevicePixels = true
             };
-            footer.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
+            footer.SetResourceReference(Border.BackgroundProperty, "DialogFooterBrush");
             footer.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
 
             StackPanel btnRow = new StackPanel
@@ -61,11 +61,11 @@ namespace IPbind.Wpf.Views
                 Command = vm.SaveGatewayCommand,
                 Margin = new Thickness(0, 0, 8, 0)
             };
-            saveBtn.SetResourceReference(StyleProperty, "PrimaryButtonStyle");
+            saveBtn.SetResourceReference(StyleProperty, "DialogSecondaryButtonStyle");
             AutomationProperties.SetAutomationId(saveBtn, AutomationIds.SettingsSaveButton);
 
             Button closeBtn = new Button { Content = "Close" };
-            closeBtn.SetResourceReference(StyleProperty, "SecondaryButtonStyle");
+            closeBtn.SetResourceReference(StyleProperty, "DialogSecondaryButtonStyle");
             closeBtn.Click += delegate { if (CloseRequested != null) CloseRequested(); };
             AutomationProperties.SetAutomationId(closeBtn, AutomationIds.SettingsCloseButton);
 
@@ -109,7 +109,7 @@ namespace IPbind.Wpf.Views
             inner.Children.Add(MakeSectionTitle("Warning popups"));
             inner.Children.Add(MakeMutedText(
                 "IPbind shows safety reminders such as the DHCP reminder at launch and missing-adapter notices. " +
-                "If you ticked 'Don\'t show this again' on any popup, you can re-enable them here."));
+                "If you turned off any of these popups, you can turn them back on here."));
 
             Button resetBtn = new Button
             {
@@ -142,7 +142,7 @@ namespace IPbind.Wpf.Views
             StackPanel inner = new StackPanel();
             inner.Children.Add(MakeSectionTitle("Optional Gateway & DNS"));
             inner.Children.Add(MakeMutedText(
-                "By default IPbind sets no default gateway or DNS so air-gapped equipment never steals internet routes. " +
+                "By default IPbind doesn't add a gateway, so the added addresses only reach equipment in their own ranges, and the laptop's regular internet connection, like Wi-Fi, keeps working as usual. " +
                 "Turn this on only when one bound subnet needs a gateway (added with a high route metric of 9999) and DNS servers."));
 
             CheckBox chkEnable = new CheckBox
@@ -191,6 +191,10 @@ namespace IPbind.Wpf.Views
             AddFormRow(form, 3, "Secondary DNS (optional)", dns2Text);
 
             inner.Children.Add(form);
+
+            inner.Children.Add(MakeMutedText(
+                "DNS is adapter-wide: the DNS servers you enter apply to the whole selected adapter, including in Keep DHCP mode, " +
+                "and replace the DNS servers DHCP provided until Return to DHCP. \"Attach to address\" applies only to the gateway."));
 
             TextBlock status = new TextBlock { FontSize = 12, Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap };
             status.SetResourceReference(TextBlock.ForegroundProperty, "GreenTextBrush");
@@ -362,14 +366,14 @@ namespace IPbind.Wpf.Views
     public sealed class SettingsWindow : Window
     {
         public const double DefaultWidth = 600;
-        public const double DefaultHeight = 530;
+        public const double DefaultHeight = 600;
         public SettingsWindow(SettingsViewModel viewModel, AppTheme theme)
         {
             Title = "Settings - " + BuildInfo.AppName;
             Width = DefaultWidth;
             Height = DefaultHeight;
             MinWidth = 520;
-            MinHeight = 520;
+            MinHeight = 560;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.NoResize;
             UseLayoutRounding = true;

@@ -332,10 +332,10 @@ function Test-WpfMutant([string]$name, [string]$relFile, [string]$find, [string]
   @"
 namespace IPbind {
   internal static class BuildInfo {
-    public const string Version = "2.3.167";
+    public const string Version = "2.3.168";
     public const string Channel = "beta";
     public static readonly bool IsBeta = true;
-    public static readonly string DisplayVersion = "2.3.167b";
+    public static readonly string DisplayVersion = "2.3.168b";
     public const string AppName = "IPbind Beta";
     public const string ReleaseTag = "beta";
   }
@@ -362,8 +362,8 @@ namespace IPbind {
   }
 }
 Test-WpfMutant 'WPF accent color changed' 'wpf\Themes\ThemeDark.xaml' '#195AA0' '#FF00FF'
-Test-WpfMutant 'WPF SettingsWindow height clips Gateway card' 'wpf\Views\SettingsView.cs' 'DefaultHeight = 530;' 'DefaultHeight = 490;'
-Test-WpfMutant 'WPF About deferred privacy prompt reverted' 'wpf\Views\AboutView.cs' 'chkLaunch.SetCurrentValue(CheckBox.IsCheckedProperty, vm.LaunchUpdateCheck);' 'vm.LaunchUpdateCheck = target;'
+Test-WpfMutant 'WPF SettingsWindow height clips Gateway card' 'wpf\Views\SettingsView.cs' 'DefaultHeight = 600;' 'DefaultHeight = 490;'
+Test-WpfMutant 'WPF About deferred privacy prompt reverted' 'wpf\ViewModels\AboutViewModel.cs' 'if (uiInvoke != null) uiInvoke(ask);' 'if (uiInvoke != null) ask();'
 Test-WpfMutant 'WPF status bar Apply text reverted to Ready' 'wpf\ViewModels\MainWindowViewModel.cs' 'OK - Static IPs applied' 'Ready.'
 Test-WpfMutant 'WPF C1 About update service unwired' 'wpf\Views\MainWindow.cs' 'updateService: updateSvc,' 'updateService: null,'
 Test-WpfMutant 'WPF C2 update-check writes 0 instead of manual' 'wpf\Services\ISettingsAppService.cs' 'value ? "auto" : "manual"' 'value ? "1" : "0"'

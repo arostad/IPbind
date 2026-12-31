@@ -6,10 +6,6 @@ param(
     [string]$TestAdapter = 'Test-LAN',
     [switch]$SkipTestLan,
     [switch]$CrossDpiOnly,
-    # Test-harness mutant: send the PDF path to the ComboBox wrapper instead of the filename Edit.
-    [switch]$PdfFilenameWrapper,
-    # Test-harness mutant: send the PDF path to the dialog window, not the filename Edit.
-    [switch]$PdfFilenameWrongTarget,
     [string]$DragShotPrefix = 'realdrag-after-'
 )
 
@@ -521,7 +517,16 @@ try {
             Test-WindowCrossDpi 'DhcpReminder' $remWin $dpiPair[0] $dpiPair[1] 'dhcp' $false
         }
         $chkUnderstand = FindById $remWin 'Popup.DhcpReminder.UnderstandCheck' 5
+        $chkAgain = FindById $remWin 'Popup.DhcpReminder.DontShowCheck' 5
+        $btnCont = FindById $remWin 'Popup.DhcpReminder.ContinueButton' 5
+        $ackState = if ($chkUnderstand -ne $null) { $chkUnderstand.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState } else { 'missing' }
+        $againState = if ($chkAgain -ne $null) { $chkAgain.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState } else { 'missing' }
+        Check ("$ackState" -eq 'Off') "Startup warning acknowledgement starts unchecked (state=$ackState)"
+        Check ("$againState" -eq 'Off') "Startup warning dont-show starts unchecked (state=$againState)"
+        Check ($btnCont -ne $null -and -not $btnCont.Current.IsEnabled) 'Startup warning Continue starts disabled until acknowledgement is ticked'
         ToggleEl $chkUnderstand $true
+        Start-Sleep -Milliseconds 150
+        Check ($btnCont -ne $null -and $btnCont.Current.IsEnabled) 'Startup warning Continue enables after acknowledgement is ticked'
         Start-Sleep -Milliseconds 150
         ShotWindow $remWin 'real-dhcp-reminder.png'
         InvokeEl (FindById $remWin 'Popup.DhcpReminder.ContinueButton' 5)
@@ -531,6 +536,27 @@ try {
     # 1. Main window + adapter list populated (with real formatted names)
     $main = FindProcWindow $proc.Id 'IPbind* v*' 15
     Check ($main -ne $null) 'Main window loaded'
+    if ($main -ne $null) {
+        $fAbout = FindById $main 'Main.AboutButton' 5
+        $fHelp = FindById $main 'Main.HelpButton' 5
+        $fSettings = FindById $main 'Main.SettingsButton' 5
+        Check ($fHelp -ne $null) 'Main footer Help button present (Main.HelpButton)'
+        if ($fAbout -ne $null -and $fHelp -ne $null -and $fSettings -ne $null) {
+            $ax = $fAbout.Current.BoundingRectangle.X
+            $hx = $fHelp.Current.BoundingRectangle.X
+            $sx = $fSettings.Current.BoundingRectangle.X
+            Check ($ax -lt $hx -and $hx -lt $sx) "Main footer order is About, Help, Settings (x=$ax,$hx,$sx)"
+        } else { Check $false 'Main footer About, Help, Settings all present' }
+        if ($fHelp -ne $null) {
+            InvokeAsync $fHelp
+            $helpWin = FindProcWindow $proc.Id 'Help - IPbind*' 8
+            Check ($helpWin -ne $null) 'Footer Help opens the Help window'
+            if ($helpWin -ne $null) {
+                $helpWin.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+                Start-Sleep -Milliseconds 300
+            }
+        }
+    }
     if ($main -eq $null) { throw 'Main window did not appear' }
     if ($dpiPair -ne $null) {
         Test-WindowCrossDpi 'Main' $main $dpiPair[0] $dpiPair[1] 'main' $true
@@ -662,6 +688,8 @@ try {
     Check ($aboutWin -ne $null) 'About window opened'
     ShotWindow $aboutWin 'real-about.png'
     if ($dpiPair -ne $null) { Test-WindowCrossDpi 'About' $aboutWin $dpiPair[0] $dpiPair[1] 'about' $false }
+    $aboutBeforeStatus = $null
+    if ($aboutWin -ne $null) { $aboutBeforeStatus = Get-WinMetrics ([IntPtr]$aboutWin.Current.NativeWindowHandle) }
     $siteLink = FindById $aboutWin 'About.SiteLink' 3
     $ghLink   = FindById $aboutWin 'About.GitHubLink' 3
     $authLink = FindById $aboutWin 'About.AuthorLink' 3
@@ -680,6 +708,24 @@ try {
         Start-Sleep -Milliseconds 250
     }
     Check (-not [string]::IsNullOrWhiteSpace($stText) -and -not ($stText -like 'You are running*')) "C1: About Check for updates ran real UpdateChecker.Check (status='$stText')"
+    if ($dpiPair -ne $null -and $aboutBeforeStatus -ne $null) {
+        $aboutAfterStatus = Get-WinMetrics ([IntPtr]$aboutWin.Current.NativeWindowHandle)
+        $stEl2 = FindById $aboutWin 'About.StatusText' 2
+        $stOff = $true
+        $stBottom = 0
+        $winBottom = 0
+        if ($stEl2 -ne $null) {
+            $stOff = $stEl2.Current.IsOffscreen
+            $sr = $stEl2.Current.BoundingRectangle
+            $stBottom = $sr.Bottom
+        }
+        $wr = $aboutWin.Current.BoundingRectangle
+        $winBottom = $wr.Bottom
+        $grew = ($aboutAfterStatus.DipH -gt ($aboutBeforeStatus.DipH + 4))
+        $inside = (-not $stOff) -and ($stEl2 -ne $null) -and ($stBottom -le ($winBottom + 1))
+        Log ("About status after DPI: beforeDipH=" + $aboutBeforeStatus.DipH + " afterDipH=" + $aboutAfterStatus.DipH + " statusOffscreen=" + $stOff + " statusBottom=" + $stBottom + " winBottom=" + $winBottom)
+        Check ($grew -and $inside) ("About grows for the status line after a DPI move and does not clip it (beforeDipH=" + $aboutBeforeStatus.DipH + " afterDipH=" + $aboutAfterStatus.DipH + " offscreen=" + $stOff + ")")
+    }
     $chkLaunch = FindById $aboutWin 'About.LaunchUpdateCheck' 5
     Check ($chkLaunch -ne $null -and $chkLaunch.Current.Name -eq 'Check for updates at launch (recommended)') "H2: About checkbox label matches standard ($($chkLaunch.Current.Name))"
     $preState = $chkLaunch.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState

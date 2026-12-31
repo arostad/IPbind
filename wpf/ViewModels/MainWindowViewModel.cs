@@ -60,12 +60,14 @@ namespace IPbind.Wpf.ViewModels
             OpenCidrHelpCommand = new RelayCommand(ExecuteOpenCidrHelp);
             OpenGatewaySettingsCommand = new RelayCommand(ExecuteOpenGatewaySettings);
             OpenAboutCommand = new RelayCommand(ExecuteOpenAbout);
+            OpenHelpCommand = new RelayCommand(ExecuteOpenHelp);
             OpenSettingsCommand = new RelayCommand(ExecuteOpenSettings);
             InstallUpdateCommand = new RelayCommand(ExecuteInstallUpdate, () => !IsUpdating && activeUpdateSvc != null);
             DismissUpdateBannerCommand = new RelayCommand(ExecuteDismissUpdateBanner, () => !IsUpdating);
         }
 
         public event Action CidrHelpRequested;
+        public event Action HelpRequested;
         public event Action GatewaySettingsRequested;
         public event Action AboutRequested;
         public event Action SettingsRequested;
@@ -197,6 +199,7 @@ namespace IPbind.Wpf.ViewModels
         public RelayCommand ReturnToDhcpCommand { get; private set; }
         public RelayCommand ClearConsoleCommand { get; private set; }
         public RelayCommand OpenCidrHelpCommand { get; private set; }
+        public RelayCommand OpenHelpCommand { get; private set; }
         public RelayCommand OpenGatewaySettingsCommand { get; private set; }
         public RelayCommand OpenAboutCommand { get; private set; }
         public RelayCommand OpenSettingsCommand { get; private set; }
@@ -488,6 +491,11 @@ namespace IPbind.Wpf.ViewModels
         {
             ConsoleEntries.Clear();
             SetStatus("Ready.", "INFO");
+        }
+
+        void ExecuteOpenHelp()
+        {
+            if (HelpRequested != null) HelpRequested();
         }
 
         void ExecuteOpenCidrHelp()
