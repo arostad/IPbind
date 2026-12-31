@@ -710,12 +710,24 @@ namespace IPbind.Wpf.Views
             bool amber = vm.BannerKind == BannerKind.Amber;
             bannerBorder.SetResourceReference(Border.BackgroundProperty, amber ? "AmberBgBrush" : "GreenBgBrush");
             bannerBorder.SetResourceReference(Border.BorderBrushProperty, amber ? "AmberBorderBrush" : "GreenBorderBrush");
-            gatewayDivider.SetResourceReference(Border.BackgroundProperty, amber ? "AmberBorderBrush" : "GreenBorderBrush");
-            showCurrentButton.SetResourceReference(Control.BorderBrushProperty, amber ? "AmberBorderBrush" : "GreenBorderBrush");
-            bannerIconHost.Content = VectorIcons.CreateDynamic(
-                amber ? VectorIcons.Kind.AlertTriangle : VectorIcons.Kind.CheckCircle,
-                22,
-                amber ? "AmberTextBrush" : "GreenTextBrush");
+            if (amber)
+            {
+                bannerBorder.BorderThickness = new Thickness(4, 0, 0, 0);
+                bannerBorder.Padding = new Thickness(13, 0, 17, 0);
+                bannerBorder.CornerRadius = new CornerRadius(0);
+            }
+            else
+            {
+                bannerBorder.BorderThickness = new Thickness(1);
+                bannerBorder.Padding = new Thickness(16, 0, 16, 0);
+                bannerBorder.CornerRadius = new CornerRadius(6);
+            }
+            gatewayDivider.SetResourceReference(Border.BackgroundProperty, "BannerDividerBrush");
+            showCurrentButton.SetResourceReference(Control.BorderBrushProperty, "ShowCurrentBorderBrush");
+            if (amber)
+                bannerIconHost.Content = VectorIcons.CreateFilledWarning(22, Brushes.Black);
+            else
+                bannerIconHost.Content = VectorIcons.CreateDynamic(VectorIcons.Kind.CheckCircle, 22, "GreenTextBrush");
             bannerTitleText.Text = vm.BannerTitle ?? "";
             bannerSubtitleText.Text = vm.BannerSubtitle ?? "";
         }
@@ -733,7 +745,7 @@ namespace IPbind.Wpf.Views
             string dotBrush = "GreenTextBrush";
             string textBrush = "MutedTextBrush";
             if (lvl == "OK") { dotBrush = "GreenTextBrush"; textBrush = "GreenTextBrush"; }
-            else if (lvl == "WARN") { dotBrush = "AmberTextBrush"; textBrush = "AmberTextBrush"; }
+            else if (lvl == "WARN") { dotBrush = "AmberTextBrush"; textBrush = "FooterWarnTextBrush"; }
             else if (lvl == "ERR") { dotBrush = "ConsoleErrBrush"; textBrush = "ConsoleErrBrush"; }
             statusDot.SetResourceReference(Shape.FillProperty, dotBrush);
             statusTextBlock.SetResourceReference(TextBlock.ForegroundProperty, textBrush);

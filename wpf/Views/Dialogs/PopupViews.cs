@@ -125,7 +125,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold
             };
-            eyebrow.SetResourceReference(TextBlock.ForegroundProperty, "DialogAmberBrush");
+            eyebrow.SetResourceReference(TextBlock.ForegroundProperty, "WarningLabelBrush");
             TextBlock title = new TextBlock
             {
                 Text = "Return to DHCP before joining a live network",
@@ -223,12 +223,20 @@ namespace IPbind.Wpf.Views.Dialogs
                 FontSize = 14,
                 Margin = new Thickness(0, 0, 0, 14)
             };
-            lead.SetResourceReference(TextBlock.ForegroundProperty, "DialogMutedBrush");
-            body.Children.Add(lead);
-
-            body.Children.Add(MakeBullet(VectorIcons.Kind.NoInternet, "Your laptop may not have internet", "No web, email, or network drives until the addresses are removed."));
-            body.Children.Add(MakeBullet(VectorIcons.Kind.Devices, "You could knock an existing device offline", "One of your addresses may already belong to something on that network."));
-            body.Children.Add(MakeBullet(VectorIcons.Kind.Shield, "You could set off security alerts", "Network admins may block your laptop until it\u2019s sorted out."));
+            lead.SetResourceReference(TextBlock.ForegroundProperty, "WarningLeadBrush");
+            StackPanel risks = new StackPanel();
+            risks.Children.Add(lead);
+            risks.Children.Add(MakeBullet(VectorIcons.Kind.NoInternet, "Your laptop may not have internet", "No web, email, or network drives until the addresses are removed."));
+            risks.Children.Add(MakeBullet(VectorIcons.Kind.Devices, "You could knock an existing device offline", "One of your addresses may already belong to something on that network."));
+            risks.Children.Add(MakeBullet(VectorIcons.Kind.Shield, "You could set off security alerts", "Network admins may block your laptop until it\u2019s sorted out."));
+            Border riskPanel = new Border { CornerRadius = new CornerRadius(0), SnapsToDevicePixels = false };
+            riskPanel.SetResourceReference(Border.BackgroundProperty, "WarningPanelBgBrush");
+            riskPanel.SetResourceReference(Border.BorderBrushProperty, "WarningPanelBarBrush");
+            riskPanel.SetResourceReference(Border.BorderThicknessProperty, "WarningPanelBorderThickness");
+            riskPanel.SetResourceReference(Border.PaddingProperty, "WarningPanelPadding");
+            AutomationProperties.SetAutomationId(riskPanel, "DhcpReminder.RiskPanel");
+            riskPanel.Child = risks;
+            body.Children.Add(riskPanel);
 
             root.Children.Add(body);
             return root;

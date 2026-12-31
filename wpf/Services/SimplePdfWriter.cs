@@ -60,18 +60,18 @@ namespace IPbind.Wpf.Services
         public void AddTitle(string text, string subtitle = null)
         {
             EnsureSpace(42);
-            DrawText("F2", 18, MarginLeft, y, text, AccentRg);
+            DrawText("F2", 18, MarginLeft + 8, y, text, AccentRg);
             y -= 19;
             if (!string.IsNullOrEmpty(subtitle))
             {
-                DrawText("F1", 10, MarginLeft, y, subtitle, BodyRg);
+                DrawText("F1", 10, MarginLeft + 8, y, subtitle, BodyRg);
                 y -= 13;
             }
             // Thin accent rule under the header.
             TrackInk(y + 4 - 0.6, y + 4 + 0.6);
             current.AppendFormat(CultureInfo.InvariantCulture,
                 "{0} RG 1.2 w {1:F1} {2:F1} m {3:F1} {2:F1} l S 0 G\n", AccentRg, MarginLeft, y + 4, PageWidth - MarginRight);
-            y -= 8;
+            y -= 4;
         }
 
 
@@ -120,14 +120,14 @@ namespace IPbind.Wpf.Services
         public void AddItalicParagraph(string text)
         {
             if (string.IsNullOrEmpty(text)) return;
-            List<string> lines = WrapToWidth(text, "F1", 10, ContentWidth - 8);
+            List<string> lines = WrapToWidth(text, "F3", 10, ContentWidth - 16);
             foreach (string line in lines)
             {
                 EnsureSpace(13);
-                DrawText("F3", 10, MarginLeft + 4, y, line, BodyRg);
-                y -= 12.2;
+                DrawText("F3", 10, MarginLeft + 8, y, line, BodyRg);
+                y -= 14.0;
             }
-            y -= 2;
+            y -= 4;
         }
 
         public void AddBodyParagraph(string text)
@@ -141,12 +141,12 @@ namespace IPbind.Wpf.Services
             double inner = ContentWidth - 16 - pad;
             List<string> headLines = WrapToWidth(heading, "F2", 12, inner);
             List<List<string>> paraLines = new List<List<string>>();
-            double h = 12 + headLines.Count * 15;
+            double h = 12 + headLines.Count * 16.8;
             foreach (string para in paragraphs)
             {
                 List<string> lines = WrapToWidth(para, "F1", 10, inner);
                 paraLines.Add(lines);
-                h += lines.Count * 12.2 + 4;
+                h += lines.Count * 14.0 + 6;
             }
             h += 8;
             EnsureSpace(h + 8);
@@ -162,18 +162,18 @@ namespace IPbind.Wpf.Services
             double ty = top - 16;
             foreach (string line in headLines)
             {
-                DrawText("F2", 12, MarginLeft + 14, ty, line, BodyRg);
-                ty -= 15;
+                DrawText("F2", 12, MarginLeft + 8, ty, line, BodyRg);
+                ty -= 16.8;
             }
             ty -= 2;
             foreach (List<string> lines in paraLines)
             {
                 foreach (string line in lines)
                 {
-                    DrawText("F1", 10, MarginLeft + 14, ty, line, BodyRg);
-                    ty -= 12.2;
+                    DrawText("F1", 10, MarginLeft + 8, ty, line, BodyRg);
+                    ty -= 14.0;
                 }
-                ty -= 4;
+                ty -= 8;
             }
             y = bottom - 12;
         }
@@ -190,14 +190,14 @@ namespace IPbind.Wpf.Services
         public void AddParagraph(string text)
         {
             if (string.IsNullOrEmpty(text)) return;
-            List<string> lines = WrapToWidth(text, "F1", 10, ContentWidth);
+            List<string> lines = WrapToWidth(text, "F1", 10, ContentWidth - 16);
             foreach (string line in lines)
             {
                 EnsureSpace(13);
-                DrawText("F1", 10, MarginLeft, y, line, BodyRg);
-                y -= 12.2;
+                DrawText("F1", 10, MarginLeft + 8, y, line, BodyRg);
+                y -= 14.0;
             }
-            y -= 2;
+            y -= 4;
         }
 
         /// <summary>Draws a table across the full content width. Numeric columns can be right aligned.</summary>
@@ -398,9 +398,9 @@ namespace IPbind.Wpf.Services
                 kids.Append((6 + i * 2) + " 0 R");
             }
             objects.Add("<< /Type /Pages /Kids [" + kids + "] /Count " + totalPages + " >>");
-            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
-            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>");
+            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>");
 
             for (int i = 0; i < totalPages; i++)
             {
@@ -408,7 +408,7 @@ namespace IPbind.Wpf.Services
                 int contentObj = pageObj + 1;
                 string footer = string.Format(CultureInfo.InvariantCulture,
                     "{0} rg BT /F1 8.5 Tf {1:F1} 14 Td (IPbind v{2} - Page {3} of {4}) Tj ET 0 g\n",
-                    BodyRg, MarginLeft, BuildInfo.DisplayVersion, i + 1, totalPages);
+                    BodyRg, MarginLeft + 8, BuildInfo.DisplayVersion, i + 1, totalPages);
                 string content = pages[i].ToString();
                 if (CenterContentVertically && totalPages == 1 && inkBounds[i][0] <= inkBounds[i][1])
                 {
@@ -490,7 +490,7 @@ namespace IPbind.Wpf.Services
             foreach (char ch in s)
             {
                 int i = ch - 32;
-                total += (i >= 0 && i < w.Length) ? w[i] : 556;
+                if (ch == '\u2018' || ch == '\u2019') total += (fontKey == "F2" ? 278 : 222); else if (ch == '\u201C' || ch == '\u201D') total += (fontKey == "F2" ? 500 : 333); else total += (i >= 0 && i < w.Length) ? w[i] : 556;
             }
             return total * size / 1000.0;
         }
@@ -527,8 +527,8 @@ namespace IPbind.Wpf.Services
                 if (ch == '\\' || ch == '(' || ch == ')') { sb.Append('\\'); sb.Append(ch); }
                 else if (ch >= 32 && ch <= 126) sb.Append(ch);
                 else if (ch == '\u2013' || ch == '\u2014') sb.Append('-');
-                else if (ch == '\u2018' || ch == '\u2019') sb.Append('\'');
-                else if (ch == '\u201C' || ch == '\u201D') sb.Append('"');
+                else if (ch == '\u2018') sb.Append("\\221"); else if (ch == '\u2019') sb.Append("\\222");
+                else if (ch == '\u201C') sb.Append("\\223"); else if (ch == '\u201D') sb.Append("\\224");
                 else sb.Append(' ');
             }
             return sb.ToString();

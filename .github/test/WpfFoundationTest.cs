@@ -49,6 +49,8 @@ namespace IPbindTest
             TestHelpAndPdfExport(snapDir);
             TestHelpPdfMatchesView(snapDir);
             TestReminderCardInkCenter(snapDir);
+            TestWarningStyleD();
+            TestDarkWarningBaselineAndPdfLayout(snapDir);
             TestSettingsViewModel();
             TestAboutViewModel();
             TestAllAutomationIdsPresent();
@@ -196,13 +198,13 @@ namespace IPbindTest
                 "Return to DHCP gives those houses back and moves the laptop home to its usual neighborhood",
                 "Devices can only talk directly to neighbors on the same street.",
                 "What DHCP is",
-                "That's the gap IPbind fills.",
+                "That’s the gap IPbind fills.",
                 "nobody answers. Windows then gives itself a placeholder 169.254.x.x address",
-                "you never have to set your computer's IP address by hand.",
-                "using Windows' built-in netsh tool.",
-                "Apply Static IPs adds every address in the 'IP addresses to bind' list to the network adapter you selected, using Windows' built-in netsh tool. With Keep DHCP on (the default on Windows 10 version 1703 and later), those addresses sit alongside any address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace it. IPbind doesn't add a gateway, so these addresses only reach equipment in their own ranges, and your laptop's regular internet connection, like Wi-Fi, keeps working as usual.",
+                "you never have to set your computer’s IP address by hand.",
+                "using Windows’ built-in netsh tool.",
+                "Apply Static IPs adds every address in the ‘IP addresses to bind’ list to the network adapter you selected, using Windows’ built-in netsh tool. With Keep DHCP on (the default on Windows 10 version 1703 and later), those addresses sit alongside any address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace it. IPbind doesn’t add a gateway, so these addresses only reach equipment in their own ranges, and your laptop’s regular internet connection, like Wi-Fi, keeps working as usual.",
                 "Advanced: Gateway support (optional)",
-                "Most people never need this. If you're just reaching equipment, you can skip this section.",
+                "Most people never need this. If you’re just reaching equipment, you can skip this section.",
                 "IPbind never uploads your address list or adapter choices."
             };
             foreach (string phrase in required)
@@ -464,7 +466,20 @@ namespace IPbindTest
                 StringBuilder one = new StringBuilder();
                 for (int i = 0; i < body.Length; i++)
                 {
-                    if (body[i] == '\\' && i + 1 < body.Length) { one.Append(body[i + 1]); i++; }
+                    if (body[i] == '\\' && i + 1 < body.Length)
+                    {
+                        if (body[i + 1] >= '0' && body[i + 1] <= '7')
+                        {
+                            int oct = 0, n = 0;
+                            while (n < 3 && i + 1 < body.Length && body[i + 1] >= '0' && body[i + 1] <= '7') { oct = oct * 8 + (body[i + 1] - '0'); i++; n++; }
+                            if (oct == 0x91) one.Append('\u2018');
+                            else if (oct == 0x92) one.Append('\u2019');
+                            else if (oct == 0x93) one.Append('\u201C');
+                            else if (oct == 0x94) one.Append('\u201D');
+                            else one.Append((char)oct);
+                        }
+                        else { one.Append(body[i + 1]); i++; }
+                    }
                     else one.Append(body[i]);
                 }
                 sb.Append(one.ToString());
@@ -1042,21 +1057,18 @@ namespace IPbindTest
                     {
                         // Resolve dynamic resources by laying the view out inside the window resource tree.
                         ThemeManager.ApplyTheme(icon.Resources, theme);
-                        Viewbox vb = icon as Viewbox;
-                        Canvas canvas = vb != null ? vb.Child as Canvas : null;
-                        if (canvas != null)
+                        Grid iconGrid = icon as Grid;
+                        if (iconGrid != null && iconGrid.Children.Count == 2)
                         {
-                            gold = canvas.Children.Count > 0;
-                            foreach (UIElement child in canvas.Children)
-                            {
-                                System.Windows.Shapes.Shape shape = child as System.Windows.Shapes.Shape;
-                                SolidColorBrush stroke = shape != null ? shape.Stroke as SolidColorBrush : null;
-                                if (stroke == null || stroke.Color != Color.FromRgb(0xEF, 0xB1, 0x00) || shape.Fill != null)
-                                    gold = false;
-                            }
+                            FrameworkElement strokedIcon = iconGrid.Children[0] as FrameworkElement;
+                            FrameworkElement filledIcon = iconGrid.Children[1] as FrameworkElement;
+                            if (theme == AppTheme.Dark)
+                                gold = strokedIcon != null && filledIcon != null && strokedIcon.Opacity == 1 && filledIcon.Opacity == 0;
+                            else
+                                gold = strokedIcon != null && filledIcon != null && strokedIcon.Opacity == 0 && filledIcon.Opacity == 1;
                         }
                     }
-                    Assert(gold, "Disconnected dialog uses a stroked #EFB100 warning icon " + theme);
+                    Assert(gold, "Disconnected dialog warning icon is stroked in Dark and a solid triangle in Light " + theme);
                     SolidColorBrush bg = dlg.TryFindResource("DialogBodyBrush") as SolidColorBrush;
                     ResourceDictionary themeDic = ThemeManager.LoadEmbeddedDictionary(theme == AppTheme.Light ? ThemeManager.LightResourceName : ThemeManager.DarkResourceName);
                     Assert(bg != null && themeDic["DialogBodyBrush"] is SolidColorBrush &&
@@ -1576,7 +1588,7 @@ namespace IPbindTest
                 LayoutControl(warn, 640, 700);
 
                 // 1. Gold
-                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush", "LogWarnBrush" })
+                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush" })
                 {
                     object o = warn.TryFindResource(key);
                     Assert(BrushColor(o as Brush) == gold, "Gold token " + key + " is #EFB100 (" + tag + "): " + BrushColor(o as Brush));
@@ -1585,7 +1597,8 @@ namespace IPbindTest
                 List<DependencyObject> wt = new List<DependencyObject>();
                 S9Walk(warn, wt);
                 foreach (DependencyObject d in wt) { TextBlock tb = d as TextBlock; if (tb != null && tb.Text == "BEFORE YOU START") eyebrow = tb; }
-                Assert(eyebrow != null && BrushColor(eyebrow.Foreground) == gold, "BEFORE YOU START eyebrow is #EFB100 (" + tag + "): " + BrushColor(eyebrow == null ? null : eyebrow.Foreground));
+                Color eyebrowWant = theme == AppTheme.Light ? Color.FromRgb(0x1C, 0x1D, 0x1F) : gold;
+                Assert(eyebrow != null && BrushColor(eyebrow.Foreground) == eyebrowWant, "BEFORE YOU START eyebrow follows the warning-style rule (" + tag + "): " + BrushColor(eyebrow == null ? null : eyebrow.Foreground));
                 List<Shape> tri = new List<Shape>();
                 foreach (DependencyObject d in wt) { Shape s = d as Shape; if (s != null) tri.Add(s); }
                 int goldShapes = 0, otherAmber = 0;
@@ -1596,14 +1609,18 @@ namespace IPbindTest
                     if ((f.A > 0 && f != gold && IsAmberish(f)) || (st.A > 0 && st != gold && IsAmberish(st))) otherAmber++;
                 }
                 Assert(goldShapes >= 4 && otherAmber == 0, "Warning triangle and risk icons are #EFB100 (" + tag + "): gold shapes=" + goldShapes + " other amber=" + otherAmber);
+                Color logWarnWant = theme == AppTheme.Light ? Color.FromRgb(0x1C, 0x1D, 0x1F) : gold;
+                Assert(BrushColor(warn.TryFindResource("LogWarnBrush") as Brush) == logWarnWant, "LogWarnBrush follows the warning-style rule (" + tag + ")");
 
                 MainWindowViewModel mainVm = new MainWindowViewModel(new FakeNetworkService(true), () => "19:12:30");
                 mainVm.Initialize();
                 MainWindowView main = new MainWindowView(mainVm);
                 ThemeManager.ApplyTheme(main.Resources, theme);
                 LayoutControl(main, 1120, 782);
-                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush", "LogWarnBrush" })
+                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush" })
                     Assert(BrushColor(main.TryFindResource(key) as Brush) == gold, "Main gold token " + key + " is #EFB100 (" + tag + "): " + BrushColor(main.TryFindResource(key) as Brush));
+                Color mainLogWant = theme == AppTheme.Light ? Color.FromRgb(0x1C, 0x1D, 0x1F) : gold;
+                Assert(BrushColor(main.TryFindResource("LogWarnBrush") as Brush) == mainLogWant, "Main LogWarnBrush follows the warning-style rule (" + tag + ")");
 
                 // 2. Apply / Return colours, borders, glyphs, size, type
                 Button applyBtn = FindByAutomationId<Button>(main, AutomationIds.MainApplyButton);
@@ -1786,7 +1803,8 @@ namespace IPbindTest
                         if (tb != null && tb.Text == s) found = tb;
                     }
                     Color c = BrushColor(found == null ? null : found.Foreground);
-                    Assert(found != null && c == muted, "Warning muted text matches prod " + muted + " (" + tag + "): " + c + " / " + s);
+                    Color wantMuted = (theme == AppTheme.Light && s.StartsWith("If you skip it")) ? Color.FromRgb(0x1C, 0x1D, 0x1F) : muted;
+                    Assert(found != null && c == wantMuted, "Warning muted text matches prod " + wantMuted + " (" + tag + "): " + c + " / " + s);
                 }
                 Border card = null;
                 foreach (DependencyObject d in all)
@@ -1954,7 +1972,7 @@ namespace IPbindTest
                         else if (c != Colors.Transparent)
                         {
                             Color body = BrushColor(view.Background);
-                            if (c != body) { colorOk = false; strokes = false; }
+                            if (c != body && c != Color.FromRgb(0xFF, 0xF8, 0xDB)) { colorOk = false; strokes = false; }
                         }
                     }
                     colorOk = colorOk && amberCount > 0;
@@ -3122,5 +3140,156 @@ namespace IPbindTest
                 using (FileStream fs = File.Create(System.IO.Path.Combine(outDir, "reminder-card-" + pct + ".png"))) enc.Save(fs);
             }
         }
+
+        static void TestWarningStyleD()
+        {
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Light, AppTheme.Dark })
+            {
+                string tag = theme.ToString();
+                DhcpReminderView warn = new DhcpReminderView();
+                ThemeManager.ApplyTheme(warn.Resources, theme);
+                LayoutControl(warn, 640, 760);
+                Border panel = FindByAutomationId<Border>(warn, "DhcpReminder.RiskPanel");
+                Assert(panel != null, "Startup dialog has the risk panel (" + tag + ")");
+                if (panel != null && theme == AppTheme.Light)
+                {
+                    Assert(BrushColor(panel.Background) == Color.FromRgb(0xFF, 0xF8, 0xDB), "Light startup risk panel is #FFF8DB: " + BrushColor(panel.Background));
+                    Assert(panel.BorderThickness.Left == 4 && panel.BorderThickness.Top == 0 && panel.BorderThickness.Right == 0 && panel.BorderThickness.Bottom == 0,
+                        "Light startup risk panel has a 4 DIP left bar");
+                    Assert(BrushColor(panel.BorderBrush) == Color.FromRgb(0xEF, 0xB1, 0x00), "Light startup risk panel left bar is #EFB100");
+                    Assert(panel.CornerRadius.TopLeft == 0, "Light startup risk panel has square corners");
+                }
+
+                DisconnectedInterfaceDialogWindow dlg = new DisconnectedInterfaceDialogWindow("The interface 'Test-LAN' is currently 'Down', not connected.", theme);
+                Border confirm = FindByAutomationId<Border>(dlg.Content as DependencyObject, AutomationIds.DisconnectedDialog + ".WarningPanel");
+                if (confirm == null) confirm = FindByAutomationId<Border>(dlg, AutomationIds.DisconnectedDialog + ".WarningPanel");
+                Assert(confirm != null, "Interface not connected dialog has the warning panel (" + tag + ")");
+                if (confirm != null && theme == AppTheme.Light)
+                {
+                    Assert(BrushColor(confirm.Background) == Color.FromRgb(0xFF, 0xF8, 0xDB), "Light confirm panel is #FFF8DB: " + BrushColor(confirm.Background));
+                    Assert(confirm.BorderThickness.Left == 4 && confirm.BorderThickness.Top == 0, "Light confirm panel has a 4 DIP left bar");
+                }
+
+                MainWindowViewModel vm = new MainWindowViewModel(new FakeNetworkService(true), () => "19:12:30");
+                vm.Initialize();
+                vm.ApplyCommand.Execute(null);
+                MainWindowView main = new MainWindowView(vm);
+                ThemeManager.ApplyTheme(main.Resources, theme);
+                LayoutControl(main, 1120, 782);
+                Border banner = FindByAutomationId<Border>(main, AutomationIds.MainBanner);
+                Assert(banner != null && vm.BannerKind == BannerKind.Amber, "Main banner is the bound-addresses warning (" + tag + ") kind=" + vm.BannerKind);
+                if (banner != null)
+                {
+                    Assert(banner.BorderThickness.Left == 4 && banner.BorderThickness.Top == 0 && banner.BorderThickness.Right == 0 && banner.BorderThickness.Bottom == 0,
+                        "Bound-addresses banner has a 4 DIP left bar (" + tag + "): " + banner.BorderThickness);
+                    Assert(banner.CornerRadius.TopLeft == 0, "Bound-addresses banner has square corners (" + tag + ")");
+                    Assert(BrushColor(banner.BorderBrush) == Color.FromRgb(0xEF, 0xB1, 0x00), "Bound-addresses banner left bar is #EFB100 (" + tag + ")");
+                    Color tint = theme == AppTheme.Light ? Color.FromRgb(0xFF, 0xF8, 0xDB) : Color.FromRgb(0x37, 0x33, 0x28);
+                    Assert(BrushColor(banner.Background) == tint, "Bound-addresses banner tint (" + tag + "): " + BrushColor(banner.Background));
+                }
+                Border divider = null;
+                Button show = FindByAutomationId<Button>(main, AutomationIds.MainShowCurrentButton);
+                List<DependencyObject> all = new List<DependencyObject>();
+                S9Walk(main, all);
+                foreach (DependencyObject d in all)
+                {
+                    Border b = d as Border;
+                    if (b != null && Math.Abs(b.Width - 1) < 0.1 && Math.Abs(b.Height - 24) < 0.1) divider = b;
+                }
+                Color dividerWant = theme == AppTheme.Light ? Color.FromRgb(0xC8, 0xC8, 0xC8) : Color.FromRgb(0x3A, 0x3A, 0x3A);
+                Assert(divider != null && BrushColor(divider.Background) == dividerWant, "Gateway divider is neutral (" + tag + "): " + BrushColor(divider == null ? null : divider.Background));
+                Color showWant = theme == AppTheme.Light ? Color.FromRgb(0xC8, 0xC8, 0xC8) : Color.FromRgb(0x80, 0x80, 0x80);
+                Assert(show != null && BrushColor(show.BorderBrush) == showWant, "Show Current has its own neutral border (" + tag + "): " + BrushColor(show == null ? null : show.BorderBrush));
+            }
+        }
+
+        static void TestDarkWarningBaselineAndPdfLayout(string snapDir)
+        {
+            string outDir = string.IsNullOrEmpty(snapDir)
+                ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "warn-base")
+                : snapDir;
+            Directory.CreateDirectory(outDir);
+            RenderFramed(outDir, "baseline-startup-dark-175.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Dark, 175, false);
+            DisconnectedInterfaceDialogWindow dw = new DisconnectedInterfaceDialogWindow("The interface 'Test-LAN' is currently 'Down', not connected.", AppTheme.Dark);
+            UIElement content = dw.Content as UIElement;
+            dw.Content = null;
+            RenderFramed(outDir, "baseline-disconnected-dark-175.png", BuildInfo.AppName + " - Interface not connected", content, 560, 420, AppTheme.Dark, 175, false);
+            Assert(Sha256File(System.IO.Path.Combine(outDir, "baseline-startup-dark-175.png")) == "0D982497BF53EBE5E5579371CF84924079CC69322ABFD3304ACEA5D373F974FB",
+                "Dark startup dialog is pixel-identical to the 436bb6a baseline");
+            Assert(Sha256File(System.IO.Path.Combine(outDir, "baseline-disconnected-dark-175.png")) == "4238286E4F5F5264900B15EA844D277F2489127BF2987A89ED48992A288F8BDA",
+                "Dark Interface not connected dialog is pixel-identical to the 436bb6a baseline");
+
+            byte[] pdf = HelpTopicRegistry.CreateAll()[0].BuildPdfBytes();
+            string ascii = Encoding.GetEncoding(28591).GetString(pdf);
+            int pages = System.Text.RegularExpressions.Regex.Matches(ascii, @"/Type /Page\b").Count;
+            Assert(pages == 2, "What PDF stays at 2 pages (" + pages + ")");
+            int split = ascii.IndexOf("/Count 2", StringComparison.Ordinal);
+            int same = ascii.IndexOf("(Same street, same range)", StringComparison.Ordinal);
+            int page2 = ascii.IndexOf("Page 2 of 2", StringComparison.Ordinal);
+            // Page streams are in order; the first footer marks the end of page 1.
+            int page1Footer = ascii.IndexOf("Page 1 of 2", StringComparison.Ordinal);
+            Assert(same > page1Footer && page1Footer > 0, "What PDF puts Same street, same range on page 2");
+
+            System.Text.RegularExpressions.MatchCollection texts = System.Text.RegularExpressions.Regex.Matches(ascii, @"/F([123]) ([0-9.]+) Tf ([0-9.]+) ([0-9.]+) Td \(((?:\\.|[^\\)])*)\) Tj");
+            bool straight = false;
+            foreach (System.Text.RegularExpressions.Match m in texts)
+            {
+                string body = m.Groups[5].Value;
+                if (body.IndexOf('"') >= 0 || body.IndexOf('\'') >= 0) straight = true;
+            }
+            Assert(!straight, "Help PDF content has no straight quotes");
+
+            double prevY = double.NaN;
+            double prevSize = 0;
+            bool leadingOk = true;
+            int leadingPairs = 0;
+            foreach (System.Text.RegularExpressions.Match m in texts)
+            {
+                double size = double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+                double y = double.Parse(m.Groups[4].Value, System.Globalization.CultureInfo.InvariantCulture);
+                if (Math.Abs(size - 10) < 0.01 && !double.IsNaN(prevY) && Math.Abs(prevSize - 10) < 0.01)
+                {
+                    double gap = prevY - y;
+                    if (gap > 8.0 && gap < 16.5)
+                    {
+                        leadingPairs++;
+                        if (gap / size < 1.35) leadingOk = false;
+                    }
+                }
+                prevY = y;
+                prevSize = size;
+            }
+            Assert(leadingOk && leadingPairs >= 4, "Help PDF body leading is at least 1.35 (" + leadingPairs + " line pairs)");
+
+            bool leftOk = true;
+            int leftCount = 0;
+            foreach (System.Text.RegularExpressions.Match m in texts)
+            {
+                double size = double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+                double x = double.Parse(m.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
+                string body = m.Groups[5].Value;
+                bool diagramButton = body == "Apply Static IPs" || body == "Return to DHCP";
+                bool prose = Math.Abs(size - 10) < 0.01 || Math.Abs(size - 18) < 0.01 || body.StartsWith("IPbind v", StringComparison.Ordinal) || (m.Groups[1].Value == "2" && Math.Abs(size - 12) < 0.01) || (m.Groups[1].Value == "2" && Math.Abs(size - 11) < 0.01);
+                if (prose && !diagramButton)
+                {
+                    leftCount++;
+                    if (Math.Abs(x - 35.0) > 1.0) leftOk = false;
+                }
+            }
+            Assert(leftOk && leftCount >= 8, "Help PDF prose and band titles share one left edge at 35 pt (" + leftCount + " starts)");
+        }
+
+        static string Sha256File(string path)
+        {
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            using (FileStream fs = File.OpenRead(path))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                StringBuilder sb = new StringBuilder();
+                foreach (byte b in hash) sb.Append(b.ToString("X2"));
+                return sb.ToString();
+            }
+        }
+
     }
 }

@@ -76,9 +76,14 @@ namespace IPbind.Wpf.Services
             for (int i = 7; i < blocks.Count; i++)
             {
                 HelpBlock b = blocks[i];
-                if (b.Kind == HelpBlockKind.SectionHeading) pdf.AddSectionBand(b.Text);
-                else if (b.Kind == HelpBlockKind.Italic) pdf.AddItalicParagraph(b.Text);
-                else if (b.Kind == HelpBlockKind.Paragraph) pdf.AddBodyParagraph(b.Text);
+                if (b.Kind == HelpBlockKind.SectionHeading)
+                {
+                    if (b.PageBreakBefore) pdf.ForceNewPage();
+                    else if (pdf.CursorY < pdf.PageTop - 1) pdf.MoveCursor(-9);
+                    pdf.AddSectionBand(b.Text);
+                }
+                else if (b.Kind == HelpBlockKind.Italic) { pdf.AddItalicParagraph(b.Text); if (i + 1 < blocks.Count && blocks[i + 1].Kind != HelpBlockKind.SectionHeading) pdf.MoveCursor(-4); }
+                else if (b.Kind == HelpBlockKind.Paragraph) { pdf.AddBodyParagraph(b.Text); if (i + 1 < blocks.Count && blocks[i + 1].Kind != HelpBlockKind.SectionHeading) pdf.MoveCursor(-4); }
             }
             return pdf.BuildBytes();
         }
