@@ -143,3 +143,8 @@ Bottom-right footer order is About, Help, Settings. Help uses `FooterButtonStyle
 ## Theme setting (2.3.169b)
 
 - [ ] Settings > General lists Dark, Light, Auto (match Windows). A new install or an upgrade without theme.txt opens Dark. Choosing Light or Auto changes every open window and its title bar without a restart, and the choice remains after restarting. Warning gold stays #EFB100 in both themes (`TestThemeSettings`, UIA).
+
+## Uninstaller and reinstall (2.3.169b)
+
+- [ ] Uninstall prompt: the visible gap between the "Also remove all IPbind Beta data" checkbox and its label is 8 DIP (6-10) at 100%, 150% and 175%. The checkbox is centered on the first text line, clicking the label toggles it, and neither is clipped. Tasks and Finish pages were checked as well; they use Inno's native checklist.
+- [ ] Uninstall with "Also remove all IPbind Beta data" checked removes the install directory and the app data. Reinstalling into an empty folder left by an older uninstaller, or into a folder containing only IPbind files, shows no "Folder Exists" warning. Installing into an unrelated non-empty folder still shows the warning.

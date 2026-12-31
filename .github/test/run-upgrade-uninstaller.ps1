@@ -349,6 +349,39 @@ public static class UuWin {
     L "new pre-uninstall prompt shown"
   }
 
+  L "checking remove-data uninstall and reinstall folder warning"
+  # The new test refuses to run over an existing installation.
+  Uninstall-Silent
+  $deadline = (Get-Date).AddSeconds(15)
+  while ((Test-Path $Key) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+  if (Test-Path $Key) { Fail "previous test installation is still registered: $Key" }
+  $reinstallWork = Join-Path $Work 'uninstall-reinstall'
+  if ($SkipPrompt) {
+    # Build checks files and registry; the UI suite runs the interactive prompt.
+    $silentDir = Join-Path $reinstallWork 'silent-install'
+    $p = Start-Process -FilePath $NewInstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $silentDir + '"')) -Wait -PassThru
+    if ($p.ExitCode -ne 0) { Fail "silent reinstall preparation failed ($($p.ExitCode))" }
+    $u = Start-Process -FilePath (Join-Path $silentDir 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /REMOVEDATA=1' -Wait -PassThru
+    if ($u.ExitCode -ne 0) { Fail "silent uninstall failed ($($u.ExitCode))" }
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Test-Path -LiteralPath $silentDir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+    if (Test-Path -LiteralPath $silentDir) { Fail "install directory remains after silent uninstall: $silentDir" }
+    L "PASS silent uninstall removed the install directory"
+  } else {
+    $reinstallArgs = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'run-uninstall-reinstall.ps1'),
+                       '-NewInstaller', $NewInstaller, '-Work', $reinstallWork)
+    if ($log) { $reinstallArgs += @('-Log', $log) }
+    try {
+      & powershell.exe @reinstallArgs
+      $reinstallExit = $LASTEXITCODE
+    } finally {
+      if ($Out -and (Test-Path -LiteralPath $reinstallWork)) {
+        Get-ChildItem -LiteralPath $reinstallWork -Filter '*.png' -File | Copy-Item -Destination $Out -Force
+      }
+    }
+    if ($reinstallExit -ne 0) { Fail "uninstall/reinstall regression failed ($reinstallExit)" }
+  }
+
   L "upgrade-uninstaller regression passed"
 }
 catch {

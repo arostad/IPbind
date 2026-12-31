@@ -484,6 +484,8 @@ jobs:
           - New in 2.3.169b: the update notice at launch now shows when a newer Beta is available (previously only About > Check for updates found it). Users of 2.3.167b or 2.3.168b must use About > Check for updates once to get 2.3.169b.
           - New in 2.3.169b: the "Interface not connected" confirmation shown by Apply Static IPs, and the startup error notice, use the app's themed dialogs instead of plain Windows message boxes.
           - New in 2.3.169b: Settings > General has a theme choice: Dark, Light or Auto (match Windows). The default is Dark, including after an upgrade, and changing it updates every open window right away.
+          - New in 2.3.169b: the checkbox in the uninstall prompt now sits close to its label at every display scale.
+          - New in 2.3.169b: uninstalling removes the empty install folder, and reinstalling no longer shows "Folder Exists" for an empty folder or a folder that contains only IPbind files.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 

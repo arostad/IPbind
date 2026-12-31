@@ -15,6 +15,7 @@ public static class W {
 '@
 [W]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
 New-Item -ItemType Directory -Force $Out | Out-Null
+. (Join-Path $PSScriptRoot 'inno-checkbox-gap.ps1')
 $log = Join-Path $Out "walk-$Tag.txt"
 function L([string]$s) { $line = "[$((Get-Date).ToString('HH:mm:ss.fff'))] $s"; Add-Content $log $line; Write-Host $line }
 $AE = [System.Windows.Automation.AutomationElement]
@@ -41,6 +42,9 @@ function Shot($win, [string]$name) {
     $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $hh))
     $bmp.Save((Join-Path $Out "$Tag-$name.png")); $g.Dispose(); $bmp.Dispose()
     L "shot $name ($w x $hh)"
+    if ($name -match '^uninst-.*-prompt') {
+      [void](Test-InnoCheckboxGap $win $r.L $r.T (Join-Path $Out "$Tag-$name.png") $name)
+    }
     if ($name -match '^(install-|uninst-.*-prompt)') {
       $clipScript = Join-Path $PSScriptRoot 'check-inno-checkbox-clip.ps1'
       if (Test-Path $clipScript) {

@@ -55,6 +55,8 @@ VersionInfoCopyright=Copyright (C) 2026 Andy Rostad. MIT License.
 DefaultDirName={localappdata}\Programs\{#AppTitle}
 DefaultGroupName={#AppTitle}
 DisableProgramGroupPage=yes
+; NextButtonClick shows this warning only for a folder that is not ours.
+DirExistsWarning=no
 PrivilegesRequired=lowest
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputName}
@@ -120,6 +122,7 @@ Filename: "{app}\{#ExeName}"; Parameters: "--cleanup-update-helper ""{code:OldBe
 
 [Code]
 var
+  UninstallFinished: Boolean;
   RemoveDataRequested: Boolean;
   RemoveDataCheckBox: TNewCheckBox;
 
@@ -362,6 +365,7 @@ end;
 procedure DeleteAppLeftovers;
 var
   AppDir: String;
+  Attempt: Integer;
 begin
   AppDir := ExpandConstant('{app}');
   if DirExists(AppDir) then
@@ -373,7 +377,19 @@ begin
     DeletePattern(AppDir + '\{#ExeName}.*.new');
     DeleteFile(AppDir + '\update-error.txt');
     DeleteFile(AppDir + '\{#ExeName}.update-backup');
-    RemoveDir(AppDir);
+    { Release this folder if the uninstaller was started from inside it. }
+    SetCurrentDir(ExpandConstant('{tmp}'));
+    { RemoveDir removes only an empty directory; unrelated files are preserved. }
+    for Attempt := 1 to 20 do
+    begin
+      if not DirExists(AppDir) then
+        Break;
+      if RemoveDir(AppDir) then
+        Break;
+      Sleep(100);
+    end;
+    Log('IPbind: install folder after uninstall: ' + AppDir +
+      ', exists=' + IntToStr(Ord(DirExists(AppDir))));
   end;
 end;
 
@@ -432,6 +448,52 @@ begin
   end;
 end;
 
+{ Windows draws the checkbox glyph at the left of the caption-less control.
+  Ask the current visual theme for its real size (TFileTime has the same two
+  32-bit fields as SIZE). ScaleX/ScaleY follow the dialog font, so the gap is
+  converted from the window's actual DPI instead. }
+function GapGetDpiForWindow(hWnd: HWND): Cardinal;
+  external 'GetDpiForWindow@user32.dll stdcall';
+
+function GapOpenThemeDataForDpi(hWnd: HWND; ClassList: String; Dpi: Cardinal): INT_PTR;
+  external 'OpenThemeDataForDpi@uxtheme.dll stdcall';
+
+function GapGetThemePartSize(Theme: INT_PTR; DC: INT_PTR; PartId: Integer;
+  StateId: Integer; Rect: Integer; SizeType: Integer; var Size: TFileTime): Integer;
+  external 'GetThemePartSize@uxtheme.dll stdcall';
+
+function GapCloseThemeData(Theme: INT_PTR): Integer;
+  external 'CloseThemeData@uxtheme.dll stdcall';
+
+function UninstallPromptDpi(Form: TSetupForm): Integer;
+begin
+  Result := GapGetDpiForWindow(Form.Handle);
+  if Result <= 0 then
+    Result := 96;
+end;
+
+function UninstallCheckGlyphWidth(Form: TSetupForm): Integer;
+var
+  Dpi: Integer;
+  Theme: INT_PTR;
+  Size: TFileTime;
+begin
+  Dpi := UninstallPromptDpi(Form);
+  Result := (13 * Dpi + 48) div 96;
+  Theme := GapOpenThemeDataForDpi(Form.Handle, 'Button', Dpi);
+  if Theme <> 0 then
+  begin
+    try
+      { BP_CHECKBOX = 3, CBS_UNCHECKEDNORMAL = 1, TS_TRUE = 1. }
+      if GapGetThemePartSize(Theme, 0, 3, 1, 0, 1, Size) = 0 then
+        if Size.dwLowDateTime > 0 then
+          Result := Size.dwLowDateTime;
+    finally
+      GapCloseThemeData(Theme);
+    end;
+  end;
+end;
+
 { Builds the prompt's controls on Form and returns the client height the
   content needs. Run once on a throw-away form to measure, then on the real
   form, so the dialog is exactly as tall as its text (no empty band). }
@@ -486,7 +548,11 @@ begin
   BoxSize := ScaleY(18);
   if BoxSize < ScaleX(16) then
     BoxSize := ScaleX(16);
-  LabelLeft := MarginX + BoxSize + ScaleX(8);
+  { UnclipInnoChecks below moves the control left by Pad; the glyph is drawn
+    at that left edge. Keep the control's padding so the glyph is not clipped,
+    but place the label 8 DIP after the actual glyph. }
+  LabelLeft := MarginX - ScaleX(4) + UninstallCheckGlyphWidth(Form) +
+    (8 * UninstallPromptDpi(Form) + 48) div 96;
   LabelW := Form.ClientWidth - MarginX - LabelLeft;
   NeedH := MeasureWrappedHeight(Form, 'Also remove all {#AppTitle} data (saved IP lists, settings, and the setup reminder)', LabelW);
   LineH := MeasureWrappedHeight(Form, 'Ag', LabelW);
@@ -506,6 +572,9 @@ begin
   RemoveDataCheckBox.Checked := RemoveDataRequested;
   RemoveDataCheckBox.TabOrder := 0;
   UnclipInnoChecks(Form);
+  { The padded checkbox must not cover the label now sitting beside it. }
+  if RemoveDataCheckBox.Left + RemoveDataCheckBox.Width > LabelLeft then
+    RemoveDataCheckBox.Width := LabelLeft - RemoveDataCheckBox.Left;
 
   DataLabel := TNewStaticText.Create(Form);
   DataLabel.Parent := Form;
@@ -809,6 +878,82 @@ begin
   end;
 end;
 
+{ True when every entry is a file IPbind or its installer creates. }
+function IsOwnedInstallEntry(const Name: String): Boolean;
+var
+  N: String;
+begin
+  N := Lowercase(Name);
+  Result :=
+    (N = Lowercase('{#ExeName}')) or
+    (N = Lowercase('{#ExeName}.update-backup')) or
+    (N = Lowercase('{#ExeName}.settings.ini')) or
+    (N = 'license.txt') or
+    (N = 'update-error.txt') or
+    (Pos('.ipbind-update-helper-', N) = 1) or
+    (Pos('.ipbind-write-', N) = 1) or
+    ((Pos('ipbind-installer-v', N) = 1) and (Copy(N, Length(N) - 3, 4) = '.new')) or
+    ((Copy(N, 1, 5) = 'unins') and (Length(N) = 12) and
+      ((Copy(N, 9, 4) = '.exe') or (Copy(N, 9, 4) = '.dat') or (Copy(N, 9, 4) = '.msg')) and
+      (Copy(N, 6, 1) >= '0') and (Copy(N, 6, 1) <= '9') and
+      (Copy(N, 7, 1) >= '0') and (Copy(N, 7, 1) <= '9') and
+      (Copy(N, 8, 1) >= '0') and (Copy(N, 8, 1) <= '9'));
+end;
+
+function FolderIsEmptyOrOwned(const Dir: String): Boolean;
+var
+  FindRec: TFindRec;
+  Previous: String;
+begin
+  Result := False;
+  if RegQueryStringValue(HKCU, UninstallRegKey, 'InstallLocation', Previous) then
+    if CompareText(RemoveBackslashUnlessRoot(Previous), RemoveBackslashUnlessRoot(Dir)) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+
+  Result := True;
+  if FindFirst(AddBackslash(Dir) + '*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+        begin
+          if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) or
+             (FindRec.Attributes and $400 <> 0) or
+             not IsOwnedInstallEntry(FindRec.Name) then
+            Result := False;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Dir: String;
+begin
+  Result := True;
+  if CurPageID <> wpSelectDir then
+    Exit;
+  Dir := WizardForm.DirEdit.Text;
+  if not DirExists(Dir) then
+    Exit;
+  if FolderIsEmptyOrOwned(Dir) then
+  begin
+    Log('IPbind: destination is empty or belongs to IPbind: ' + Dir);
+    Exit;
+  end;
+  if MessageBoxW(WizardForm.Handle,
+       'The folder:' + #13#10 + #13#10 + Dir + #13#10 + #13#10 +
+       'already exists. Would you like to install to that folder anyway?',
+       'Folder Exists', $00000004 or $00000020 or $00000100) <> 6 then
+    Result := False;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
@@ -912,5 +1057,28 @@ begin
     if RemoveDataRequested then
       DeleteAppData;
     DeleteAppLeftovers;
+  end
+  else if CurUninstallStep = usDone then
+  begin
+    { Last chance to remove the empty install folder. }
+    DeleteAppLeftovers;
+    UninstallFinished := True;
   end;
 end;
+
+procedure DeinitializeUninstall;
+begin
+  if UninstallFinished then
+  begin
+    { Remove only an empty directory, after the uninstall has finished. }
+    if DirExists(ExpandConstant('{app}')) then
+    begin
+      SetCurrentDir(ExpandConstant('{tmp}'));
+      RemoveDir(ExpandConstant('{app}'));
+    end;
+  end;
+end;
+
+[UninstallDelete]
+; Remove the install folder only when it is empty.
+Type: dirifempty; Name: "{app}"
