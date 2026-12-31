@@ -47,6 +47,8 @@ namespace IPbindTest
             TestViewModelWorkflow();
             TestCidrMath();
             TestHelpAndPdfExport(snapDir);
+            TestHelpPdfMatchesView(snapDir);
+            TestReminderCardInkCenter(snapDir);
             TestSettingsViewModel();
             TestAboutViewModel();
             TestAllAutomationIdsPresent();
@@ -187,7 +189,7 @@ namespace IPbindTest
             Assert(topics[0].NavTitle == "What is this app actually doing?",
                 "First Help topic nav title is What is this app actually doing?");
 
-            string whatSrc = ReadRepoFile("wpf/Views/HelpView.cs");
+            string whatSrc = ReadRepoFile("wpf/Services/HelpContent.cs");
             string[] required = new string[] {
                 "The addresses in the list are given to YOUR laptop, not to the equipment.",
                 "so the laptop gets one address in each range at the same time.",
@@ -208,7 +210,7 @@ namespace IPbindTest
             Assert(!whatSrc.Contains("Devices talk directly only to neighbors on the same street.") && !whatSrc.Contains("Return to DHCP moves the laptop back to its normal home."),
                 "Old street-analogy ending is gone");
 
-            foreach (string copyFile in new string[] { "wpf/Views/HelpView.cs", "wpf/Services/HelpTopics.cs", "wpf/Views/SettingsView.cs", "README.md" })
+            foreach (string copyFile in new string[] { "wpf/Services/HelpContent.cs", "wpf/Views/SettingsView.cs", "README.md" })
             {
                 string copy = ReadRepoFile(copyFile);
                 Assert(!copy.Contains("toward the equipment network") && !copy.Contains("adds no route to the internet"),
@@ -231,7 +233,7 @@ namespace IPbindTest
             Assert(!releaseWorkflow.Contains("New in ${VERSION}"),
                 "Beta release notes do not use a version placeholder that relabels historical bullets");
 
-            foreach (string dnsFile in new string[] { "wpf/Views/SettingsView.cs", "wpf/Views/HelpView.cs", "wpf/Services/HelpTopics.cs", "README.md" })
+            foreach (string dnsFile in new string[] { "wpf/Views/SettingsView.cs", "wpf/Services/HelpContent.cs", "README.md" })
             {
                 string dnsCopy = ReadRepoFile(dnsFile);
                 Assert(!dnsCopy.Contains("and replaces the DNS servers"),
@@ -359,6 +361,116 @@ namespace IPbindTest
                 if (hit != null) return hit;
             }
             return null;
+        }
+
+
+        static void TestHelpPdfMatchesView(string snapDir)
+        {
+            string outDir = string.IsNullOrEmpty(snapDir)
+                ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "help-pdf")
+                : snapDir;
+            Directory.CreateDirectory(outDir);
+
+            foreach (HelpTopic topic in HelpTopicRegistry.CreateAll())
+            {
+                HelpViewModel vm = new HelpViewModel(topic.Id);
+                HelpView view = new HelpView(vm);
+                view.Measure(new Size(980, 1400));
+                view.Arrange(new Rect(0, 0, 980, 1400));
+                view.UpdateLayout();
+
+                List<string> expected = new List<string>();
+                DependencyObject content = FindByAutomationId<DependencyObject>(view, AutomationIds.HelpContentScroll);
+                CollectHelpText(content ?? view, expected);
+                byte[] pdf = topic.BuildPdfBytes();
+                string pdfPath = System.IO.Path.Combine(outDir, "help-" + topic.Id + ".pdf");
+                File.WriteAllBytes(pdfPath, pdf);
+                string extracted = ExtractPdfText(pdf);
+                string normPdf = NormalizeHelpText(extracted);
+
+                int cursor = 0;
+                int missing = 0;
+                foreach (string item in expected)
+                {
+                    string needle = NormalizeHelpText(item);
+                    if (needle.Length == 0) continue;
+                    int at = normPdf.IndexOf(needle, cursor, StringComparison.Ordinal);
+                    if (at < 0)
+                    {
+                        missing++;
+                        Console.WriteLine("FAIL Help PDF '" + topic.Id + "' missing or out of order: " + item);
+                    }
+                    else cursor = at + needle.Length;
+                }
+                Assert(expected.Count > 0, "Help view '" + topic.Id + "' exposes topic text");
+                Assert(missing == 0, "Help PDF '" + topic.Id + "' contains every Help view heading and paragraph in order (" + expected.Count + " strings, " + missing + " missing)");
+
+                if (topic.Id == HelpTopicRegistry.WhatTopicId)
+                {
+                    string raw = Encoding.ASCII.GetString(pdf);
+                    Assert(raw.Contains("10.10.10.98") && raw.Contains("192.168.1.98") && raw.Contains("192.168.0.98"),
+                        "What PDF draws the laptop branch addresses");
+                    Assert(raw.Contains("Signal Controller") && raw.Contains("Xing Controller") && raw.Contains("Operator Panel") && raw.Contains("VFD") && raw.Contains("PLC"),
+                        "What PDF draws the equipment names");
+                    Assert(raw.Contains(" re f"), "What PDF uses filled header bands");
+                }
+            }
+        }
+
+        static void CollectHelpText(DependencyObject root, List<string> into)
+        {
+            if (root is HelpNetworkDiagram) return;
+            TextBlock tb = root as TextBlock;
+            if (tb != null && !string.IsNullOrWhiteSpace(tb.Text))
+                into.Add(tb.Text);
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+                CollectHelpText(VisualTreeHelper.GetChild(root, i), into);
+        }
+
+        static string NormalizeHelpText(string s)
+        {
+            if (s == null) return "";
+            StringBuilder sb = new StringBuilder();
+            bool space = false;
+            foreach (char ch in s)
+            {
+                char c = ch;
+                if (c == '\u2018' || c == '\u2019') c = '\'';
+                if (c == '\u201C' || c == '\u201D') c = '"';
+                if (char.IsWhiteSpace(c))
+                {
+                    space = true;
+                    continue;
+                }
+                if (space && sb.Length > 0) sb.Append(' ');
+                space = false;
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        static string ExtractPdfText(byte[] pdf)
+        {
+            string ascii = Encoding.ASCII.GetString(pdf);
+            StringBuilder sb = new StringBuilder();
+            System.Text.RegularExpressions.MatchCollection ms =
+                System.Text.RegularExpressions.Regex.Matches(ascii, @"\((?:\\.|[^\\)])*\)\s*Tj");
+            foreach (System.Text.RegularExpressions.Match m in ms)
+            {
+                string lit = m.Value;
+                int end = lit.LastIndexOf(')');
+                string body = lit.Substring(1, end - 1);
+                StringBuilder one = new StringBuilder();
+                for (int i = 0; i < body.Length; i++)
+                {
+                    if (body[i] == '\\' && i + 1 < body.Length) { one.Append(body[i + 1]); i++; }
+                    else one.Append(body[i]);
+                }
+                sb.Append(one.ToString());
+                sb.Append(' ');
+            }
+            return sb.ToString();
         }
 
         static void TestHelpAndPdfExport(string snapDir)
@@ -1409,7 +1521,7 @@ namespace IPbindTest
             string readme = ReadRepoFile("README.md");
             Assert(readme.Contains("adapter-wide") && readme.Contains("Return to DHCP"),
                 "Stage2 README says DNS is adapter-wide until Return to DHCP");
-            string help = ReadRepoFile("wpf/Services/HelpTopics.cs");
+            string help = ReadRepoFile("wpf/Services/HelpContent.cs");
             Assert(help.Contains("adapter-wide") && help.Contains("Return to DHCP"),
                 "Stage2 Help text says DNS is adapter-wide until Return to DHCP");
 
@@ -2907,6 +3019,108 @@ namespace IPbindTest
             };
             b.Child = p;
             return b;
+        }
+
+        static void TestReminderCardInkCenter(string snapDir)
+        {
+            string outDir = string.IsNullOrEmpty(snapDir)
+                ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "reminder-ink")
+                : snapDir;
+            Directory.CreateDirectory(outDir);
+            foreach (int pct in new int[] { 100, 150, 175 })
+            {
+                DhcpReminderView view = new DhcpReminderView();
+                ThemeManager.ApplyTheme(view.Resources, AppTheme.Dark);
+                double scale = pct / 100.0;
+                double dpi = 96.0 * scale;
+                const double width = 640;
+                const double height = 760;
+                view.Measure(new Size(width, height));
+                view.Arrange(new Rect(0, 0, width, height));
+                view.UpdateLayout();
+                int pxW = (int)Math.Round(width * scale);
+                int pxH = (int)Math.Round(height * scale);
+                RenderTargetBitmap rtb = new RenderTargetBitmap(pxW, pxH, dpi, dpi, PixelFormats.Pbgra32);
+                rtb.Render(view);
+                int stride = pxW * 4;
+                byte[] px = new byte[stride * pxH];
+                rtb.CopyPixels(px, stride, 0);
+
+                Border replica = FindByAutomationId<Border>(view, "DhcpReminder.ButtonReplica");
+                TextBlock head = FindByAutomationId<TextBlock>(view, "DhcpReminder.ReplicaHeading");
+                TextBlock desc = FindByAutomationId<TextBlock>(view, "DhcpReminder.ReplicaDescription");
+                if (replica == null || head == null || desc == null)
+                {
+                    Assert(false, "Before you start card exposes the button replica and its text at " + pct + "%");
+                    continue;
+                }
+                Rect rb = replica.TransformToAncestor(view).TransformBounds(new Rect(0, 0, replica.ActualWidth, replica.ActualHeight));
+                Rect hb = head.TransformToAncestor(view).TransformBounds(new Rect(0, 0, head.ActualWidth, head.ActualHeight));
+                Rect db = desc.TransformToAncestor(view).TransformBounds(new Rect(0, 0, desc.ActualWidth, desc.ActualHeight));
+
+                int x0 = (int)Math.Floor(Math.Min(hb.Left, db.Left) * scale) - 1;
+                int x1 = (int)Math.Ceiling(Math.Max(hb.Right, db.Right) * scale) + 1;
+                int y0 = (int)Math.Floor(rb.Top * scale) - (int)Math.Ceiling(30 * scale);
+                int y1 = (int)Math.Ceiling(rb.Bottom * scale) + (int)Math.Ceiling(30 * scale);
+                x0 = Math.Max(0, x0); y0 = Math.Max(0, y0);
+                x1 = Math.Min(pxW - 1, x1); y1 = Math.Min(pxH - 1, y1);
+
+                // Card background: sample just left of the text column, above the text.
+                int bgX = Math.Max(0, x0 - (int)Math.Round(6 * scale));
+                int bgY = Math.Max(0, (int)Math.Floor(rb.Top * scale) - (int)Math.Round(8 * scale));
+                int bi = bgY * stride + bgX * 4;
+                int bgB = px[bi], bgG = px[bi + 1], bgR = px[bi + 2];
+
+                int inkTop = -1, inkBottom = -1;
+                for (int y = y0; y <= y1; y++)
+                {
+                    bool rowInk = false;
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        int i = y * stride + x * 4;
+                        int d = Math.Abs(px[i] - bgB) + Math.Abs(px[i + 1] - bgG) + Math.Abs(px[i + 2] - bgR);
+                        if (d > 90) { rowInk = true; break; }
+                    }
+                    if (rowInk)
+                    {
+                        if (inkTop < 0) inkTop = y;
+                        inkBottom = y;
+                    }
+                }
+
+                // Button vertical extent from its own blue fill, in the middle of the replica.
+                int bx = (int)Math.Round((rb.Left + rb.Width / 2) * scale);
+                int btnTop = -1, btnBottom = -1;
+                Color rc = ((SolidColorBrush)replica.Background).Color;
+                for (int y = y0; y <= y1; y++)
+                {
+                    int i = y * stride + bx * 4;
+                    if (Math.Abs(px[i] - rc.B) < 12 && Math.Abs(px[i + 1] - rc.G) < 12 && Math.Abs(px[i + 2] - rc.R) < 12)
+                    {
+                        if (btnTop < 0) btnTop = y;
+                        btnBottom = y;
+                    }
+                }
+
+                double inkCenterDip = ((inkTop + inkBottom + 1) / 2.0) / scale;
+                double btnCenterDip = ((btnTop + btnBottom + 1) / 2.0) / scale;
+                double delta = inkCenterDip - btnCenterDip;
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "REMINDER INK {0}%: button px {1}-{2}, text ink px {3}-{4}, ink center {5:F2} DIP, button center {6:F2} DIP, delta {7:F2} DIP, bg {8},{9},{10}",
+                    pct, btnTop, btnBottom, inkTop, inkBottom, inkCenterDip, btnCenterDip, delta, bgR, bgG, bgB));
+                Assert(inkTop >= 0 && btnTop >= 0 && Math.Abs(delta) <= 2.0,
+                    string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "Before you start: card text ink is centered on the Return to DHCP replica within 2 DIP at {0}% (delta {1:F2} DIP)", pct, delta));
+
+                int cx0 = Math.Max(0, (int)Math.Floor(rb.Left * scale) - (int)Math.Round(20 * scale));
+                int cy0 = y0;
+                int cw = Math.Min(pxW - cx0, x1 - cx0 + 1 + (int)Math.Round(20 * scale));
+                int ch = Math.Min(pxH - cy0, y1 - cy0 + 1);
+                CroppedBitmap crop = new CroppedBitmap(rtb, new Int32Rect(cx0, cy0, cw, ch));
+                PngBitmapEncoder enc = new PngBitmapEncoder();
+                enc.Frames.Add(BitmapFrame.Create(crop));
+                using (FileStream fs = File.Create(System.IO.Path.Combine(outDir, "reminder-card-" + pct + ".png"))) enc.Save(fs);
+            }
         }
     }
 }

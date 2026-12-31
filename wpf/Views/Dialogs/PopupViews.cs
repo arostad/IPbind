@@ -178,6 +178,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 BorderThickness = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            AutomationProperties.SetAutomationId(replica, "DhcpReminder.ButtonReplica");
             replica.SetResourceReference(Border.BackgroundProperty, "ReturnBgBrush");
             replica.Child = new TextBlock
             {
@@ -191,7 +192,7 @@ namespace IPbind.Wpf.Views.Dialogs
             Grid.SetColumn(replica, 0);
             cardGrid.Children.Add(replica);
 
-            StackPanel cardCopy = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            StackPanel cardCopy = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -6, 0, 0) };
             TextBlock cardHead = new TextBlock
             {
                 Text = "Look for this button in the main window",
@@ -207,6 +208,8 @@ namespace IPbind.Wpf.Views.Dialogs
                 Margin = new Thickness(0, 1, 0, 0)
             };
             cardDesc.SetResourceReference(TextBlock.ForegroundProperty, "DialogMutedBrush");
+            AutomationProperties.SetAutomationId(cardHead, "DhcpReminder.ReplicaHeading");
+            AutomationProperties.SetAutomationId(cardDesc, "DhcpReminder.ReplicaDescription");
             cardCopy.Children.Add(cardHead);
             cardCopy.Children.Add(cardDesc);
             Grid.SetColumn(cardCopy, 2);

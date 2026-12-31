@@ -74,6 +74,110 @@ namespace IPbind.Wpf.Services
             y -= 8;
         }
 
+
+        public double CursorY { get { return y; } }
+        public double LeftMargin { get { return MarginLeft; } }
+        public double RightEdge { get { return PageWidth - MarginRight; } }
+        public double UsableWidth { get { return ContentWidth; } }
+        public double BottomLimit { get { return MarginBottom; } }
+        public double PageTop { get { return PageHeight - MarginTop; } }
+
+        public void MoveCursor(double dy) { y += dy; }
+        public void SetCursor(double value) { y = value; }
+
+        public void Ensure(double needed) { EnsureSpace(needed); }
+
+        public void BeginPageIfNeeded(double needed)
+        {
+            if (y - needed < MarginBottom) NewPage();
+        }
+
+        public void ForceNewPage() { NewPage(); }
+
+        public void AppendRaw(string ops) { current.Append(ops); }
+
+        public void Track(double bottom, double top) { TrackInk(bottom, top); }
+
+        public void DrawRawText(string fontKey, double size, double x, double yPos, string text, string rgb)
+        {
+            DrawText(fontKey, size, x, yPos, text, rgb);
+        }
+
+        public void AddSectionBand(string text)
+        {
+            EnsureSpace(36);
+            y -= 2;
+            double bandH = 18;
+            double bandBottom = y - 5;
+            TrackInk(bandBottom, bandBottom + bandH);
+            current.AppendFormat(CultureInfo.InvariantCulture,
+                "{0} rg {1:F1} {2:F1} {3:F1} {4:F1} re f 0 g\n",
+                AccentRg, MarginLeft, bandBottom, ContentWidth, bandH);
+            DrawText("F2", 11, MarginLeft + 8, y, text, "1 1 1");
+            y -= 18;
+        }
+
+        public void AddItalicParagraph(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            List<string> lines = WrapToWidth(text, "F1", 10, ContentWidth - 8);
+            foreach (string line in lines)
+            {
+                EnsureSpace(13);
+                DrawText("F3", 10, MarginLeft + 4, y, line, BodyRg);
+                y -= 12.2;
+            }
+            y -= 2;
+        }
+
+        public void AddBodyParagraph(string text)
+        {
+            AddParagraph(text);
+        }
+
+        public void AddCallout(string heading, IList<string> paragraphs)
+        {
+            double pad = 10;
+            double inner = ContentWidth - 16 - pad;
+            List<string> headLines = WrapToWidth(heading, "F2", 12, inner);
+            List<List<string>> paraLines = new List<List<string>>();
+            double h = 12 + headLines.Count * 15;
+            foreach (string para in paragraphs)
+            {
+                List<string> lines = WrapToWidth(para, "F1", 10, inner);
+                paraLines.Add(lines);
+                h += lines.Count * 12.2 + 4;
+            }
+            h += 8;
+            EnsureSpace(h + 8);
+            double top = y + 10;
+            double bottom = top - h;
+            TrackInk(bottom, top);
+            current.AppendFormat(CultureInfo.InvariantCulture,
+                "0.945 0.953 0.965 rg {0:F1} {1:F1} {2:F1} {3:F1} re f\n",
+                MarginLeft, bottom, ContentWidth, h);
+            current.AppendFormat(CultureInfo.InvariantCulture,
+                "{0} rg {1:F1} {2:F1} 3.2 {3:F1} re f 0 g\n",
+                AccentRg, MarginLeft, bottom, h);
+            double ty = top - 16;
+            foreach (string line in headLines)
+            {
+                DrawText("F2", 12, MarginLeft + 14, ty, line, BodyRg);
+                ty -= 15;
+            }
+            ty -= 2;
+            foreach (List<string> lines in paraLines)
+            {
+                foreach (string line in lines)
+                {
+                    DrawText("F1", 10, MarginLeft + 14, ty, line, BodyRg);
+                    ty -= 12.2;
+                }
+                ty -= 4;
+            }
+            y = bottom - 12;
+        }
+
         public void AddHeading(string text)
         {
             // Keep a heading with at least the start of the content under it.
@@ -296,7 +400,7 @@ namespace IPbind.Wpf.Services
             objects.Add("<< /Type /Pages /Kids [" + kids + "] /Count " + totalPages + " >>");
             objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
             objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
-            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+            objects.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>");
 
             for (int i = 0; i < totalPages; i++)
             {

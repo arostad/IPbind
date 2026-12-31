@@ -148,3 +148,8 @@ Bottom-right footer order is About, Help, Settings. Help uses `FooterButtonStyle
 
 - [ ] Uninstall prompt: the visible gap between the "Also remove all IPbind Beta data" checkbox and its label is 8 DIP (6-10) at 100%, 150% and 175%. The checkbox is centered on the first text line, clicking the label toggles it, and neither is clipped. Tasks and Finish pages were checked as well; they use Inno's native checklist.
 - [ ] Uninstall with "Also remove all IPbind Beta data" checked removes the install directory and the app data. Reinstalling into an empty folder left by an older uninstaller, or into a folder containing only IPbind files, shows no "Folder Exists" warning. Installing into an unrelated non-empty folder still shows the warning.
+
+## Help PDF export and startup reminder (2.3.169b)
+
+- [ ] Every Help topic that offers Export PDF produces a PDF whose extracted text contains every heading and paragraph shown in that Help topic, in the same order and with the same characters. "What is this app actually doing?" includes the diagram (drawn as vector art), the headline callout, "Same street, same range", both "What DHCP is" paragraphs, and "Advanced: Gateway support (optional)" with its italic disclaimer (TestHelpPdfMatchesView). The CIDR export stays one centered page and passes .github/test/check_pdf.py.
+- [ ] In the startup "Before you start" dialog, the text beside the Return to DHCP replica is vertically centered on that button: the visible ink from the heading's cap top to the last line's descender is within 2 DIP of the button's vertical center at 100%, 150% and 175% (TestReminderCardInkCenter).

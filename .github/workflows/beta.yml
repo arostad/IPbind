@@ -486,6 +486,8 @@ jobs:
           - New in 2.3.169b: Settings > General has a theme choice: Dark, Light or Auto (match Windows). The default is Dark, including after an upgrade, and changing it updates every open window right away.
           - New in 2.3.169b: the checkbox in the uninstall prompt now sits close to its label at every display scale.
           - New in 2.3.169b: uninstalling removes the empty install folder, and reinstalling no longer shows "Folder Exists" for an empty folder or a folder that contains only IPbind files.
+          - New in 2.3.169b: Help > Export PDF now matches the Help topic on screen, including the network diagram.
+          - New in 2.3.169b: the text beside the Return to DHCP example in the startup Before you start dialog is centered on that button.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 

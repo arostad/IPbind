@@ -97,18 +97,23 @@ def check_ranges(pi, words, fails):
     if header is None or notes is None:
         fails.append("page %d: Address Range header not found" % (pi+1))
         return
+    # The Help view lists CIDR, Address Range, then Type, so Type may sit between the range and Notes.
+    kind = next((w for w in words if w[4] == 'Type' and abs(w[1] - header[1]) < 1 and w[0] > header[0]), None)
+    right = notes[0]
+    if kind is not None and header[0] < kind[0] < notes[0]:
+        right = kind[0]
     starts, dashes, ends = [], [], []
     for start, end in expected:
         a = next((w for w in words if w[4] == start and abs(w[0] - header[0]) < 20 and w[1] > header[1]), None)
         if a is None:
             fails.append("page %d: address range starting at %s not found" % (pi+1, start))
             continue
-        row = sorted([w for w in words if abs(w[1] - a[1]) < 1 and header[0] - 1 <= w[0] < notes[0] - 1],
+        row = sorted([w for w in words if abs(w[1] - a[1]) < 1 and header[0] - 1 <= w[0] < right - 1],
                      key=lambda w: w[0])
         if [w[4] for w in row] != [start, '-', end]:
             fails.append("page %d: unexpected address range row %s" % (pi+1, [w[4] for w in row]))
             continue
-        if not (row[0][2] < row[1][0] and row[1][2] < row[2][0] and row[2][2] < notes[0]):
+        if not (row[0][2] < row[1][0] and row[1][2] < row[2][0] and row[2][2] < right):
             fails.append("page %d: address range sub-columns overlap for %s" % (pi+1, start))
         starts.append(row[0][0])
         dashes.append(row[1][0])
