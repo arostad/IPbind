@@ -534,3 +534,28 @@ jobs:
           path: wpf-uia-out/
           retention-days: 1
           if-no-files-found: warn
+
+  # Check the PDF exported through the live Help button by wpf-beta.
+  # A failure here fails the UI suite and therefore blocks beta publication.
+  wpf-beta-pdf:
+    needs: wpf-beta
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Download the PDF exported by the WPF UI test
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ui-shots-wpf-beta
+          path: wpf-uia-out/
+      - name: Install Poppler
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends poppler-utils
+          command -v pdftotext
+          command -v pdftoppm
+      - name: Check exported CIDR PDF layout
+        run: |
+          set -euo pipefail
+          test -s wpf-uia-out/uia-cidr.pdf
+          python3 .github/test/check_pdf.py wpf-uia-out/uia-cidr.pdf

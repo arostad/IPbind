@@ -213,6 +213,31 @@ namespace IPbindTest
                 Assert(copy.Contains("only reach equipment in their own ranges"),
                     "Gateway copy says the addresses reach equipment in their own ranges in " + copyFile);
             }
+            string releaseWorkflow = ReadRepoFile(".github/workflows/beta.yml");
+            string[] notes167 = new string[] {
+                "Beta now uses a new WPF interface (Layout C)",
+                "added a Settings window with General",
+                "portable copies now store settings in a .settings.ini file",
+                "added a built-in Help window with a CIDR Notation & Subnet Reference topic",
+                "wired launch and manual in-app update checks in the WPF UI",
+                "fixed mixed-DPI window scaling and clipping"
+            };
+            foreach (string note in notes167)
+                Assert(releaseWorkflow.Contains("- New in 2.3.167b: " + note),
+                    "2.3.167b release note is pinned to its version: " + note);
+            Assert(!releaseWorkflow.Contains("New in ${VERSION}"),
+                "Beta release notes do not use a version placeholder that relabels historical bullets");
+
+            foreach (string dnsFile in new string[] { "wpf/Views/SettingsView.cs", "wpf/Views/HelpView.cs", "wpf/Services/HelpTopics.cs", "README.md" })
+            {
+                string dnsCopy = ReadRepoFile(dnsFile);
+                Assert(!dnsCopy.Contains("and replaces the DNS servers"),
+                    "DNS sentence uses plural verb agreement in " + dnsFile);
+                if (dnsFile != "wpf/Services/HelpTopics.cs")
+                    Assert(dnsCopy.Contains("and replace the DNS servers DHCP provided") || dnsCopy.Contains("replacing the ones DHCP provided"),
+                        "DNS sentence says entered DNS servers replace DHCP DNS in " + dnsFile);
+            }
+
             string main = ReadRepoFile("wpf/Views/MainWindow.cs");
             Assert(main.Contains("HelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.WhatTopicId);"),
                 "Footer Help opens the What is this app actually doing? topic");
@@ -552,6 +577,31 @@ namespace IPbindTest
             PumpDispatcher();
             Assert(promptCalledSync, "Deferred privacy consent prompt runs after the toggle returns");
             Assert(chk.IsChecked == false && !svc.LaunchUpdateCheckEnabled, "Declining the deferred privacy consent keeps launch update check off");
+
+            // MainWindow.CreateAboutViewModel supplies a dispatcher callback.
+            // Exercise that same branch, which the default constructor path above does not use.
+            bool appPromptCalled = false;
+            var queue = new System.Collections.Generic.Queue<Action>();
+            FakeSettingsAppService appSvc = new FakeSettingsAppService(true);
+            appSvc.LaunchUpdateCheckEnabled = false;
+            AboutViewModel appVm = new AboutViewModel(appSvc,
+                delegate { appPromptCalled = true; return false; },
+                null, null, delegate(Action action) { queue.Enqueue(action); });
+            AboutView appView = new AboutView(appVm);
+            CheckBox appChk = FindLogicalByAutomationId(appView, AutomationIds.AboutLaunchUpdateCheck) as CheckBox;
+            Assert(appChk != null, "AboutView with the app dispatcher exposes About.LaunchUpdateCheck");
+            ThemeManager.ApplyTheme(appView.Resources, AppTheme.Dark);
+            LayoutControl(appView, AboutWindow.DefaultWidth, AboutWindow.DefaultHeight);
+            appChk.IsChecked = true;
+            Assert(!appPromptCalled && queue.Count == 1,
+                "About with the app dispatcher defers privacy consent off the synchronous toggle");
+            Assert(appChk.IsChecked == false,
+                "About with the app dispatcher stays unchecked until privacy consent is given");
+            while (queue.Count > 0) queue.Dequeue()();
+            Assert(appPromptCalled && appChk.IsChecked == false && !appSvc.LaunchUpdateCheckEnabled,
+                "About with the app dispatcher runs the deferred prompt and respects declined consent");
+            Assert(ReadRepoFile("wpf/Views/MainWindow.cs").Contains("uiInvokeAction: delegate(Action a) { Dispatcher.BeginInvoke(a); },"),
+                "MainWindow gives About the deferred production dispatcher");
         }
 
         static void TestHeadlessEngineBridge()
@@ -861,7 +911,7 @@ namespace IPbindTest
             Assert(gwText.Contains("By default IPbind doesn't add a gateway") && gwText.Contains("the added addresses only reach equipment in their own ranges") && gwText.Contains("regular internet connection, like Wi-Fi, keeps working as usual"),
                 "Stage2 Gateway copy says IPbind adds no gateway by default and keeps the regular internet connection working");
             Assert(gwText.Contains("9999"), "Stage2 Gateway copy keeps the 9999 metric wording");
-            Assert(gwText.Contains("adapter-wide") && gwText.Contains("replaces the DNS servers DHCP provided") && gwText.Contains("Return to DHCP") && gwText.Contains("Keep DHCP"),
+            Assert(gwText.Contains("adapter-wide") && gwText.Contains("and replace the DNS servers DHCP provided") && !gwText.Contains("and replaces the DNS servers") && gwText.Contains("Return to DHCP") && gwText.Contains("Keep DHCP"),
                 "Stage2 Gateway copy says DNS is adapter-wide and replaces DHCP DNS until Return to DHCP, including Keep DHCP");
             Assert(gwText.Contains("Attach to address") && gwText.Contains("only to the gateway"),
                 "Stage2 Gateway copy says Attach to address applies only to the gateway");

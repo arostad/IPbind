@@ -194,7 +194,7 @@ namespace IPbind.Wpf.Views
 
             inner.Children.Add(MakeMutedText(
                 "DNS is adapter-wide: the DNS servers you enter apply to the whole selected adapter, including in Keep DHCP mode, " +
-                "and replaces the DNS servers DHCP provided until Return to DHCP. \"Attach to address\" applies only to the gateway."));
+                "and replace the DNS servers DHCP provided until Return to DHCP. \"Attach to address\" applies only to the gateway."));
 
             TextBlock status = new TextBlock { FontSize = 12, Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap };
             status.SetResourceReference(TextBlock.ForegroundProperty, "GreenTextBrush");
