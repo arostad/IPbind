@@ -15,6 +15,7 @@ public static class Wic {
 '@
 [Wic]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
 New-Item -ItemType Directory -Force $Out | Out-Null
+. (Join-Path $PSScriptRoot 'inno-checkbox-gap.ps1')
 $log = Join-Path $Out "installer-checkboxes-$Tag.txt"
 function L([string]$s) { $line = "[$((Get-Date).ToString('HH:mm:ss.fff'))] $s"; Add-Content $log $line; Write-Host $line }
 $AE = [System.Windows.Automation.AutomationElement]
@@ -40,6 +41,9 @@ function Shot($win, [string]$name) {
   $path = Join-Path $Out "$Tag-$name.png"
   $bmp.Save($path); $g.Dispose(); $bmp.Dispose()
   L "shot $name ($w x $hh) $path"
+  if (-not $AllowClip -and -not $ExpectClip) {
+    [void](Test-InnoCheckboxGap $win $r.L $r.T $path $name)
+  }
   $clipScript = Join-Path $PSScriptRoot 'check-inno-checkbox-clip.ps1'
   & powershell -ExecutionPolicy Bypass -File $clipScript -Path $path -Log $log
   $clipExit = $LASTEXITCODE

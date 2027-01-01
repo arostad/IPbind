@@ -284,6 +284,7 @@ namespace IPbind.Wpf.Views
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.AttachWindow(this, theme);
             SetResourceReference(BackgroundProperty, "DialogBodyBrush");
             ThemeManager.ApplyEmbeddedIcon(this);
 
@@ -292,7 +293,7 @@ namespace IPbind.Wpf.Views
             Content = view;
             aboutView = view;
             aboutVm = viewModel;
-            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
 
             // SizeToContent remeasures in device pixels after a DPI change, so the
             // DIP size drifts (about 2.6 DIP between 168 and 96 DPI). Remember the

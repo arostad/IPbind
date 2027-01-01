@@ -55,6 +55,56 @@ namespace IPbind.Wpf.ViewModels
             set { SetProperty(ref selectedTabIndex, value); }
         }
 
+        // Theme applies and saves immediately; it does not wait for the Gateway Save button.
+        string themeStatus = "";
+        public static readonly string[] ThemeChoices = new string[] { "Dark", "Light", "Auto (match Windows)" };
+
+        public ThemeMode SelectedTheme
+        {
+            get
+            {
+                IThemeSettingsService ts = svc as IThemeSettingsService;
+                return ts != null ? ts.ThemeMode : ThemeMode.Dark;
+            }
+        }
+
+        public int ThemeIndex
+        {
+            get { return (int)SelectedTheme; }
+            set
+            {
+                if (value < 0 || value > (int)ThemeMode.Auto) return;
+                try
+                {
+                    ThemeMode mode = (ThemeMode)value;
+                    if (ThemeController.Current != null)
+                        ThemeController.Current.SetMode(mode);
+                    else
+                    {
+                        IThemeSettingsService ts = svc as IThemeSettingsService;
+                        if (ts != null) ts.ThemeMode = mode;
+                    }
+                    themeStatus = "";
+                }
+                catch (System.Exception ex)
+                {
+                    themeStatus = "Could not save the theme: " + ex.Message;
+                }
+                OnPropertyChanged("ThemeIndex");
+                OnPropertyChanged("SelectedTheme");
+                OnPropertyChanged("ThemeStatus");
+            }
+        }
+
+        public string ThemeStatus { get { return themeStatus; } }
+
+        void ReloadTheme()
+        {
+            if (ThemeController.Current != null) ThemeController.Current.Reload();
+            OnPropertyChanged("ThemeIndex");
+            OnPropertyChanged("SelectedTheme");
+        }
+
         // General tab
         public bool AnyDismissedPopups
         {
@@ -200,6 +250,7 @@ namespace IPbind.Wpf.ViewModels
         {
             StorageResetOutcome res = svc.ResetPortableSettings();
             StorageStatus = res.Message ?? "";
+            if (res.Success) ReloadTheme();
             CanImportInstalled = svc.CanImportInstalled();
             AnyDismissedPopups = svc.AnyDismissedPopups();
             Action h = SettingsSaved;
@@ -209,6 +260,7 @@ namespace IPbind.Wpf.ViewModels
         void ExecuteImportInstalled()
         {
             int n = svc.ImportInstalledSettings();
+            if (n > 0) ReloadTheme();
             CanImportInstalled = svc.CanImportInstalled();
             StorageStatus = n > 0
                 ? "Imported " + n + " settings file(s) from the installed copy."

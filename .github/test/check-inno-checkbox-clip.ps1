@@ -62,6 +62,32 @@ function EdgeX([System.Drawing.Bitmap]$bmp, [int]$x, [int]$width, [int]$yy, [boo
   return -1
 }
 
+# The same scan in compiled C# avoids several minutes per high-DPI run.
+# Keep the PowerShell implementation below as a fallback.
+$compiledSource = Join-Path $PSScriptRoot 'InnoClipScan.cs'
+if ((Test-Path -LiteralPath $Path) -and (Test-Path -LiteralPath $compiledSource) -and -not $env:IPBIND_CLIP_POWERSHELL) {
+  $compiledOk = $false
+  try {
+    if (-not ('InnoClipScan' -as [type])) {
+      Add-Type -Path $compiledSource -ReferencedAssemblies System.Drawing
+    }
+    $compiledOk = $true
+  } catch {
+    Write-Host "NOTE compiled clip check unavailable; using PowerShell: $_"
+  }
+  if ($compiledOk) {
+    try {
+      $fastClips = 0
+      $fastLines = [InnoClipScan]::Scan($Path, [ref]$fastClips)
+      foreach ($line in $fastLines) { Write-ClipLog $line }
+    } catch {
+      Write-ClipLog "FAIL clip-detector error on $Path : $($_.Exception.Message)"
+      exit 2
+    }
+    exit $fastClips
+  }
+}
+
 $clips = 0
 $candidates = 0
 $visited = New-Object 'System.Collections.Generic.HashSet[string]'

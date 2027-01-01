@@ -281,11 +281,11 @@ namespace IPbind.Wpf.Views
             };
             AutomationProperties.SetAutomationId(row, "Help.WhatLegend");
             row.Children.Add(LegendSwatch(true));
-            TextBlock a = new TextBlock { Text = "Your laptop's address", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 22, 0) };
+            TextBlock a = new TextBlock { Text = HelpContent.WhatBlocks()[5].Text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 22, 0) };
             a.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             row.Children.Add(a);
             row.Children.Add(LegendSwatch(false));
-            TextBlock b = new TextBlock { Text = "Equipment address", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            TextBlock b = new TextBlock { Text = HelpContent.WhatBlocks()[6].Text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
             b.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             row.Children.Add(b);
             return row;
@@ -314,6 +314,7 @@ namespace IPbind.Wpf.Views
         {
             StackPanel body = new StackPanel { Margin = new Thickness(20, 16, 20, 20) };
             AutomationProperties.SetAutomationId(body, "Help.WhatSection");
+            IList<HelpBlock> blocks = HelpContent.WhatBlocks();
 
             Border callout = new Border
             {
@@ -327,7 +328,7 @@ namespace IPbind.Wpf.Views
             StackPanel call = new StackPanel();
             TextBlock head = new TextBlock
             {
-                Text = "The addresses in the list are given to YOUR laptop, not to the equipment.",
+                Text = blocks[0].Text,
                 FontSize = 16,
                 FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
@@ -335,10 +336,8 @@ namespace IPbind.Wpf.Views
             };
             head.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             call.Children.Add(head);
-            call.Children.Add(MakeParagraph(
-                "Your equipment is at 192.168.1.10. The list entry 192.168.1.98/24 gives YOUR laptop the address 192.168.1.98, so it's in the same range and can talk to 192.168.1.10. The .98 is your laptop's address, not the equipment's."));
-            call.Children.Add(MakeParagraph(
-                "Several entries exist because different equipment lives in different ranges, so the laptop gets one address in each range at the same time."));
+            call.Children.Add(MakeParagraph(blocks[1].Text));
+            call.Children.Add(MakeParagraph(blocks[2].Text));
             callout.Child = call;
             body.Children.Add(callout);
 
@@ -348,7 +347,7 @@ namespace IPbind.Wpf.Views
             figStack.Children.Add(new HelpNetworkDiagram());
             TextBlock caption = new TextBlock
             {
-                Text = "Each line gives your laptop an address in that equipment's range.",
+                Text = blocks[4].Text,
                 FontSize = 12,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
@@ -360,33 +359,29 @@ namespace IPbind.Wpf.Views
             fig.Child = figStack;
             body.Children.Add(fig);
 
-            body.Children.Add(TextCard("Same street, same range", new string[] {
-                "Think of each subnet as a street. Devices can only talk directly to neighbors on the same street. Equipment often lives on streets your laptop isn't on, so IPbind gives your laptop a house on each of those streets: the addresses in the list. Return to DHCP gives those houses back and moves the laptop home to its usual neighborhood, where it's handed an address automatically."
-            }, null));
-
-            body.Children.Add(TextCard("What DHCP is", new string[] {
-                "On most networks, like at the office or at home, you never have to set your computer's IP address by hand. A DHCP server, usually built into the router or firewall, takes care of it. When your laptop connects, it calls out to the whole network: \"I'm new here, can someone give me an address?\" The DHCP server answers with an offer: an address, the way out to the internet (the gateway), and the DNS servers that turn names like google.com into addresses. Your laptop accepts, the server confirms, and you're connected, usually within a second or two. The address is only on loan, and the laptop quietly renews it while it stays connected.",
-                "Equipment networks usually have no DHCP server, so when your laptop calls out, nobody answers. Windows then gives itself a placeholder 169.254.x.x address that can't reach anything. That's the gap IPbind fills."
-            }, null));
-
-            body.Children.Add(TextCard("What Apply Static IPs does", new string[] {
-                "Apply Static IPs adds every address in the 'IP addresses to bind' list to the network adapter you selected, using Windows' built-in netsh tool. With Keep DHCP on (the default on Windows 10 version 1703 and later), those addresses sit alongside any address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace it. IPbind doesn't add a gateway, so these addresses only reach equipment in their own ranges, and your laptop's regular internet connection, like Wi-Fi, keeps working as usual."
-            }, null));
-
-            body.Children.Add(TextCard("What Return to DHCP does", new string[] {
-                "The addresses you apply stay on the adapter until you click Return to DHCP, even after you close IPbind or restart. Return to DHCP removes exactly the addresses IPbind added, undoes any DNS change it made, and switches the adapter back to automatic (DHCP), so the next network you plug into can hand it a normal address. Click it before you plug into a live network (office, home or public), so your laptop doesn't carry equipment addresses onto it."
-            }, null));
-
-            body.Children.Add(TextCard("Advanced: Gateway support (optional)", new string[] {
-                "Gateway support lets you point one of your addresses at a router, for setups where a router shares the wire with the equipment but doesn't hand out addresses. For example, a site might have a cellular router or firewall with its DHCP server turned off, sitting on the same network as the equipment but in a different address range. Add an address in the router's range, set the gateway to the router, choose which address it's attached to, and enter DNS servers in Settings. You can then reach the internet through that router and the equipment at the same time.",
-                "The gateway is added with a very high route metric (9999), so it never takes over from a normal internet connection like Wi-Fi. DNS servers you enter apply to the whole adapter, replacing the ones DHCP provided, until you click Return to DHCP."
-            }, "Most people never need this. If you're just reaching equipment, you can skip this section."));
-
-            Border not = TextCard("What IPbind does not do", new string[] {
-                "IPbind never uploads your address list or adapter choices. Its only internet traffic is the update check, which asks for the latest version number. It doesn't install a background service."
-            }, null);
-            not.Margin = new Thickness(0);
-            body.Children.Add(not);
+            int i = 7;
+            while (i < blocks.Count)
+            {
+                if (blocks[i].Kind != HelpBlockKind.SectionHeading)
+                    throw new InvalidOperationException("Help content expected a section heading.");
+                string heading = blocks[i].Text;
+                i++;
+                string italic = null;
+                if (i < blocks.Count && blocks[i].Kind == HelpBlockKind.Italic)
+                {
+                    italic = blocks[i].Text;
+                    i++;
+                }
+                List<string> paras = new List<string>();
+                while (i < blocks.Count && blocks[i].Kind == HelpBlockKind.Paragraph)
+                {
+                    paras.Add(blocks[i].Text);
+                    i++;
+                }
+                Border card = TextCard(heading, paras.ToArray(), italic);
+                if (i >= blocks.Count) card.Margin = new Thickness(0);
+                body.Children.Add(card);
+            }
             return body;
         }
 
@@ -415,23 +410,22 @@ namespace IPbind.Wpf.Views
             // Plain-English explanation
             Border introCard = MakeCard();
             StackPanel intro = new StackPanel();
-            intro.Children.Add(MakeHeading("What CIDR notation means"));
+            intro.Children.Add(MakeHeading(HelpContent.CidrHeadingMeaning));
             intro.Children.Add(MakeParagraph(
-                "CIDR (Classless Inter-Domain Routing) writes an IPv4 address followed by a slash and a prefix length from /0 to /32, such as 192.168.1.98/24."));
+                HelpContent.CidrPara1));
             intro.Children.Add(MakeParagraph(
-                "The number after the slash tells Windows how many leading bits of the 32-bit address identify the network. " +
-                "The remaining bits identify individual devices on that subnet. For /24, the first 24 bits (three octets, mask 255.255.255.0) are fixed, giving 256 addresses from 192.168.1.0 through 192.168.1.255."));
+                HelpContent.CidrPara2));
             introCard.Child = intro;
             body.Children.Add(introCard);
 
             Border gwCard = MakeCard();
             gwCard.Margin = new Thickness(0, 12, 0, 0);
             StackPanel gwIntro = new StackPanel();
-            gwIntro.Children.Add(MakeHeading("Gateway and DNS support"));
+            gwIntro.Children.Add(MakeHeading(HelpContent.CidrHeadingGateway));
             gwIntro.Children.Add(MakeParagraph(
-                "By default IPbind doesn't add a gateway, so the added addresses only reach equipment in their own ranges, and the laptop's regular internet connection, like Wi-Fi, keeps working as usual. With Gateway support on, the gateway is added with a high route metric of 9999 and \"Attach to address\" chooses which bound address it is attached to."));
+                HelpContent.CidrGateway1));
             gwIntro.Children.Add(MakeParagraph(
-                "DNS is adapter-wide: DNS servers entered in Settings apply to the whole selected adapter, including in Keep DHCP mode, and replace the DNS servers DHCP provided until Return to DHCP. \"Attach to address\" applies only to the gateway."));
+                HelpContent.CidrGateway2));
             gwCard.Child = gwIntro;
             body.Children.Add(gwCard);
 
@@ -439,7 +433,7 @@ namespace IPbind.Wpf.Views
             Border privCard = MakeCard();
             privCard.Margin = new Thickness(0, 12, 0, 12);
             StackPanel privPanel = new StackPanel();
-            privPanel.Children.Add(MakeHeading("Private & Localhost Ranges"));
+            privPanel.Children.Add(MakeHeading(HelpContent.CidrHeadingPrivate));
             List<string[]> privRows = new List<string[]>();
             foreach (PrivateRangeRow r in vm.PrivateRanges)
                 privRows.Add(new string[] { r.Cidr, r.Range, r.Label });
@@ -454,7 +448,7 @@ namespace IPbind.Wpf.Views
             Border binCard = MakeCard();
             binCard.Margin = new Thickness(0, 0, 0, 12);
             StackPanel binPanel = new StackPanel();
-            binPanel.Children.Add(MakeHeading("Last-Octet Binary Reference (/24 to /32)"));
+            binPanel.Children.Add(MakeHeading(HelpContent.CidrHeadingBinary));
             List<string[]> binRows = new List<string[]>();
             foreach (LastOctetBinaryRow r in vm.LastOctetBinaryRows)
                 binRows.Add(new string[]
@@ -475,7 +469,7 @@ namespace IPbind.Wpf.Views
             // Full /0 to /32 computed subnet chart
             Border chartCard = MakeCard();
             StackPanel chartPanel = new StackPanel();
-            chartPanel.Children.Add(MakeHeading("IPv4 Subnet Mask Chart (/0 to /32)"));
+            chartPanel.Children.Add(MakeHeading(HelpContent.CidrHeadingChart));
             List<string[]> allRows = new List<string[]>();
             foreach (CidrRow r in vm.CidrRows)
                 allRows.Add(new string[] { r.PrefixText, r.SubnetMask, r.AddressCountText, r.WildcardMask });
@@ -629,13 +623,14 @@ namespace IPbind.Wpf.Views
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.AttachWindow(this, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "BgBrush");
 
             HelpView view = new HelpView(viewModel);
             view.CloseRequested += delegate { Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
         }
     }
 }

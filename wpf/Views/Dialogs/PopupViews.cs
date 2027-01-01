@@ -125,7 +125,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold
             };
-            eyebrow.SetResourceReference(TextBlock.ForegroundProperty, "DialogAmberBrush");
+            eyebrow.SetResourceReference(TextBlock.ForegroundProperty, "WarningLabelBrush");
             TextBlock title = new TextBlock
             {
                 Text = "Return to DHCP before joining a live network",
@@ -178,6 +178,7 @@ namespace IPbind.Wpf.Views.Dialogs
                 BorderThickness = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            AutomationProperties.SetAutomationId(replica, "DhcpReminder.ButtonReplica");
             replica.SetResourceReference(Border.BackgroundProperty, "ReturnBgBrush");
             replica.Child = new TextBlock
             {
@@ -191,7 +192,7 @@ namespace IPbind.Wpf.Views.Dialogs
             Grid.SetColumn(replica, 0);
             cardGrid.Children.Add(replica);
 
-            StackPanel cardCopy = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            StackPanel cardCopy = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -6, 0, 0) };
             TextBlock cardHead = new TextBlock
             {
                 Text = "Look for this button in the main window",
@@ -207,6 +208,8 @@ namespace IPbind.Wpf.Views.Dialogs
                 Margin = new Thickness(0, 1, 0, 0)
             };
             cardDesc.SetResourceReference(TextBlock.ForegroundProperty, "DialogMutedBrush");
+            AutomationProperties.SetAutomationId(cardHead, "DhcpReminder.ReplicaHeading");
+            AutomationProperties.SetAutomationId(cardDesc, "DhcpReminder.ReplicaDescription");
             cardCopy.Children.Add(cardHead);
             cardCopy.Children.Add(cardDesc);
             Grid.SetColumn(cardCopy, 2);
@@ -237,9 +240,9 @@ namespace IPbind.Wpf.Views.Dialogs
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            UIElement ic = VectorIcons.CreateReminderRowIcon(kind, 22);
-            ((FrameworkElement)ic).VerticalAlignment = VerticalAlignment.Top;
-            ((FrameworkElement)ic).Margin = new Thickness(0, 1, 0, 0);
+            FrameworkElement ic = (FrameworkElement)VectorIcons.CreateReminderRowIcon(kind, 22);
+            ic.VerticalAlignment = VerticalAlignment.Top;
+            ic.HorizontalAlignment = HorizontalAlignment.Left;
             Grid.SetColumn(ic, 0);
             g.Children.Add(ic);
 
@@ -252,6 +255,8 @@ namespace IPbind.Wpf.Views.Dialogs
             sp.Children.Add(d);
             Grid.SetColumn(sp, 1);
             g.Children.Add(sp);
+            // Andy (Dec 31 2026): center the icon on the whole two-line group (bold title + gray description).
+            IconTitleAlignment.AttachToGroup(g, ic, sp);
             return g;
         }
     }
@@ -275,13 +280,14 @@ namespace IPbind.Wpf.Views.Dialogs
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.AttachWindow(this, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "DialogBodyBrush");
 
             view = new DhcpReminderView();
             view.Completed += delegate(bool ok) { DialogResult = ok; Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
             SizeChanged += delegate
             {
                 if (!dpiAdjusting && ActualWidth > 0 && ActualHeight > 0)
@@ -424,13 +430,14 @@ namespace IPbind.Wpf.Views.Dialogs
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.AttachWindow(this, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "DialogBodyBrush");
 
             view = new NoticeDialogView(heading, message, showDontRemind);
             view.OkClicked += delegate { DialogResult = true; Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
             SizeChanged += delegate
             {
                 if (!dpiAdjusting && ActualWidth > 0 && ActualHeight > 0)
@@ -556,13 +563,89 @@ namespace IPbind.Wpf.Views.Dialogs
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.AttachWindow(this, theme);
             ThemeManager.ApplyEmbeddedIcon(this);
             SetResourceReference(BackgroundProperty, "DialogBodyBrush");
 
             PrivacyConsentView view = new PrivacyConsentView(privacyDocument);
             view.Completed += delegate(bool ok) { DialogResult = ok; Close(); };
             Content = view;
-            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
+        }
+    }
+    // Centers the visible ink of a dialog icon on the first line of its title.
+    // Shared by both themes; only colors differ between themes.
+    internal static class IconTitleAlignment
+    {
+        public static void Attach(FrameworkElement row, FrameworkElement icon, TextBlock title)
+        {
+            TranslateTransform shift = new TranslateTransform();
+            icon.RenderTransform = shift;
+            row.LayoutUpdated += delegate
+            {
+                if (!row.IsAncestorOf(icon) || !row.IsAncestorOf(title) || title.ActualHeight <= 0 || icon.ActualWidth <= 0) return;
+                Rect ink = InkBounds(icon, row);
+                if (ink.IsEmpty) return;
+                Point t = title.TransformToAncestor(row).Transform(new Point(0, 0));
+                double lineHeight = title.ActualHeight;
+                // A wrapped title occupies several lines; align with its first line.
+                if (title.TextWrapping != TextWrapping.NoWrap)
+                {
+                    TextBlock first = title;
+                    Rect firstChar = first.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+                    if (!firstChar.IsEmpty && firstChar.Height > 0 && firstChar.Height < lineHeight)
+                        lineHeight = firstChar.Height;
+                }
+                double target = t.Y + lineHeight / 2.0;
+                double delta = target - (ink.Top + ink.Height / 2.0);
+                if (Math.Abs(delta) > 0.001) shift.Y += delta;
+            };
+        }
+
+        // Centers the visible ink of an icon on the vertical middle of a whole text block.
+        public static void AttachToGroup(FrameworkElement row, FrameworkElement icon, FrameworkElement group)
+        {
+            TranslateTransform shift = new TranslateTransform();
+            icon.RenderTransform = shift;
+            row.LayoutUpdated += delegate
+            {
+                if (!row.IsAncestorOf(icon) || !row.IsAncestorOf(group) || group.ActualHeight <= 0 || icon.ActualWidth <= 0) return;
+                Rect ink = InkBounds(icon, row);
+                if (ink.IsEmpty) return;
+                Point t = group.TransformToAncestor(row).Transform(new Point(0, 0));
+                // The stack panel box sits about 2.3 DIP above the midpoint of the rendered title+description ink.
+                double target = t.Y + group.ActualHeight / 2.0 + 2.3;
+                double delta = target - (ink.Top + ink.Height / 2.0);
+                if (Math.Abs(delta) > 0.001) shift.Y += delta;
+            };
+        }
+
+        public static Rect InkBounds(DependencyObject node, Visual root)
+        {
+            Rect result = Rect.Empty;
+            System.Windows.Shapes.Shape shape = node as System.Windows.Shapes.Shape;
+            if (shape != null && shape.RenderedGeometry != null)
+            {
+                Pen pen = null;
+                if (shape.Stroke != null && shape.StrokeThickness > 0)
+                {
+                    pen = new Pen(Brushes.Black, shape.StrokeThickness);
+                    pen.StartLineCap = shape.StrokeStartLineCap;
+                    pen.EndLineCap = shape.StrokeEndLineCap;
+                    pen.LineJoin = shape.StrokeLineJoin;
+                    pen.MiterLimit = shape.StrokeMiterLimit;
+                    pen.DashStyle = shape.StrokeDashArray.Count > 0 ? new DashStyle(shape.StrokeDashArray, shape.StrokeDashOffset) : DashStyles.Solid;
+                }
+                Rect r = shape.RenderedGeometry.GetRenderBounds(pen);
+                if (!r.IsEmpty) result.Union(shape.TransformToAncestor(root).TransformBounds(r));
+            }
+            int n = VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < n; i++)
+            {
+                Rect child = InkBounds(VisualTreeHelper.GetChild(node, i), root);
+                if (!child.IsEmpty) result.Union(child);
+            }
+            return result;
         }
     }
 }

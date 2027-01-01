@@ -170,6 +170,11 @@ namespace IPbind.Wpf.Infrastructure
 
         public static UIElement CreateFilledWarning(double size)
         {
+            return CreateFilledWarning(size, null);
+        }
+
+        public static UIElement CreateFilledWarning(double size, Brush ink)
+        {
             Canvas c = new Canvas { Width = 36, Height = 36 };
             System.Windows.Shapes.Path tri = new System.Windows.Shapes.Path
             {
@@ -187,10 +192,10 @@ namespace IPbind.Wpf.Infrastructure
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round
             };
-            stem.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "DialogWarningInkBrush");
+            if (ink != null) stem.Stroke = ink; else stem.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "DialogWarningInkBrush");
             c.Children.Add(stem);
             Ellipse dot = new Ellipse { Width = 3.6, Height = 3.6 };
-            dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "DialogWarningInkBrush");
+            if (ink != null) dot.Fill = ink; else dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "DialogWarningInkBrush");
             Canvas.SetLeft(dot, 16.2);
             Canvas.SetTop(dot, 24.7);
             c.Children.Add(dot);

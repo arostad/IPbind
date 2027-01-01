@@ -36,6 +36,18 @@ namespace IPbindTest
         [STAThread]
         public static int Main(string[] args)
         {
+            if (args.Length >= 2 && string.Equals(args[0], "--render-dark-baselines-96", StringComparison.OrdinalIgnoreCase))
+            {
+                SetThreadDpiAwarenessContext(new IntPtr(-1));
+                string childOut = args[1];
+                Directory.CreateDirectory(childOut);
+                RenderFramed(childOut, "baseline-startup-dark-175.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Dark, 175, false);
+                DisconnectedInterfaceDialogWindow childDw = new DisconnectedInterfaceDialogWindow("The interface 'Test-LAN' is currently 'Down', not connected.", AppTheme.Dark);
+                UIElement childContent = childDw.Content as UIElement;
+                childDw.Content = null;
+                RenderFramed(childOut, "baseline-disconnected-dark-175.png", BuildInfo.AppName + " - Interface not connected", childContent, 560, 420, AppTheme.Dark, 175, false);
+                return 0;
+            }
             string snapDir = null;
             for (int i = 0; i < args.Length - 1; i++)
             {
@@ -47,12 +59,23 @@ namespace IPbindTest
             TestViewModelWorkflow();
             TestCidrMath();
             TestHelpAndPdfExport(snapDir);
+            TestHelpPdfMatchesView(snapDir);
+            TestReminderCardInkCenter(snapDir);
+            TestWarningStyleD();
+            TestDarkWarningBaselineAndPdfLayout(snapDir);
+            TestRiskIconCentering();
+            TestRiskIconCenteringInWindow();
+            TestWarningDialogsSameStructure();
             TestSettingsViewModel();
             TestAboutViewModel();
             TestAllAutomationIdsPresent();
             TestAboutDeferredPrivacyPrompt();
             TestHeadlessEngineBridge();
             TestPart1AuditFixes();
+            TestLaunchUpdateBannerReachesView();
+            TestDisconnectedInterfaceDialog();
+            TestStartupErrorFallsBackToMessageBox();
+            TestThemeSettings();
             TestDeltaAuditFixes();
             TestVisualTreeLayoutAudit();
             TestDesignSpecAudit();
@@ -184,20 +207,20 @@ namespace IPbindTest
             Assert(topics[0].NavTitle == "What is this app actually doing?",
                 "First Help topic nav title is What is this app actually doing?");
 
-            string whatSrc = ReadRepoFile("wpf/Views/HelpView.cs");
+            string whatSrc = ReadRepoFile("wpf/Services/HelpContent.cs");
             string[] required = new string[] {
                 "The addresses in the list are given to YOUR laptop, not to the equipment.",
                 "so the laptop gets one address in each range at the same time.",
                 "Return to DHCP gives those houses back and moves the laptop home to its usual neighborhood",
                 "Devices can only talk directly to neighbors on the same street.",
                 "What DHCP is",
-                "That's the gap IPbind fills.",
+                "That’s the gap IPbind fills.",
                 "nobody answers. Windows then gives itself a placeholder 169.254.x.x address",
-                "you never have to set your computer's IP address by hand.",
-                "using Windows' built-in netsh tool.",
-                "Apply Static IPs adds every address in the 'IP addresses to bind' list to the network adapter you selected, using Windows' built-in netsh tool. With Keep DHCP on (the default on Windows 10 version 1703 and later), those addresses sit alongside any address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace it. IPbind doesn't add a gateway, so these addresses only reach equipment in their own ranges, and your laptop's regular internet connection, like Wi-Fi, keeps working as usual.",
+                "you never have to set your computer’s IP address by hand.",
+                "using Windows’ built-in netsh tool.",
+                "Apply Static IPs adds every address in the ‘IP addresses to bind’ list to the network adapter you selected, using Windows’ built-in netsh tool. With Keep DHCP on (the default on Windows 10 version 1703 and later), those addresses sit alongside any address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace it. IPbind doesn’t add a gateway, so these addresses only reach equipment in their own ranges, and your laptop’s regular internet connection, like Wi-Fi, keeps working as usual.",
                 "Advanced: Gateway support (optional)",
-                "Most people never need this. If you're just reaching equipment, you can skip this section.",
+                "Most people never need this. If you’re just reaching equipment, you can skip this section.",
                 "IPbind never uploads your address list or adapter choices."
             };
             foreach (string phrase in required)
@@ -205,7 +228,7 @@ namespace IPbindTest
             Assert(!whatSrc.Contains("Devices talk directly only to neighbors on the same street.") && !whatSrc.Contains("Return to DHCP moves the laptop back to its normal home."),
                 "Old street-analogy ending is gone");
 
-            foreach (string copyFile in new string[] { "wpf/Views/HelpView.cs", "wpf/Services/HelpTopics.cs", "wpf/Views/SettingsView.cs", "README.md" })
+            foreach (string copyFile in new string[] { "wpf/Services/HelpContent.cs", "wpf/Views/SettingsView.cs", "README.md" })
             {
                 string copy = ReadRepoFile(copyFile);
                 Assert(!copy.Contains("toward the equipment network") && !copy.Contains("adds no route to the internet"),
@@ -228,7 +251,7 @@ namespace IPbindTest
             Assert(!releaseWorkflow.Contains("New in ${VERSION}"),
                 "Beta release notes do not use a version placeholder that relabels historical bullets");
 
-            foreach (string dnsFile in new string[] { "wpf/Views/SettingsView.cs", "wpf/Views/HelpView.cs", "wpf/Services/HelpTopics.cs", "README.md" })
+            foreach (string dnsFile in new string[] { "wpf/Views/SettingsView.cs", "wpf/Services/HelpContent.cs", "README.md" })
             {
                 string dnsCopy = ReadRepoFile(dnsFile);
                 Assert(!dnsCopy.Contains("and replaces the DNS servers"),
@@ -356,6 +379,129 @@ namespace IPbindTest
                 if (hit != null) return hit;
             }
             return null;
+        }
+
+
+        static void TestHelpPdfMatchesView(string snapDir)
+        {
+            string outDir = string.IsNullOrEmpty(snapDir)
+                ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "help-pdf")
+                : snapDir;
+            Directory.CreateDirectory(outDir);
+
+            foreach (HelpTopic topic in HelpTopicRegistry.CreateAll())
+            {
+                HelpViewModel vm = new HelpViewModel(topic.Id);
+                HelpView view = new HelpView(vm);
+                view.Measure(new Size(980, 1400));
+                view.Arrange(new Rect(0, 0, 980, 1400));
+                view.UpdateLayout();
+
+                List<string> expected = new List<string>();
+                DependencyObject content = FindByAutomationId<DependencyObject>(view, AutomationIds.HelpContentScroll);
+                CollectHelpText(content ?? view, expected);
+                byte[] pdf = topic.BuildPdfBytes();
+                string pdfPath = System.IO.Path.Combine(outDir, "help-" + topic.Id + ".pdf");
+                File.WriteAllBytes(pdfPath, pdf);
+                string extracted = ExtractPdfText(pdf);
+                string normPdf = NormalizeHelpText(extracted);
+
+                int cursor = 0;
+                int missing = 0;
+                foreach (string item in expected)
+                {
+                    string needle = NormalizeHelpText(item);
+                    if (needle.Length == 0) continue;
+                    int at = normPdf.IndexOf(needle, cursor, StringComparison.Ordinal);
+                    if (at < 0)
+                    {
+                        missing++;
+                        Console.WriteLine("FAIL Help PDF '" + topic.Id + "' missing or out of order: " + item);
+                    }
+                    else cursor = at + needle.Length;
+                }
+                Assert(expected.Count > 0, "Help view '" + topic.Id + "' exposes topic text");
+                Assert(missing == 0, "Help PDF '" + topic.Id + "' contains every Help view heading and paragraph in order (" + expected.Count + " strings, " + missing + " missing)");
+
+                if (topic.Id == HelpTopicRegistry.WhatTopicId)
+                {
+                    string raw = Encoding.ASCII.GetString(pdf);
+                    Assert(raw.Contains("10.10.10.98") && raw.Contains("192.168.1.98") && raw.Contains("192.168.0.98"),
+                        "What PDF draws the laptop branch addresses");
+                    Assert(raw.Contains("Signal Controller") && raw.Contains("Xing Controller") && raw.Contains("Operator Panel") && raw.Contains("VFD") && raw.Contains("PLC"),
+                        "What PDF draws the equipment names");
+                    Assert(raw.Contains(" re f"), "What PDF uses filled header bands");
+                }
+            }
+        }
+
+        static void CollectHelpText(DependencyObject root, List<string> into)
+        {
+            if (root is HelpNetworkDiagram) return;
+            TextBlock tb = root as TextBlock;
+            if (tb != null && !string.IsNullOrWhiteSpace(tb.Text))
+                into.Add(tb.Text);
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+                CollectHelpText(VisualTreeHelper.GetChild(root, i), into);
+        }
+
+        static string NormalizeHelpText(string s)
+        {
+            if (s == null) return "";
+            StringBuilder sb = new StringBuilder();
+            bool space = false;
+            foreach (char ch in s)
+            {
+                char c = ch;
+                if (c == '\u2018' || c == '\u2019') c = '\'';
+                if (c == '\u201C' || c == '\u201D') c = '"';
+                if (char.IsWhiteSpace(c))
+                {
+                    space = true;
+                    continue;
+                }
+                if (space && sb.Length > 0) sb.Append(' ');
+                space = false;
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        static string ExtractPdfText(byte[] pdf)
+        {
+            string ascii = Encoding.ASCII.GetString(pdf);
+            StringBuilder sb = new StringBuilder();
+            System.Text.RegularExpressions.MatchCollection ms =
+                System.Text.RegularExpressions.Regex.Matches(ascii, @"\((?:\\.|[^\\)])*\)\s*Tj");
+            foreach (System.Text.RegularExpressions.Match m in ms)
+            {
+                string lit = m.Value;
+                int end = lit.LastIndexOf(')');
+                string body = lit.Substring(1, end - 1);
+                StringBuilder one = new StringBuilder();
+                for (int i = 0; i < body.Length; i++)
+                {
+                    if (body[i] == '\\' && i + 1 < body.Length)
+                    {
+                        if (body[i + 1] >= '0' && body[i + 1] <= '7')
+                        {
+                            int oct = 0, n = 0;
+                            while (n < 3 && i + 1 < body.Length && body[i + 1] >= '0' && body[i + 1] <= '7') { oct = oct * 8 + (body[i + 1] - '0'); i++; n++; }
+                            if (oct == 0x91) one.Append('\u2018');
+                            else if (oct == 0x92) one.Append('\u2019');
+                            else if (oct == 0x93) one.Append('\u201C');
+                            else if (oct == 0x94) one.Append('\u201D');
+                            else one.Append((char)oct);
+                        }
+                        else { one.Append(body[i + 1]); i++; }
+                    }
+                    else one.Append(body[i]);
+                }
+                sb.Append(one.ToString());
+                sb.Append(' ');
+            }
+            return sb.ToString();
         }
 
         static void TestHelpAndPdfExport(string snapDir)
@@ -659,6 +805,510 @@ namespace IPbindTest
             Assert(!BuildInfo.IsBeta || titleVm.WindowTitle.StartsWith("IPbind Beta v", StringComparison.Ordinal), "D3: Beta main window title starts with 'IPbind Beta v'");
         }
 
+
+        static FrameworkElement FindBannerElementById(DependencyObject root, string id)
+        {
+            if (root == null) return null;
+            FrameworkElement fe = root as FrameworkElement;
+            if (fe != null && AutomationProperties.GetAutomationId(fe) == id) return fe;
+            foreach (object child in LogicalTreeHelper.GetChildren(root))
+            {
+                FrameworkElement hit = FindBannerElementById(child as DependencyObject, id);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        // Andy, Dec 30 2026 9:26 PM CT: 2.3.167b opened with automatic update checks on
+        // did not show "updates available" on the main window, although About > Check for
+        // updates found 2.3.168b. The launch check sets the view-model flag, but the view
+        // only copied it once, in its constructor, and ignored later changes.
+        static void TestLaunchUpdateBannerReachesView()
+        {
+            FakeNetworkService net = new FakeNetworkService(true);
+            FakeSettingsAppService settings = new FakeSettingsAppService(false);
+            settings.LaunchUpdateCheckEnabled = true;
+            FakeUpdateService upd = new FakeUpdateService(new UpdateCheckResult { RemoteVersion = "2.3.999", IsNewer = true });
+            MainWindowViewModel vm = new MainWindowViewModel(net, () => "12:00:00");
+            vm.Initialize();
+            MainWindow win = new MainWindow(vm, settings, AppTheme.Dark, upd, false);
+            DependencyObject view = win.Content as DependencyObject;
+            FrameworkElement banner = FindBannerElementById(view, AutomationIds.MainUpdateBanner);
+            Assert(banner != null, "IPB-32: Main.UpdateBanner exists in the main window view");
+            if (banner == null) return;
+            Assert(banner.Visibility == Visibility.Collapsed, "IPB-32: update banner starts collapsed");
+
+            // Same wiring as MainWindow.OnLoaded: background check, result marshalled to the UI thread.
+            vm.StartLaunchUpdateCheck(
+                settings,
+                upd,
+                delegate(Action a) { win.Dispatcher.BeginInvoke(a); },
+                null);
+            DateTime end = DateTime.UtcNow.AddSeconds(5);
+            while (upd.CheckCalls == 0 && DateTime.UtcNow < end) { PumpDispatcher(); System.Threading.Thread.Sleep(20); }
+            for (int i = 0; i < 5; i++) PumpDispatcher();
+
+            Assert(upd.CheckCalls == 1 && vm.UpdateBannerVisible,
+                "IPB-32: launch check with a newer version sets the view-model banner flag");
+            Assert(banner.Visibility == Visibility.Visible,
+                "IPB-32: launch check with a newer version makes Main.UpdateBanner visible (visibility=" + banner.Visibility + ")");
+            TextBlock text = null;
+            foreach (TextBlock tb in FindBannerTextBlocks(banner))
+            {
+                if ((tb.Text ?? "").Contains("is available")) { text = tb; break; }
+            }
+            Assert(text != null && text.Text.Contains("2.3.999b"),
+                "IPB-32: visible banner text names the newer version (text=" + (text == null ? "<none>" : text.Text) + ")");
+
+            vm.DismissUpdateBannerCommand.Execute(null);
+            PumpDispatcher();
+            Assert(banner.Visibility == Visibility.Collapsed,
+                "IPB-32: Later hides Main.UpdateBanner again (visibility=" + banner.Visibility + ")");
+            win.Close();
+        }
+
+        static List<TextBlock> FindBannerTextBlocks(DependencyObject root)
+        {
+            List<TextBlock> list = new List<TextBlock>();
+            CollectBannerTextBlocks(root, list);
+            return list;
+        }
+
+        static void CollectBannerTextBlocks(DependencyObject root, List<TextBlock> list)
+        {
+            if (root == null) return;
+            TextBlock tb = root as TextBlock;
+            if (tb != null) list.Add(tb);
+            foreach (object child in LogicalTreeHelper.GetChildren(root))
+                CollectBannerTextBlocks(child as DependencyObject, list);
+        }
+
+
+        sealed class DownAdapterForDialogTest : MainForm.IAdapterHost
+        {
+            public int Writes;
+            public string SelectedAlias() { return "Ethernet 3"; }
+            public bool Exists(string alias) { return true; }
+            public string Status(string alias) { return "Down"; }
+            public MainForm.AdapterInfo Info(string alias) { return null; }
+            public string Netsh(string args) { Writes++; return ""; }
+            public string NetshBatch(List<string> cmds) { Writes++; return ""; }
+            public List<MainForm.ArpHit> Probe(List<string> ips, Dictionary<string, uint> set) { return new List<MainForm.ArpHit>(); }
+            public string DnsRegister(string guid) { return ""; }
+        }
+
+        static void CollectDialogElements(DependencyObject root, List<DependencyObject> list)
+        {
+            if (root == null) return;
+            list.Add(root);
+            foreach (object child in LogicalTreeHelper.GetChildren(root))
+                CollectDialogElements(child as DependencyObject, list);
+        }
+
+        static DependencyObject DialogElement(DependencyObject root, string id)
+        {
+            List<DependencyObject> all = new List<DependencyObject>();
+            CollectDialogElements(root, all);
+            foreach (DependencyObject e in all)
+                if (AutomationProperties.GetAutomationId(e) == id) return e;
+            return null;
+        }
+
+        // Returns the source lines compiled into the WPF Beta build.
+        static List<string> WpfNativeDialogHits(string name, string source)
+        {
+            List<string> hits = new List<string>();
+            Stack<bool[]> stack = new Stack<bool[]>(); // [parent active, own active]
+            bool active = true;
+            string[] lines = source.Replace("\r\n", "\n").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string t = lines[i].Trim();
+                if (t.StartsWith("#if "))
+                {
+                    string c = t.Substring(4).Trim();
+                    bool cond = c == "IPBIND_WPF" ? true : c == "!IPBIND_WPF" ? false : true;
+                    stack.Push(new bool[] { active, cond });
+                    active = active && cond;
+                    continue;
+                }
+                if (t.StartsWith("#else") && stack.Count > 0)
+                {
+                    bool[] f = stack.Pop();
+                    f[1] = !f[1];
+                    stack.Push(f);
+                    active = f[0] && f[1];
+                    continue;
+                }
+                if (t.StartsWith("#endif") && stack.Count > 0)
+                {
+                    active = stack.Pop()[0];
+                    continue;
+                }
+                if (!active || t.StartsWith("//")) continue;
+                // gilfoyle L4: the only allowed native box is the last-resort startup-error fallback.
+                if (name.Replace('\\', '/').EndsWith("wpf/WpfProgram.cs", StringComparison.OrdinalIgnoreCase) &&
+                    t.StartsWith("MessageBox.Show(ex.ToString(), BuildInfo.AppName + \" error\"", StringComparison.Ordinal)) continue;
+                if (System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"\b(MessageBox[A-Z]?|MsgBox|TaskDialog)\b"))
+                    hits.Add(name + ":" + (i + 1) + ": " + t);
+            }
+            return hits;
+        }
+
+        // gilfoyle L4: if the themed startup-error dialog itself throws, the user must still see
+        // the error through a native MessageBox instead of nothing.
+        static void TestStartupErrorFallsBackToMessageBox()
+        {
+            string root = FindRepoRoot();
+            string path = root == null ? null : System.IO.Path.Combine(root, "wpf", "WpfProgram.cs");
+            string src = path != null && File.Exists(path) ? File.ReadAllText(path).Replace("\r\n", "\n") : "";
+            int outer = src.IndexOf("Could not show the startup error dialog", StringComparison.Ordinal);
+            int catchStart = outer < 0 ? -1 : src.LastIndexOf("catch (Exception dialogError)", outer, StringComparison.Ordinal);
+            string body = catchStart < 0 ? "" : src.Substring(catchStart, Math.Min(src.Length - catchStart, (outer - catchStart) + 600));
+            bool fallsBack = body.Contains("MessageBox.Show(") && body.Contains("ex.ToString()");
+            Assert(fallsBack, "Startup error falls back to a native MessageBox when the themed error dialog fails");
+        }
+
+        static void TestDisconnectedInterfaceDialog()
+        {
+            string root = null;
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            for (int i = 0; i < 6 && dir != null; i++)
+            {
+                if (File.Exists(System.IO.Path.Combine(dir, "IPbind.cs")) && Directory.Exists(System.IO.Path.Combine(dir, "wpf"))) { root = dir; break; }
+                dir = System.IO.Path.GetDirectoryName(dir);
+            }
+            Assert(root != null, "Native dialog scan: repository found");
+            List<string> hits = new List<string>();
+            if (root != null)
+            {
+                List<string> files = new List<string>(Directory.GetFiles(System.IO.Path.Combine(root, "wpf"), "*.cs", SearchOption.AllDirectories));
+                files.Add(System.IO.Path.Combine(root, "IPbind.cs"));
+                foreach (string f in files)
+                    hits.AddRange(WpfNativeDialogHits(f.Substring(root.Length).TrimStart('\\', '/'), File.ReadAllText(f)));
+            }
+            foreach (string hit in hits) Console.WriteLine("NATIVE DIALOG " + hit);
+            Assert(root != null && hits.Count == 0,
+                "WPF Beta uses no native MessageBox for user prompts (found " + hits.Count + ")");
+
+            System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            string expected =
+                "The interface 'Ethernet 3' is currently 'Down', not connected.\r\n\r\n" +
+                "Windows will not bind static addresses to a disconnected interface, so this likely " +
+                "won't take effect until it is connected.\r\n\r\nApply anyway?";
+            RealNetworkService real = new RealNetworkService();
+            MainForm engine = (MainForm)typeof(RealNetworkService).GetField("engine", flags).GetValue(real);
+            System.Reflection.FieldInfo prompt = typeof(MainForm).GetField("WpfDisconnectedPrompt", flags);
+            Assert(prompt != null && prompt.GetValue(engine) != null,
+                "Apply on Down: RealNetworkService wires the themed confirmation dialog");
+            if (prompt != null && prompt.GetValue(engine) != null)
+            {
+                // Never enter the old native MessageBox path, which would block the test run.
+                foreach (bool answer in new bool[] { false, true })
+                {
+                    DownAdapterForDialogTest host = new DownAdapterForDialogTest();
+                    engine.TestHost = host;
+                    int calls = 0;
+                    string seenTitle = null, seenText = null;
+                    prompt.SetValue(engine, new Func<string, string, bool>(delegate(string title, string text)
+                    {
+                        calls++;
+                        seenTitle = title;
+                        seenText = text;
+                        return answer;
+                    }));
+                    List<string> logs = new List<string>();
+                    System.Reflection.FieldInfo store = typeof(MainForm).GetField("StoreFile", flags);
+                    string storePath = (string)store.GetValue(engine);
+                    string saved = null;
+                    bool hadSaved = false;
+                    try
+                    {
+                        hadSaved = SettingsStore.Exists(storePath);
+                        if (hadSaved) saved = string.Join("\n", SettingsStore.ReadAllLines(storePath));
+                        // Empty address list: a Yes answer stops before any network change.
+                        bool result = real.ApplyStaticIps("Ethernet 3", "", true, delegate(string m, string l) { logs.Add(m); });
+                        string allLogs = string.Join(" | ", logs.ToArray());
+                        Assert(calls == 1 && seenTitle == "Interface not connected" && seenText == expected,
+                            "Apply on Down passes the prod title and exact text to the themed dialog (" + (answer ? "Yes" : "No") + ")");
+                        Assert(!result && host.Writes == 0,
+                            "Apply on Down test changes no network settings (" + (answer ? "Yes" : "No") + ")");
+                        if (answer)
+                            Assert(allLogs.Contains("Proceeding on a disconnected interface at user request."),
+                                "Apply on Down: Yes continues");
+                        else
+                            Assert(allLogs.Contains("Apply cancelled - interface not connected."),
+                                "Apply on Down: No cancels");
+                    }
+                    finally
+                    {
+                        engine.TestHost = null;
+                        if (answer)
+                        {
+                            if (hadSaved) SettingsStore.WriteAllLines(storePath, saved.Length == 0 ? new string[0] : saved.Split('\n'));
+                        }
+                    }
+                }
+            }
+
+            Type dialogType = typeof(MainWindow).Assembly.GetType("IPbind.Wpf.Views.Dialogs.DisconnectedInterfaceDialogWindow");
+            Assert(dialogType != null && typeof(Window).IsAssignableFrom(dialogType),
+                "Apply on Down: themed DisconnectedInterfaceDialogWindow exists");
+            if (dialogType == null) return;
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                Window dlg = (Window)Activator.CreateInstance(dialogType, new object[] { expected, theme });
+                try
+                {
+                    FrameworkElement content = dlg.Content as FrameworkElement;
+                    Button yes = DialogElement(content, "Popup.DisconnectedInterface.YesButton") as Button;
+                    Button no = DialogElement(content, "Popup.DisconnectedInterface.NoButton") as Button;
+                    TextBlock msg = DialogElement(content, "Popup.DisconnectedInterface.Message") as TextBlock;
+                    FrameworkElement icon = DialogElement(content, "Popup.DisconnectedInterface.WarningIcon") as FrameworkElement;
+                    Assert(AutomationProperties.GetAutomationId(dlg) == "Popup.DisconnectedInterface",
+                        "Disconnected dialog has a stable AutomationId " + theme);
+                    Assert(msg != null && msg.Text == expected, "Disconnected dialog shows the exact prod text " + theme);
+                    Assert(yes != null && (string)yes.Content == "Yes" && !yes.IsDefault && !yes.IsCancel &&
+                           no != null && (string)no.Content == "No" && no.IsDefault && no.IsCancel,
+                        "Disconnected dialog: Yes/No, default and Esc are No " + theme);
+                    if (content != null) ThemeManager.ApplyTheme(content.Resources, theme);
+                    object shared = dlg.TryFindResource("LargeDialogSecondaryButtonStyle");
+                    double wantW = 0, wantH = 0;
+                    foreach (ResourceDictionary merged in dlg.Resources.MergedDictionaries)
+                    {
+                        if (merged.Contains("LargeDialogButtonWidth")) wantW = (double)merged["LargeDialogButtonWidth"];
+                        if (merged.Contains("LargeDialogButtonHeight")) wantH = (double)merged["LargeDialogButtonHeight"];
+                    }
+                    bool sharedButtons = yes != null && no != null && shared != null && wantW > 0 && wantH > 0;
+                    if (sharedButtons)
+                        foreach (Button b in new Button[] { yes, no })
+                            if (b.Style == null || b.Width != wantW || b.Height != wantH) sharedButtons = false;
+                    Assert(sharedButtons, "Disconnected dialog buttons use the shared dialog button style " + theme);
+                    bool gold = false;
+                    if (icon != null)
+                    {
+                        // Resolve dynamic resources by laying the view out inside the window resource tree.
+                        ThemeManager.ApplyTheme(icon.Resources, theme);
+                        Viewbox vb = icon as Viewbox;
+                        Canvas canvas = vb != null ? vb.Child as Canvas : null;
+                        if (canvas != null)
+                        {
+                            gold = canvas.Children.Count > 0;
+                            foreach (UIElement child in canvas.Children)
+                            {
+                                System.Windows.Shapes.Shape shape = child as System.Windows.Shapes.Shape;
+                                SolidColorBrush stroke = shape != null ? shape.Stroke as SolidColorBrush : null;
+                                if (stroke == null || stroke.Color != Color.FromRgb(0xEF, 0xB1, 0x00) || shape.Fill != null)
+                                    gold = false;
+                            }
+                        }
+                    }
+                    Assert(gold, "Disconnected dialog uses a stroked #EFB100 warning icon " + theme);
+                    SolidColorBrush bg = dlg.TryFindResource("DialogBodyBrush") as SolidColorBrush;
+                    ResourceDictionary themeDic = ThemeManager.LoadEmbeddedDictionary(theme == AppTheme.Light ? ThemeManager.LightResourceName : ThemeManager.DarkResourceName);
+                    Assert(bg != null && themeDic["DialogBodyBrush"] is SolidColorBrush &&
+                           bg.Color == ((SolidColorBrush)themeDic["DialogBodyBrush"]).Color,
+                        "Disconnected dialog follows the " + theme + " theme");
+                }
+                finally { dlg.Close(); }
+            }
+        }
+        static object ThemeCall(Type t, object target, string name, params object[] args)
+        {
+            foreach (System.Reflection.MethodInfo m in t.GetMethods(
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance))
+            {
+                if (m.Name == name && m.GetParameters().Length == args.Length)
+                    return m.Invoke(target, args);
+            }
+            throw new MissingMethodException(t.FullName, name);
+        }
+
+        static Color ThemeWindowBackground(Window w)
+        {
+            PumpDispatcher();
+            SolidColorBrush b = w.Background as SolidColorBrush;
+            return b != null ? b.Color : Colors.Transparent;
+        }
+
+        static void TestThemeSettings()
+        {
+            System.Reflection.Assembly asm = typeof(MainWindow).Assembly;
+            Type modeType = asm.GetType("IPbind.Wpf.Infrastructure.ThemeMode");
+            Type storeType = asm.GetType("IPbind.Wpf.Infrastructure.ThemeSettings");
+            Type ctrlType = asm.GetType("IPbind.Wpf.Infrastructure.ThemeController");
+            bool exists = modeType != null && storeType != null && ctrlType != null;
+            Assert(exists, "Theme: ThemeMode, ThemeSettings and ThemeController exist");
+
+            SettingsWindow initial = new SettingsWindow(new SettingsViewModel(new FakeSettingsAppService(true), SettingsTab.General), AppTheme.Dark);
+            ComboBox initialCombo = DialogElement(initial.Content as DependencyObject, "Settings.ThemeCombo") as ComboBox;
+            Assert(initialCombo != null, "Theme: Settings General tab has Settings.ThemeCombo");
+            initial.Close();
+
+            Color gold = Color.FromRgb(0xEF, 0xB1, 0x00);
+            foreach (AppTheme t in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                ResourceDictionary d = ThemeManager.LoadEmbeddedDictionary(t == AppTheme.Light ? ThemeManager.LightResourceName : ThemeManager.DarkResourceName);
+                Assert(((SolidColorBrush)d["DialogAmberBrush"]).Color == gold, "Theme: warning gold stays #EFB100 in " + t);
+            }
+            if (!exists) return;
+
+            object dark = Enum.Parse(modeType, "Dark");
+            object light = Enum.Parse(modeType, "Light");
+            object auto = Enum.Parse(modeType, "Auto");
+            Func<object, object, AppTheme> resolve = delegate(object mode, object win)
+            {
+                return (AppTheme)ThemeCall(typeof(ThemeManager), null, "ResolveTheme", mode, win);
+            };
+            Assert(resolve(dark, 1) == AppTheme.Dark && resolve(dark, 0) == AppTheme.Dark,
+                "Theme resolver: Dark ignores the Windows setting");
+            Assert(resolve(light, 0) == AppTheme.Light && resolve(light, 1) == AppTheme.Light,
+                "Theme resolver: Light ignores the Windows setting");
+            Assert(resolve(auto, 1) == AppTheme.Light && resolve(auto, 0) == AppTheme.Dark && resolve(auto, null) == AppTheme.Dark,
+                "Theme resolver: Auto follows Windows, and is Dark when Windows gives no value");
+
+            string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(asm.Location), "wpf-theme-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            List<Window> windows = new List<Window>();
+            System.Reflection.FieldInfo current = ctrlType.GetField("Current",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            object previous = current.GetValue(null);
+            AppTheme previousFallback = AppTheme.Dark;
+            System.Reflection.FieldInfo fallback = typeof(ThemeManager).GetField("FallbackTheme", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            if (fallback != null) previousFallback = (AppTheme)fallback.GetValue(null);
+            try
+            {
+                RealSettingsAppService real = new RealSettingsAppService(dir);
+                string file = System.IO.Path.Combine(dir, "theme.txt");
+                Assert(ThemeCall(storeType, null, "Read", file).Equals(dark), "Theme: missing theme.txt defaults to Dark");
+                File.WriteAllText(file, "not a theme");
+                Assert(ThemeCall(storeType, null, "Read", file).Equals(dark), "Theme: invalid theme.txt defaults to Dark");
+                File.WriteAllText(file, "light");
+                using (FileStream locked = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    Assert(ThemeCall(storeType, null, "Read", file).Equals(dark), "Theme: unreadable theme.txt defaults to Dark");
+                File.Delete(file);
+
+                object windowsValue = 1;
+                Func<object> readWindows = delegate { return windowsValue; };
+                object ctrl = Activator.CreateInstance(ctrlType, new object[] { real, readWindows, null });
+                current.SetValue(null, ctrl);
+                System.Reflection.PropertyInfo effective = ctrlType.GetProperty("Effective");
+                Assert((AppTheme)effective.GetValue(ctrl, null) == AppTheme.Dark,
+                    "Theme: a new or upgraded install starts Dark even when Windows is light");
+
+                MainWindowViewModel mvm = new MainWindowViewModel(new FakeNetworkService(true), () => "12:00:00");
+                mvm.Initialize();
+                MainWindow main = new MainWindow(mvm, real, AppTheme.Dark, new FakeUpdateService(), false);
+                SettingsViewModel svm = new SettingsViewModel(real, SettingsTab.General);
+                SettingsWindow settings = new SettingsWindow(svm, AppTheme.Dark);
+                windows.Add(main);
+                windows.Add(settings);
+                windows.Add(new AboutWindow(main.CreateAboutViewModel(), AppTheme.Dark));
+                windows.Add(new HelpWindow(new HelpViewModel(null), AppTheme.Dark));
+                windows.Add(new NoticeDialogWindow("Notice", "Message", false, AppTheme.Dark));
+                windows.Add(new DhcpReminderWindow(AppTheme.Dark));
+                windows.Add(new PrivacyConsentWindow("Privacy", AppTheme.Dark));
+                windows.Add(new DisconnectedInterfaceDialogWindow("Message", AppTheme.Dark));
+                foreach (Window w in windows)
+                    ThemeManager.ApplyTheme(w.Resources, AppTheme.Dark);
+
+                ComboBox combo = DialogElement(settings.Content as DependencyObject, "Settings.ThemeCombo") as ComboBox;
+                if (combo == null) return;
+                SettingsView settingsView = (SettingsView)settings.Content;
+                ThemeManager.ApplyTheme(settingsView.Resources, AppTheme.Dark);
+                combo.GetBindingExpression(ComboBox.SelectedIndexProperty);
+                PumpDispatcher();
+                // Standalone views need their data context; force the binding to read its value.
+                combo.DataContext = svm;
+                BindingRefresh(combo);
+
+                List<string> choices = new List<string>();
+                foreach (object item in combo.Items) choices.Add(Convert.ToString(item));
+                Assert(string.Join("|", choices.ToArray()) == "Dark|Light|Auto (match Windows)" && combo.SelectedIndex == 0,
+                    "Theme: dropdown lists Dark, Light, Auto (match Windows), with Dark selected by default");
+                Assert(combo.Style != null, "Theme: dropdown uses the themed combo box style");
+
+                Color darkBg = ((SolidColorBrush)ThemeManager.LoadEmbeddedDictionary(ThemeManager.DarkResourceName)["BgBrush"]).Color;
+                Color lightBg = ((SolidColorBrush)ThemeManager.LoadEmbeddedDictionary(ThemeManager.LightResourceName)["BgBrush"]).Color;
+
+                combo.SelectedIndex = 1;
+                combo.GetBindingExpression(ComboBox.SelectedIndexProperty).UpdateSource();
+                PumpDispatcher();
+                Assert(File.Exists(file) && File.ReadAllText(file).Trim() == "light", "Theme: choosing Light saves theme.txt");
+                bool allLight = ThemeWindowBackground(main) == lightBg;
+                foreach (Window w in windows)
+                    if ((Color)GetThemeColor(w) != lightBg) allLight = false;
+                Assert(allLight, "Theme: choosing Light updates the main window, Settings, About, Help and dialogs live");
+                Assert(ResolveLaterPrompt() == AppTheme.Light, "Theme: prompts created later use the resolved Light theme");
+
+                ThemeCall(ctrlType, ctrl, "WindowsPreferenceChanged");
+                Assert((AppTheme)effective.GetValue(ctrl, null) == AppTheme.Light, "Theme: Light does not change with Windows");
+
+                combo.SelectedIndex = 2;
+                combo.GetBindingExpression(ComboBox.SelectedIndexProperty).UpdateSource();
+                PumpDispatcher();
+                Assert(File.ReadAllText(file).Trim() == "auto", "Theme: choosing Auto saves theme.txt");
+                windowsValue = 0;
+                ThemeCall(ctrlType, ctrl, "WindowsPreferenceChanged");
+                Assert(ThemeWindowBackground(main) == darkBg && ResolveLaterPrompt() == AppTheme.Dark,
+                    "Theme: Auto follows Windows changing to dark");
+                windowsValue = 1;
+                ThemeCall(ctrlType, ctrl, "WindowsPreferenceChanged");
+                Assert(ThemeWindowBackground(main) == lightBg && ResolveLaterPrompt() == AppTheme.Light,
+                    "Theme: Auto follows Windows changing to light");
+
+                object overridden = Activator.CreateInstance(ctrlType, new object[] { real, readWindows, AppTheme.Dark });
+                windowsValue = 1;
+                ThemeCall(ctrlType, overridden, "WindowsPreferenceChanged");
+                Assert((AppTheme)effective.GetValue(overridden, null) == AppTheme.Dark && File.ReadAllText(file).Trim() == "auto",
+                    "Theme: --dark overrides the saved setting without changing it");
+                Assert(Equals(ThemeCall(ctrlType, null, "ParseOverride", new object[] { new string[] { "--light" } }), AppTheme.Light) &&
+                       Equals(ThemeCall(ctrlType, null, "ParseOverride", new object[] { new string[] { "--dark" } }), AppTheme.Dark) &&
+                       ThemeCall(ctrlType, null, "ParseOverride", new object[] { new string[0] }) == null,
+                    "Theme: --dark and --light command-line overrides are recognized");
+
+                combo.SelectedIndex = 0;
+                combo.GetBindingExpression(ComboBox.SelectedIndexProperty).UpdateSource();
+                PumpDispatcher();
+                Assert(File.ReadAllText(file).Trim() == "dark" && ThemeWindowBackground(main) == darkBg,
+                    "Theme: choosing Dark saves it and restores the dark window");
+                object restarted = Activator.CreateInstance(ctrlType, new object[] { new RealSettingsAppService(dir), readWindows, null });
+                Assert((AppTheme)effective.GetValue(restarted, null) == AppTheme.Dark, "Theme: the saved choice is used at the next launch");
+            }
+            catch (Exception ex)
+            {
+                Assert(false, "Theme test threw: " + ex);
+            }
+            finally
+            {
+                current.SetValue(null, previous);
+                if (fallback != null) fallback.SetValue(null, previousFallback);
+                foreach (Window w in windows) { try { w.Close(); } catch { } }
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        static void BindingRefresh(ComboBox combo)
+        {
+            System.Windows.Data.BindingExpression e = combo.GetBindingExpression(ComboBox.SelectedIndexProperty);
+            if (e != null) e.UpdateTarget();
+        }
+
+        static Color GetThemeColor(Window w)
+        {
+            SolidColorBrush b = w.TryFindResource("BgBrush") as SolidColorBrush;
+            return b != null ? b.Color : Colors.Transparent;
+        }
+
+        static AppTheme ResolveLaterPrompt()
+        {
+            System.Reflection.MethodInfo m = typeof(DisconnectedInterfaceDialogWindow).BaseType.GetMethod(
+                "ResolveTheme", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            return (AppTheme)m.Invoke(null, null);
+        }
+
         static void TestPart1AuditFixes()
         {
             // --- C1: WPF update wiring (About manual check + launch check + DownloadAndRestart) ---
@@ -919,7 +1569,7 @@ namespace IPbindTest
             string readme = ReadRepoFile("README.md");
             Assert(readme.Contains("adapter-wide") && readme.Contains("Return to DHCP"),
                 "Stage2 README says DNS is adapter-wide until Return to DHCP");
-            string help = ReadRepoFile("wpf/Services/HelpTopics.cs");
+            string help = ReadRepoFile("wpf/Services/HelpContent.cs");
             Assert(help.Contains("adapter-wide") && help.Contains("Return to DHCP"),
                 "Stage2 Help text says DNS is adapter-wide until Return to DHCP");
 
@@ -974,7 +1624,7 @@ namespace IPbindTest
                 LayoutControl(warn, 640, 700);
 
                 // 1. Gold
-                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush", "LogWarnBrush" })
+                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush" })
                 {
                     object o = warn.TryFindResource(key);
                     Assert(BrushColor(o as Brush) == gold, "Gold token " + key + " is #EFB100 (" + tag + "): " + BrushColor(o as Brush));
@@ -983,7 +1633,8 @@ namespace IPbindTest
                 List<DependencyObject> wt = new List<DependencyObject>();
                 S9Walk(warn, wt);
                 foreach (DependencyObject d in wt) { TextBlock tb = d as TextBlock; if (tb != null && tb.Text == "BEFORE YOU START") eyebrow = tb; }
-                Assert(eyebrow != null && BrushColor(eyebrow.Foreground) == gold, "BEFORE YOU START eyebrow is #EFB100 (" + tag + "): " + BrushColor(eyebrow == null ? null : eyebrow.Foreground));
+                Color eyebrowWant = theme == AppTheme.Light ? Color.FromRgb(0x1C, 0x1D, 0x1F) : gold;
+                Assert(eyebrow != null && BrushColor(eyebrow.Foreground) == eyebrowWant, "BEFORE YOU START eyebrow follows the warning-style rule (" + tag + "): " + BrushColor(eyebrow == null ? null : eyebrow.Foreground));
                 List<Shape> tri = new List<Shape>();
                 foreach (DependencyObject d in wt) { Shape s = d as Shape; if (s != null) tri.Add(s); }
                 int goldShapes = 0, otherAmber = 0;
@@ -994,14 +1645,18 @@ namespace IPbindTest
                     if ((f.A > 0 && f != gold && IsAmberish(f)) || (st.A > 0 && st != gold && IsAmberish(st))) otherAmber++;
                 }
                 Assert(goldShapes >= 4 && otherAmber == 0, "Warning triangle and risk icons are #EFB100 (" + tag + "): gold shapes=" + goldShapes + " other amber=" + otherAmber);
+                Color logWarnWant = theme == AppTheme.Light ? Color.FromRgb(0x1C, 0x1D, 0x1F) : gold;
+                Assert(BrushColor(warn.TryFindResource("LogWarnBrush") as Brush) == logWarnWant, "LogWarnBrush follows the warning-style rule (" + tag + ")");
 
                 MainWindowViewModel mainVm = new MainWindowViewModel(new FakeNetworkService(true), () => "19:12:30");
                 mainVm.Initialize();
                 MainWindowView main = new MainWindowView(mainVm);
                 ThemeManager.ApplyTheme(main.Resources, theme);
                 LayoutControl(main, 1120, 782);
-                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush", "LogWarnBrush" })
+                foreach (string key in new string[] { "DialogAmberBrush", "AmberTextBrush" })
                     Assert(BrushColor(main.TryFindResource(key) as Brush) == gold, "Main gold token " + key + " is #EFB100 (" + tag + "): " + BrushColor(main.TryFindResource(key) as Brush));
+                Color mainLogWant = theme == AppTheme.Light ? Color.FromRgb(0x1C, 0x1D, 0x1F) : gold;
+                Assert(BrushColor(main.TryFindResource("LogWarnBrush") as Brush) == mainLogWant, "Main LogWarnBrush follows the warning-style rule (" + tag + ")");
 
                 // 2. Apply / Return colours, borders, glyphs, size, type
                 Button applyBtn = FindByAutomationId<Button>(main, AutomationIds.MainApplyButton);
@@ -1184,7 +1839,8 @@ namespace IPbindTest
                         if (tb != null && tb.Text == s) found = tb;
                     }
                     Color c = BrushColor(found == null ? null : found.Foreground);
-                    Assert(found != null && c == muted, "Warning muted text matches prod " + muted + " (" + tag + "): " + c + " / " + s);
+                    Color wantMuted = muted;
+                    Assert(found != null && c == wantMuted, "Warning muted text matches prod " + wantMuted + " (" + tag + "): " + c + " / " + s);
                 }
                 Border card = null;
                 foreach (DependencyObject d in all)
@@ -1352,7 +2008,7 @@ namespace IPbindTest
                         else if (c != Colors.Transparent)
                         {
                             Color body = BrushColor(view.Background);
-                            if (c != body) { colorOk = false; strokes = false; }
+                            if (c != body && c != Color.FromRgb(0xFF, 0xF8, 0xDB)) { colorOk = false; strokes = false; }
                         }
                     }
                     colorOk = colorOk && amberCount > 0;
@@ -2234,9 +2890,16 @@ namespace IPbindTest
             RenderFramed(outDir, "help-what-full-dark-100.png", "Help - " + BuildInfo.AppName, new HelpView(new HelpViewModel(HelpTopicRegistry.WhatTopicId)), 980, 1280, AppTheme.Dark, 100, true);
             RenderFramed(outDir, "help-what-full-light-100.png", "Help - " + BuildInfo.AppName, new HelpView(new HelpViewModel(HelpTopicRegistry.WhatTopicId)), 980, 1280, AppTheme.Light, 100, true);
 
-            // 5. Popups (DHCP reminder)
-            RenderFramed(outDir, "popup-dhcp-reminder-dark-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Dark, 100, false);
-            RenderFramed(outDir, "popup-dhcp-reminder-light-100.png", BuildInfo.AppName + " - Before you start", new DhcpReminderView(), 640, 760, AppTheme.Light, 100, false);
+            // 5. Popups (DHCP reminder), sized to content like the live window.
+            foreach (AppTheme reminderTheme in new AppTheme[] { AppTheme.Dark, AppTheme.Light })
+            {
+                DhcpReminderView reminder = new DhcpReminderView();
+                ThemeManager.ApplyTheme(reminder.Resources, reminderTheme);
+                reminder.Measure(new Size(640, double.PositiveInfinity));
+                double reminderHeight = 36 + Math.Ceiling(reminder.DesiredSize.Height);
+                RenderFramed(outDir, "popup-dhcp-reminder-" + (reminderTheme == AppTheme.Dark ? "dark" : "light") + "-100.png",
+                    BuildInfo.AppName + " - Before you start", reminder, 640, reminderHeight, reminderTheme, 100, false);
+            }
         }
 
         static void RenderMain(string outDir, string name, AppTheme theme, int dpi)
@@ -2418,5 +3081,765 @@ namespace IPbindTest
             b.Child = p;
             return b;
         }
+
+        static void TestReminderCardInkCenter(string snapDir)
+        {
+            string outDir = string.IsNullOrEmpty(snapDir)
+                ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "reminder-ink")
+                : snapDir;
+            Directory.CreateDirectory(outDir);
+            foreach (int pct in new int[] { 100, 150, 175 })
+            {
+                DhcpReminderView view = new DhcpReminderView();
+                ThemeManager.ApplyTheme(view.Resources, AppTheme.Dark);
+                double scale = pct / 100.0;
+                double dpi = 96.0 * scale;
+                const double width = 640;
+                const double height = 760;
+                view.Measure(new Size(width, height));
+                view.Arrange(new Rect(0, 0, width, height));
+                view.UpdateLayout();
+                int pxW = (int)Math.Round(width * scale);
+                int pxH = (int)Math.Round(height * scale);
+                RenderTargetBitmap rtb = new RenderTargetBitmap(pxW, pxH, dpi, dpi, PixelFormats.Pbgra32);
+                rtb.Render(view);
+                int stride = pxW * 4;
+                byte[] px = new byte[stride * pxH];
+                rtb.CopyPixels(px, stride, 0);
+
+                Border replica = FindByAutomationId<Border>(view, "DhcpReminder.ButtonReplica");
+                TextBlock head = FindByAutomationId<TextBlock>(view, "DhcpReminder.ReplicaHeading");
+                TextBlock desc = FindByAutomationId<TextBlock>(view, "DhcpReminder.ReplicaDescription");
+                if (replica == null || head == null || desc == null)
+                {
+                    Assert(false, "Before you start card exposes the button replica and its text at " + pct + "%");
+                    continue;
+                }
+                Rect rb = replica.TransformToAncestor(view).TransformBounds(new Rect(0, 0, replica.ActualWidth, replica.ActualHeight));
+                Rect hb = head.TransformToAncestor(view).TransformBounds(new Rect(0, 0, head.ActualWidth, head.ActualHeight));
+                Rect db = desc.TransformToAncestor(view).TransformBounds(new Rect(0, 0, desc.ActualWidth, desc.ActualHeight));
+
+                int x0 = (int)Math.Floor(Math.Min(hb.Left, db.Left) * scale) - 1;
+                int x1 = (int)Math.Ceiling(Math.Max(hb.Right, db.Right) * scale) + 1;
+                int y0 = (int)Math.Floor(rb.Top * scale) - (int)Math.Ceiling(30 * scale);
+                int y1 = (int)Math.Ceiling(rb.Bottom * scale) + (int)Math.Ceiling(30 * scale);
+                x0 = Math.Max(0, x0); y0 = Math.Max(0, y0);
+                x1 = Math.Min(pxW - 1, x1); y1 = Math.Min(pxH - 1, y1);
+
+                // Card background: sample just left of the text column, above the text.
+                int bgX = Math.Max(0, x0 - (int)Math.Round(6 * scale));
+                int bgY = Math.Max(0, (int)Math.Floor(rb.Top * scale) - (int)Math.Round(8 * scale));
+                int bi = bgY * stride + bgX * 4;
+                int bgB = px[bi], bgG = px[bi + 1], bgR = px[bi + 2];
+
+                int inkTop = -1, inkBottom = -1;
+                for (int y = y0; y <= y1; y++)
+                {
+                    bool rowInk = false;
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        int i = y * stride + x * 4;
+                        int d = Math.Abs(px[i] - bgB) + Math.Abs(px[i + 1] - bgG) + Math.Abs(px[i + 2] - bgR);
+                        if (d > 90) { rowInk = true; break; }
+                    }
+                    if (rowInk)
+                    {
+                        if (inkTop < 0) inkTop = y;
+                        inkBottom = y;
+                    }
+                }
+
+                // Button vertical extent from its own blue fill, in the middle of the replica.
+                int bx = (int)Math.Round((rb.Left + rb.Width / 2) * scale);
+                int btnTop = -1, btnBottom = -1;
+                Color rc = ((SolidColorBrush)replica.Background).Color;
+                for (int y = y0; y <= y1; y++)
+                {
+                    int i = y * stride + bx * 4;
+                    if (Math.Abs(px[i] - rc.B) < 12 && Math.Abs(px[i + 1] - rc.G) < 12 && Math.Abs(px[i + 2] - rc.R) < 12)
+                    {
+                        if (btnTop < 0) btnTop = y;
+                        btnBottom = y;
+                    }
+                }
+
+                double inkCenterDip = ((inkTop + inkBottom + 1) / 2.0) / scale;
+                double btnCenterDip = ((btnTop + btnBottom + 1) / 2.0) / scale;
+                double delta = inkCenterDip - btnCenterDip;
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "REMINDER INK {0}%: button px {1}-{2}, text ink px {3}-{4}, ink center {5:F2} DIP, button center {6:F2} DIP, delta {7:F2} DIP, bg {8},{9},{10}",
+                    pct, btnTop, btnBottom, inkTop, inkBottom, inkCenterDip, btnCenterDip, delta, bgR, bgG, bgB));
+                Assert(inkTop >= 0 && btnTop >= 0 && Math.Abs(delta) <= 2.0,
+                    string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "Before you start: card text ink is centered on the Return to DHCP replica within 2 DIP at {0}% (delta {1:F2} DIP)", pct, delta));
+
+                int cx0 = Math.Max(0, (int)Math.Floor(rb.Left * scale) - (int)Math.Round(20 * scale));
+                int cy0 = y0;
+                int cw = Math.Min(pxW - cx0, x1 - cx0 + 1 + (int)Math.Round(20 * scale));
+                int ch = Math.Min(pxH - cy0, y1 - cy0 + 1);
+                CroppedBitmap crop = new CroppedBitmap(rtb, new Int32Rect(cx0, cy0, cw, ch));
+                PngBitmapEncoder enc = new PngBitmapEncoder();
+                enc.Frames.Add(BitmapFrame.Create(crop));
+                using (FileStream fs = File.Create(System.IO.Path.Combine(outDir, "reminder-card-" + pct + ".png"))) enc.Save(fs);
+            }
+        }
+
+        static List<DependencyObject> DialogVisuals(DependencyObject root)
+        {
+            List<DependencyObject> list = new List<DependencyObject>();
+            WalkDialogVisuals(root, list);
+            return list;
+        }
+
+        static void WalkDialogVisuals(DependencyObject node, List<DependencyObject> list)
+        {
+            if (node == null) return;
+            list.Add(node);
+            int n = VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < n; i++) WalkDialogVisuals(VisualTreeHelper.GetChild(node, i), list);
+        }
+
+        static void SetTestDpi(Visual root, double scale)
+        {
+            // Use the same DPI for layout as for the rendered bitmap.
+            System.Reflection.MethodInfo m = typeof(VisualTreeHelper).GetMethod("SetRootDpi",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            if (m == null) throw new InvalidOperationException("Offscreen test cannot set the layout DPI");
+            if (m != null) m.Invoke(null, new object[] { root, new DpiScale(scale, scale) });
+        }
+
+        static void CheckIconRow(FrameworkElement root, FrameworkElement icon, TextBlock title, byte[] px,
+            int pxW, int pxH, double scale, string label, bool goldOnly)
+        {
+            CheckIconRow(root, icon, title, null, px, pxW, pxH, scale, label, goldOnly);
+        }
+
+        // Andy (Dec 31 2026): an icon beside a block of text is centered on the whole text block.
+        // When group is given, the target is the midpoint of the whole group (title plus description).
+        static void CheckIconRow(FrameworkElement root, FrameworkElement icon, TextBlock title, FrameworkElement group, byte[] px,
+            int pxW, int pxH, double scale, string label, bool goldOnly)
+        {
+            Rect ib = icon.TransformToAncestor(root).TransformBounds(new Rect(0, 0, icon.ActualWidth, icon.ActualHeight));
+            Rect tb = title.TransformToAncestor(root).TransformBounds(new Rect(0, 0, title.ActualWidth, title.ActualHeight));
+            int x0 = Math.Max(0, (int)Math.Floor(ib.Left * scale) - 2);
+            int x1 = Math.Min(pxW - 1, (int)Math.Ceiling(Math.Min(ib.Right, tb.Left - 1) * scale) + 2);
+            int y0 = Math.Max(0, (int)Math.Floor(ib.Top * scale) - 4);
+            int y1 = Math.Min(pxH - 1, (int)Math.Ceiling(ib.Bottom * scale) + 4);
+            int top = -1, bottom = -1;
+            int stride = pxW * 4;
+            for (int y = y0; y <= y1; y++)
+            {
+                bool ink = false;
+                for (int x = x0; x <= x1; x++)
+                {
+                    int i = y * stride + x * 4;
+                    int b = px[i], g = px[i + 1], r = px[i + 2], a = px[i + 3];
+                    // Gold ink: red and green clearly above blue. Backgrounds are neutral or pale.
+                    if (a > 0 && r - b > 70 && g - b > 40)
+                    {
+                        ink = true;
+                        break;
+                    }
+                }
+                if (ink)
+                {
+                    if (top < 0) top = y;
+                    bottom = y;
+                }
+            }
+            double iconCenter = ((top + bottom + 1) / 2.0) / scale;
+            double blockTop;
+            double blockBottom;
+            if (group != null)
+            {
+                // Measure the rendered text ink: top of the title ink through the bottom of the description ink.
+                Rect gr = group.TransformToAncestor(root).TransformBounds(new Rect(0, 0, group.ActualWidth, group.ActualHeight));
+                int tx0 = Math.Max(0, (int)Math.Floor(gr.Left * scale));
+                int tx1 = Math.Min(pxW - 1, (int)Math.Ceiling(gr.Right * scale));
+                int ty0 = Math.Max(0, (int)Math.Floor(gr.Top * scale) - 2);
+                int ty1 = Math.Min(pxH - 1, (int)Math.Ceiling(gr.Bottom * scale) + 2);
+                int bgx = Math.Min(pxW - 1, tx1 + 8);
+                int bgi = ((ty0 + ty1) / 2) * stride + bgx * 4;
+                int bgB = px[bgi], bgG = px[bgi + 1], bgR = px[bgi + 2];
+                int textTop = -1, textBottom = -1;
+                for (int y = ty0; y <= ty1; y++)
+                {
+                    bool textInk = false;
+                    for (int x = tx0; x <= tx1; x++)
+                    {
+                        int i = y * stride + x * 4;
+                        int db = Math.Abs(px[i] - bgB) + Math.Abs(px[i + 1] - bgG) + Math.Abs(px[i + 2] - bgR);
+                        if (db > 40) { textInk = true; break; }
+                    }
+                    if (textInk)
+                    {
+                        if (textTop < 0) textTop = y;
+                        textBottom = y;
+                    }
+                }
+                blockTop = textTop / scale;
+                blockBottom = (textBottom + 1) / scale;
+                if (textTop < 0) { blockTop = gr.Top; blockBottom = gr.Bottom; }
+            }
+            else
+            {
+                blockTop = tb.Top;
+                blockBottom = tb.Bottom;
+            }
+            double titleCenter = (blockTop + blockBottom) / 2.0;
+            double delta = iconCenter - titleCenter;
+            bool ok = top >= 0 && Math.Abs(delta) <= 0.5;
+            if (group != null)
+            {
+                // Andy (Dec 31 2026): simple layout-based centering, within one device pixel.
+                double iconPx = iconCenter * scale;
+                double textPx = titleCenter * scale;
+                double deltaPx = (iconCenter - titleCenter) * scale;
+                double allowedPx = 1.0;
+                ok = top >= 0 && Math.Abs(deltaPx) <= allowedPx + 0.001;
+                Assert(ok, string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "Risk icon is centered on its whole two-line text group ({0}): icon center {1:F2} px, group midpoint {2:F2} px, delta {3:F2} px, allowed {4:F1} px",
+                    label, iconPx, textPx, deltaPx, allowedPx));
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "ICON CENTER {0}: icon ink {1:F2}..{2:F2} center {3:F2}, text ink {4:F2}..{5:F2} center {6:F2}, delta {7:F2} DIP",
+                    label, top / scale, (bottom + 1) / scale, iconCenter, blockTop, blockBottom, titleCenter, delta));
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "ICON PIXELS {0}: icon center {1:F2} px, group midpoint {2:F2} px, delta {3:F2} px",
+                    label, iconPx, textPx, deltaPx));
+                return;
+            }
+            ok = top >= 0 && Math.Abs(delta) <= 0.5;
+            Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "ICON CENTER {0}: icon ink {1:F2}..{2:F2} center {3:F2}, text ink {4:F2}..{5:F2} center {6:F2}, delta {7:F2} DIP",
+                label, top / scale, (bottom + 1) / scale, iconCenter, blockTop, blockBottom, titleCenter, delta));
+            Assert(ok, string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "Icon is vertically centered on its text block ({0}): delta {1:F2} DIP, tolerance 0.5", label, delta));
+        }
+
+        // Render the startup dialog inside its actual window, including window layout rounding.
+        static void TestRiskIconCenteringInWindow()
+        {
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Light, AppTheme.Dark })
+            {
+                foreach (int pct in new int[] { 100, 150, 175 })
+                {
+                    DhcpReminderWindow win = new DhcpReminderWindow(theme);
+                    try
+                    {
+                        win.WindowStartupLocation = WindowStartupLocation.Manual;
+                        win.ShowActivated = false;
+                        win.ShowInTaskbar = false;
+                        win.Left = -20000;
+                        win.Top = -20000;
+                        win.Show();
+                        SetTestDpi(win, pct / 100.0);
+                        win.UpdateLayout();
+                        PumpDispatcher();
+                        win.UpdateLayout();
+
+                        win.InvalidateArrange();
+                        foreach (DependencyObject node in DialogVisuals(win)) { UIElement el = node as UIElement; if (el != null) { el.InvalidateMeasure(); el.InvalidateArrange(); } }
+                        win.UpdateLayout();
+                        Visual warm = PresentationSource.FromVisual(win).RootVisual;
+                        RenderTargetBitmap warmBitmap = new RenderTargetBitmap(1, 1, 96, 96, PixelFormats.Pbgra32);
+                        warmBitmap.Render(warm);
+                        PumpDispatcher();
+                        win.UpdateLayout();
+                        Visual root = PresentationSource.FromVisual(win).RootVisual;
+                        FrameworkElement rootElement = root as FrameworkElement;
+                        if (rootElement == null) throw new InvalidOperationException("Startup window has no visual root");
+                        double scale = VisualTreeHelper.GetDpi(win).DpiScaleY;
+                        Assert(Math.Abs(scale - pct / 100.0) < 0.001,
+                            "Startup window uses requested scale " + pct + "% (" + theme + ")");
+                        FrameworkElement content = (FrameworkElement)win.Content;
+                        Rect cb = content.TransformToAncestor(root).TransformBounds(new Rect(content.RenderSize));
+                        int pw = (int)Math.Ceiling(cb.Right * scale) + 1;
+                        int ph = (int)Math.Ceiling(cb.Bottom * scale) + 1;
+                        RenderTargetBitmap rtb = new RenderTargetBitmap(pw, ph, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                        DrawingVisual backdrop = new DrawingVisual();
+                        using (DrawingContext dc = backdrop.RenderOpen())
+                            dc.DrawRectangle(content is Control ? ((Control)content).Background : Brushes.White, null,
+                                new Rect(0, 0, pw / scale, ph / scale));
+                        rtb.Render(backdrop);
+                        rtb.Render(root);
+                        byte[] px = new byte[pw * ph * 4];
+                        rtb.CopyPixels(px, pw * 4, 0);
+                        int rows = 0;
+                        foreach (DependencyObject d in DialogVisuals(content))
+                        {
+                            Grid row = d as Grid;
+                            if (row == null || row.Children.Count != 2 || row.ColumnDefinitions.Count != 2) continue;
+                            Viewbox icon = row.Children[0] as Viewbox;
+                            StackPanel text = row.Children[1] as StackPanel;
+                            if (icon == null || text == null || text.Children.Count != 2) continue;
+                            TextBlock title = text.Children[0] as TextBlock;
+                            if (title == null) continue;
+                            if (title.Text != "Your laptop may not have internet" &&
+                                title.Text != "You could knock an existing device offline" &&
+                                title.Text != "You could set off security alerts") continue;
+                            rows++;
+                            CheckIconRow(rootElement, icon, title, text, px, pw, ph, scale,
+                                "startup window " + theme + " " + pct + "% '" + title.Text + "'", true);
+                        }
+                        Assert(rows == 3, "Startup window has three risk icon rows (" + theme + " " + pct + "%): " + rows);
+                    }
+                    finally { win.Close(); }
+                }
+            }
+        }
+
+        static void TestRiskIconCentering()
+        {
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Light, AppTheme.Dark })
+            {
+                foreach (int pct in new int[] { 100, 150, 175 })
+                {
+                    double scale = pct / 100.0;
+                    DhcpReminderView view = new DhcpReminderView();
+                    ThemeManager.ApplyTheme(view.Resources, theme);
+                    SetTestDpi(view, scale);
+                    view.Measure(new Size(640, double.PositiveInfinity));
+                    double h = Math.Ceiling(view.DesiredSize.Height);
+                    LayoutControl(view, 640, h);
+                    int pxW = (int)Math.Round(640 * scale), pxH = (int)Math.Round(h * scale);
+                    RenderTargetBitmap rtb = new RenderTargetBitmap(pxW, pxH, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                    rtb.Render(view);
+                    byte[] px = new byte[pxW * pxH * 4];
+                    rtb.CopyPixels(px, pxW * 4, 0);
+
+                    int rows = 0;
+                    foreach (DependencyObject d in DialogVisuals(view))
+                    {
+                        Grid row = d as Grid;
+                        if (row == null || row.Children.Count != 2) continue;
+                        Viewbox icon = row.Children[0] as Viewbox;
+                        StackPanel text = row.Children[1] as StackPanel;
+                        if (icon == null || text == null || text.Children.Count != 2 || row.ColumnDefinitions.Count != 2) continue;
+                        TextBlock title = text.Children[0] as TextBlock;
+                        if (title == null) continue;
+                        if (title.Text != "Your laptop may not have internet" &&
+                            title.Text != "You could knock an existing device offline" &&
+                            title.Text != "You could set off security alerts") continue;
+                        rows++;
+                        CheckIconRow(view, icon, title, text, px, pxW, pxH, scale,
+                            "startup " + theme + " " + pct + "% '" + title.Text + "'", true);
+                    }
+                    Assert(rows == 3, "Startup dialog has three risk icon rows (" + theme + " " + pct + "%): " + rows);
+
+                    DisconnectedInterfaceDialogWindow dw = new DisconnectedInterfaceDialogWindow(
+                        "The interface 'Test-LAN' is currently 'Down', not connected.", theme);
+                    FrameworkElement content = dw.Content as FrameworkElement;
+                    dw.Content = null;
+                    ThemeManager.ApplyTheme(content.Resources, theme);
+                    Border host = new Border { Child = content };
+                    ThemeManager.ApplyTheme(host.Resources, theme);
+                    host.SetResourceReference(Border.BackgroundProperty, "DialogBodyBrush");
+                    TextOptions.SetTextFormattingMode(host, TextFormattingMode.Display);
+                    host.SetValue(TextElement.FontFamilyProperty, new FontFamily("Segoe UI"));
+                    SetTestDpi(host, scale);
+                    host.Measure(new Size(560, double.PositiveInfinity));
+                    double ch = Math.Ceiling(host.DesiredSize.Height);
+                    LayoutControl(host, 560, ch);
+                    int cw = (int)Math.Round(560 * scale), chh = (int)Math.Round(ch * scale);
+                    RenderTargetBitmap cr = new RenderTargetBitmap(cw, chh, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                    cr.Render(host);
+                    byte[] cp = new byte[cw * chh * 4];
+                    cr.CopyPixels(cp, cw * 4, 0);
+                    FrameworkElement ci = FindByAutomationId<FrameworkElement>(host, AutomationIds.DisconnectedDialog + ".WarningIcon");
+                    TextBlock ct = FindByAutomationId<TextBlock>(host, AutomationIds.DisconnectedDialog + ".Title");
+                    Assert(ci != null && ct != null, "Confirm dialog exposes its warning icon and title (" + theme + " " + pct + "%)");
+                    if (ci != null && ct != null)
+                        CheckIconRow(host, ci, ct, cp, cw, chh, scale, "confirm " + theme + " " + pct + "%", true);
+                    dw.Close();
+                }
+            }
+        }
+
+        static void CheckRestoredWarningDialog(FrameworkElement root, string name, string tag)
+        {
+            int tinted = 0;
+            foreach (DependencyObject d in DialogVisuals(root))
+            {
+                string id = AutomationProperties.GetAutomationId(d);
+                if (id == "DhcpReminder.RiskPanel" || id.EndsWith(".WarningPanel", StringComparison.Ordinal)) tinted++;
+                Border b = d as Border;
+                if (b != null && (BrushColor(b.Background) == Color.FromRgb(0xFF, 0xF8, 0xDB) ||
+                                  BrushColor(b.BorderBrush) == Color.FromRgb(0xEF, 0xB1, 0x00))) tinted++;
+            }
+            Assert(tinted == 0, "The " + name + " dialog has its original layout without the D panel (" + tag + ")");
+        }
+
+        static List<string> DialogStructure(FrameworkElement root)
+        {
+            List<string> result = new List<string>();
+            foreach (DependencyObject d in DialogVisuals(root))
+            {
+                string line = d.GetType().FullName + " #" + AutomationProperties.GetAutomationId(d);
+                Visual v = d as Visual;
+                if (v != null)
+                {
+                    FrameworkElement f = d as FrameworkElement;
+                    Size size = f != null ? f.RenderSize : new Size(0, 0);
+                    Rect r = ReferenceEquals(v, root) ? new Rect(new Point(0, 0), size) :
+                        v.TransformToAncestor(root).TransformBounds(new Rect(new Point(0, 0), size));
+                    line += string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        " [{0:F2},{1:F2},{2:F2},{3:F2}]", r.X, r.Y, r.Width, r.Height);
+                }
+                UIElement u = d as UIElement;
+                if (u != null) line += " visibility=" + u.Visibility + " opacity=" + u.Opacity.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                TextBlock t = d as TextBlock;
+                if (t != null) line += " text=" + t.Text + " font=" + t.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                result.Add(line);
+            }
+            return result;
+        }
+
+        static FrameworkElement BuildDialogForTheme(bool confirm, AppTheme theme)
+        {
+            if (!confirm)
+            {
+                DhcpReminderView view = new DhcpReminderView();
+                ThemeManager.ApplyTheme(view.Resources, theme);
+                view.Measure(new Size(640, double.PositiveInfinity));
+                LayoutControl(view, 640, Math.Ceiling(view.DesiredSize.Height));
+                return view;
+            }
+            DisconnectedInterfaceDialogWindow dw = new DisconnectedInterfaceDialogWindow(
+                "The interface 'Test-LAN' is currently 'Down', not connected.", theme);
+            FrameworkElement content = dw.Content as FrameworkElement;
+            dw.Content = null;
+            Border host = new Border { Child = content };
+            ThemeManager.ApplyTheme(host.Resources, theme);
+            host.SetValue(TextElement.FontFamilyProperty, new FontFamily("Segoe UI"));
+            host.Measure(new Size(560, double.PositiveInfinity));
+            LayoutControl(host, 560, Math.Ceiling(host.DesiredSize.Height));
+            dw.Close();
+            return host;
+        }
+
+        static void TestWarningDialogsSameStructure()
+        {
+            foreach (bool confirm in new bool[] { false, true })
+            {
+                string name = confirm ? "confirm" : "startup";
+                List<string> light = DialogStructure(BuildDialogForTheme(confirm, AppTheme.Light));
+                List<string> dark = DialogStructure(BuildDialogForTheme(confirm, AppTheme.Dark));
+                int differences = Math.Abs(light.Count - dark.Count);
+                for (int i = 0; i < Math.Min(light.Count, dark.Count); i++)
+                {
+                    if (light[i] != dark[i])
+                    {
+                        differences++;
+                        Console.WriteLine("THEME STRUCTURE DIFF " + name + " " + i + ": light " + light[i] + " | dark " + dark[i]);
+                    }
+                }
+                Console.WriteLine("THEME STRUCTURE " + name + ": light " + light.Count + " nodes, dark " + dark.Count + " nodes, differences " + differences);
+                Assert(light.Count > 5 && differences == 0,
+                    "The " + name + " dialog has the same visual tree and layout bounds in Light and Dark (" + differences + " differences)");
+            }
+        }
+
+        static void CollectBannerElements(DependencyObject node, List<DependencyObject> list)
+        {
+            if (node == null || list.Contains(node)) return;
+            list.Add(node);
+            if (node is Visual || node is System.Windows.Media.Media3D.Visual3D)
+            {
+                int n = VisualTreeHelper.GetChildrenCount(node);
+                for (int i = 0; i < n; i++) CollectBannerElements(VisualTreeHelper.GetChild(node, i), list);
+            }
+            foreach (object child in LogicalTreeHelper.GetChildren(node))
+            {
+                DependencyObject d = child as DependencyObject;
+                if (d != null) CollectBannerElements(d, list);
+            }
+        }
+
+        static void TestWarningStyleD()
+        {
+            foreach (AppTheme theme in new AppTheme[] { AppTheme.Light, AppTheme.Dark })
+            {
+                string tag = theme.ToString();
+                DhcpReminderView warn = new DhcpReminderView();
+                ThemeManager.ApplyTheme(warn.Resources, theme);
+                LayoutControl(warn, 640, 760);
+                CheckRestoredWarningDialog(warn, "startup", tag);
+                TextBlock eyebrow = null;
+                foreach (DependencyObject d in DialogVisuals(warn))
+                {
+                    TextBlock tb = d as TextBlock;
+                    if (tb != null && tb.Text == "BEFORE YOU START") eyebrow = tb;
+                }
+                Color eyebrowWant = theme == AppTheme.Light ? BrushColor(warn.TryFindResource("TextBrush") as Brush) : Color.FromRgb(0xEF, 0xB1, 0x00);
+                Assert(eyebrow != null && BrushColor(eyebrow.Foreground) == eyebrowWant,
+                    "Startup eyebrow is primary text in Light and gold in Dark (" + tag + ")");
+
+                DisconnectedInterfaceDialogWindow dlg = new DisconnectedInterfaceDialogWindow("The interface 'Test-LAN' is currently 'Down', not connected.", theme);
+                FrameworkElement dlgContent = dlg.Content as FrameworkElement;
+                dlg.Content = null;
+                ThemeManager.ApplyTheme(dlgContent.Resources, theme);
+                LayoutControl(dlgContent, 560, 300);
+                CheckRestoredWarningDialog(dlgContent, "confirm", tag);
+                dlg.Close();
+
+                MainWindowViewModel vm = new MainWindowViewModel(new FakeNetworkService(true), () => "19:12:30");
+                vm.Initialize();
+                vm.ApplyCommand.Execute(null);
+                MainWindowView main = new MainWindowView(vm);
+                ThemeManager.ApplyTheme(main.Resources, theme);
+                LayoutControl(main, 1120, 782);
+                Border banner = FindByAutomationId<Border>(main, AutomationIds.MainBanner);
+                Assert(banner != null && vm.BannerKind == BannerKind.Amber, "Main banner is the bound-addresses warning (" + tag + ") kind=" + vm.BannerKind);
+                if (banner != null)
+                {
+                    Assert(banner.BorderThickness.Left == 4 && banner.BorderThickness.Top == 0 && banner.BorderThickness.Right == 0 && banner.BorderThickness.Bottom == 0,
+                        "Bound-addresses banner has a 4 DIP left bar (" + tag + "): " + banner.BorderThickness);
+                    Assert(banner.CornerRadius.TopLeft == 0, "Bound-addresses banner has square corners (" + tag + ")");
+                    Assert(BrushColor(banner.BorderBrush) == Color.FromRgb(0xEF, 0xB1, 0x00), "Bound-addresses banner left bar is #EFB100 (" + tag + ")");
+                    Color tint = theme == AppTheme.Light ? Color.FromRgb(0xFF, 0xF8, 0xDB) : Color.FromRgb(0x37, 0x33, 0x28);
+                    Assert(BrushColor(banner.Background) == tint, "Bound-addresses banner tint (" + tag + "): " + BrushColor(banner.Background));
+                }
+                Button show = FindByAutomationId<Button>(main, AutomationIds.MainShowCurrentButton);
+                Button link = FindByAutomationId<Button>(main, AutomationIds.MainGatewayLink);
+                bool bannerReady = banner != null && link != null && show != null && link.ActualWidth > 0 && show.ActualWidth > 0;
+                List<string> between = new List<string>();
+                double gap = -1;
+                if (bannerReady)
+                {
+                    Rect linkRect = link.TransformToAncestor(banner).TransformBounds(new Rect(link.RenderSize));
+                    Rect showRect = show.TransformToAncestor(banner).TransformBounds(new Rect(show.RenderSize));
+                    gap = showRect.Left - linkRect.Right;
+                    HashSet<DependencyObject> excluded = new HashSet<DependencyObject>();
+                    foreach (FrameworkElement control in new FrameworkElement[] { link, show, FindByAutomationId<FrameworkElement>(main, AutomationIds.MainBannerTitle), FindByAutomationId<FrameworkElement>(main, AutomationIds.MainBannerSubtitle) })
+                    {
+                        if (control == null) continue;
+                        List<DependencyObject> inside = new List<DependencyObject>();
+                        CollectBannerElements(control, inside);
+                        foreach (DependencyObject d in inside) excluded.Add(d);
+                        for (DependencyObject parent = control; parent != null; parent = LogicalTreeHelper.GetParent(parent) ?? ((parent is Visual) ? VisualTreeHelper.GetParent(parent) : null))
+                        {
+                            excluded.Add(parent);
+                            if (parent == banner) break;
+                        }
+                    }
+                    List<DependencyObject> all = new List<DependencyObject>();
+                    CollectBannerElements(banner, all);
+                    foreach (DependencyObject d in all)
+                    {
+                        FrameworkElement fe = d as FrameworkElement;
+                        if (fe == null || fe == banner) continue;
+                        string id = (fe.Name + " " + AutomationProperties.GetAutomationId(fe)).ToLowerInvariant();
+                        bool named = id.Contains("divider") || id.Contains("separator") || fe is Separator;
+                        bool inOrder = false;
+                        // Structural check also catches collapsed dividers that have no arranged size.
+                        Grid grid = fe.Parent as Grid;
+                        if (grid != null && Grid.GetColumn(fe) == Grid.GetColumn(link.Parent as UIElement) && !excluded.Contains(fe)) inOrder = true;
+                        Panel owner = fe.Parent as Panel;
+                        if (owner != null && owner.Children.Contains(link) && fe != link) inOrder = true;
+                        bool visualBetween = false;
+                        if (!excluded.Contains(fe))
+                        {
+                            bool connected = false;
+                            Rect rect = Rect.Empty;
+                            for (DependencyObject v = fe; v != null; v = (v is Visual) ? VisualTreeHelper.GetParent(v) : null)
+                            {
+                                if (v == banner) { connected = true; break; }
+                            }
+                            if (connected)
+                            {
+                                rect = fe.TransformToAncestor(banner).TransformBounds(new Rect(fe.RenderSize));
+                                double center = (rect.Left + rect.Right) / 2;
+                                visualBetween = fe.ActualWidth > 0 && fe.ActualHeight > 0 &&
+                                    center > linkRect.Right - 0.5 && center < showRect.Left + 0.5;
+                            }
+                        }
+                        if (named || inOrder || visualBetween)
+                            between.Add(fe.GetType().Name + "(" + fe.Width + "x" + fe.Height + ")");
+                    }
+                }
+                Assert(bannerReady && between.Count == 0, "Banner has no divider between the gateway link and Show Current (" + tag + "): " + string.Join(", ", between.ToArray()));
+                Assert(bannerReady && gap >= 16 && gap <= 28, "Gateway link and Show Current have a balanced gap (" + tag + "): " + gap + " DIP");
+                Color showWant = theme == AppTheme.Light ? Color.FromRgb(0xC8, 0xC8, 0xC8) : Color.FromRgb(0x80, 0x80, 0x80);
+                Assert(show != null && BrushColor(show.BorderBrush) == showWant, "Show Current has its own neutral border (" + tag + "): " + BrushColor(show == null ? null : show.BorderBrush));
+            }
+        }
+
+        static void TestDarkWarningBaselineAndPdfLayout(string snapDir)
+        {
+            string outDir = string.IsNullOrEmpty(snapDir)
+                ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(WpfFoundationTest).Assembly.Location), "warn-base")
+                : snapDir;
+            Directory.CreateDirectory(outDir);
+            // 2.3.169b (gilfoyle H1): the dark startup and Interface not connected dialogs changed on
+            // purpose when the startup risk icons were centered on their whole two-line text groups, and the header icon stayed centered on its title, in both
+            // themes. The baselines are stored PNGs rendered at a 96 DPI system scale, the scale CI
+            // runners use, and compared as decoded pixels. MateBookX runs at 175%, and layout rounding
+            // and Display text formatting follow the system scale, so the render below runs with the
+            // thread switched to DPI-unaware (96 DPI) and then restored. That makes the local run
+            // match CI.
+            // WPF caches the system scale once it is first used, so a thread DPI switch inside this
+            // process has no effect after earlier tests. A fresh child process of this same exe
+            // switches to DPI-unaware before its first WPF call and renders both dialogs.
+            int baselineChildExit = RenderDarkBaselinesInChild(outDir);
+            Assert(baselineChildExit == 0, "Dark baseline child render (96 DPI system scale) exited 0 (exit " + baselineChildExit + ")");
+            foreach (string rendered in new string[] { "baseline-startup-dark-175.png", "baseline-disconnected-dark-175.png" })
+            {
+                string rp = System.IO.Path.Combine(outDir, rendered);
+                Assert(File.Exists(rp) && new FileInfo(rp).Length > 5000, "Snapshot rendered: " + rendered);
+            }
+
+            CompareDarkBaseline(outDir, "baseline-startup-dark-175.png", "startup-dark-175-96dpi.png",
+                "Dark startup dialog matches the centered-icon baseline (decoded pixels, 96 DPI system scale)");
+            CompareDarkBaseline(outDir, "baseline-disconnected-dark-175.png", "disconnected-dark-175-96dpi.png",
+                "Dark Interface not connected dialog matches the centered-icon baseline (decoded pixels, 96 DPI system scale)");
+
+            byte[] pdf = HelpTopicRegistry.CreateAll()[0].BuildPdfBytes();
+            string ascii = Encoding.GetEncoding(28591).GetString(pdf);
+            int pages = System.Text.RegularExpressions.Regex.Matches(ascii, @"/Type /Page\b").Count;
+            Assert(pages == 2, "What PDF stays at 2 pages (" + pages + ")");
+            int split = ascii.IndexOf("/Count 2", StringComparison.Ordinal);
+            int same = ascii.IndexOf("(Same street, same range)", StringComparison.Ordinal);
+            int page2 = ascii.IndexOf("Page 2 of 2", StringComparison.Ordinal);
+            // Page streams are in order; the first footer marks the end of page 1.
+            int page1Footer = ascii.IndexOf("Page 1 of 2", StringComparison.Ordinal);
+            Assert(same > page1Footer && page1Footer > 0, "What PDF puts Same street, same range on page 2");
+
+            System.Text.RegularExpressions.MatchCollection texts = System.Text.RegularExpressions.Regex.Matches(ascii, @"/F([123]) ([0-9.]+) Tf ([0-9.]+) ([0-9.]+) Td \(((?:\\.|[^\\)])*)\) Tj");
+            bool straight = false;
+            foreach (System.Text.RegularExpressions.Match m in texts)
+            {
+                string body = m.Groups[5].Value;
+                if (body.IndexOf('"') >= 0 || body.IndexOf('\'') >= 0) straight = true;
+            }
+            Assert(!straight, "Help PDF content has no straight quotes");
+
+            double prevY = double.NaN;
+            double prevSize = 0;
+            bool leadingOk = true;
+            int leadingPairs = 0;
+            foreach (System.Text.RegularExpressions.Match m in texts)
+            {
+                double size = double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+                double y = double.Parse(m.Groups[4].Value, System.Globalization.CultureInfo.InvariantCulture);
+                if (Math.Abs(size - 10) < 0.01 && !double.IsNaN(prevY) && Math.Abs(prevSize - 10) < 0.01)
+                {
+                    double gap = prevY - y;
+                    if (gap > 8.0 && gap < 16.5)
+                    {
+                        leadingPairs++;
+                        if (gap / size < 1.35) leadingOk = false;
+                    }
+                }
+                prevY = y;
+                prevSize = size;
+            }
+            Assert(leadingOk && leadingPairs >= 4, "Help PDF body leading is at least 1.35 (" + leadingPairs + " line pairs)");
+
+            bool leftOk = true;
+            int leftCount = 0;
+            foreach (System.Text.RegularExpressions.Match m in texts)
+            {
+                double size = double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+                double x = double.Parse(m.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
+                string body = m.Groups[5].Value;
+                bool diagramButton = body == "Apply Static IPs" || body == "Return to DHCP";
+                bool prose = Math.Abs(size - 10) < 0.01 || Math.Abs(size - 18) < 0.01 || body.StartsWith("IPbind v", StringComparison.Ordinal) || (m.Groups[1].Value == "2" && Math.Abs(size - 12) < 0.01) || (m.Groups[1].Value == "2" && Math.Abs(size - 11) < 0.01);
+                if (prose && !diagramButton)
+                {
+                    leftCount++;
+                    if (Math.Abs(x - 35.0) > 1.0) leftOk = false;
+                }
+            }
+            Assert(leftOk && leftCount >= 8, "Help PDF prose and band titles share one left edge at 35 pt (" + leftCount + " starts)");
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
+
+        static int RenderDarkBaselinesInChild(string outDir)
+        {
+            string exe = typeof(WpfFoundationTest).Assembly.Location;
+            ProcessStartInfo psi = new ProcessStartInfo(exe, "--render-dark-baselines-96 \"" + outDir + "\"");
+            psi.UseShellExecute = false;
+            psi.WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            psi.RedirectStandardOutput = true;
+            using (Process child = Process.Start(psi))
+            {
+                child.StandardOutput.ReadToEnd();
+                if (!child.WaitForExit(120000)) { try { child.Kill(); } catch { } return -1; }
+                return child.ExitCode;
+            }
+        }
+
+        static byte[] DecodePixels(string path, out int width, out int height)
+        {
+            using (FileStream fs = File.OpenRead(path))
+            {
+                BitmapDecoder dec = BitmapDecoder.Create(fs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                FormatConvertedBitmap conv = new FormatConvertedBitmap(dec.Frames[0], PixelFormats.Bgra32, null, 0);
+                width = conv.PixelWidth;
+                height = conv.PixelHeight;
+                byte[] px = new byte[width * height * 4];
+                conv.CopyPixels(px, width * 4, 0);
+                return px;
+            }
+        }
+
+        static string FindRepoRoot()
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            for (int i = 0; i < 6 && dir != null; i++)
+            {
+                if (File.Exists(System.IO.Path.Combine(dir, "IPbind.cs")) && Directory.Exists(System.IO.Path.Combine(dir, "wpf"))) return dir;
+                dir = System.IO.Path.GetDirectoryName(dir);
+            }
+            return null;
+        }
+
+        static void CompareDarkBaseline(string outDir, string actualName, string baselineName, string label)
+        {
+            string root = FindRepoRoot();
+            string baseline = root == null ? null : System.IO.Path.Combine(root, ".github", "test", "fixtures", "dark-warning-baselines", baselineName);
+            if (baseline == null || !File.Exists(baseline))
+            {
+                Assert(false, label + " (baseline file missing: " + baselineName + ")");
+                return;
+            }
+            int aw, ah, bw, bh;
+            byte[] actual = DecodePixels(System.IO.Path.Combine(outDir, actualName), out aw, out ah);
+            byte[] expected = DecodePixels(baseline, out bw, out bh);
+            if (aw != bw || ah != bh)
+            {
+                Assert(false, label + " (size " + aw + "x" + ah + " vs baseline " + bw + "x" + bh + ")");
+                return;
+            }
+            int diff = 0, minX = int.MaxValue, minY = int.MaxValue, maxX = -1, maxY = -1, maxDelta = 0;
+            for (int i = 0; i < actual.Length; i += 4)
+            {
+                int d = 0;
+                for (int k = 0; k < 4; k++) d = Math.Max(d, Math.Abs(actual[i + k] - expected[i + k]));
+                if (d == 0) continue;
+                diff++;
+                maxDelta = Math.Max(maxDelta, d);
+                int pix = i / 4, x = pix % aw, y = pix / aw;
+                minX = Math.Min(minX, x); maxX = Math.Max(maxX, x);
+                minY = Math.Min(minY, y); maxY = Math.Max(maxY, y);
+            }
+            string detail = diff == 0 ? "" : " (" + diff + " pixels differ, max channel delta " + maxDelta + ", box (" + minX + "," + minY + ")-(" + maxX + "," + maxY + "); actual kept at " + System.IO.Path.Combine(outDir, actualName) + ")";
+            Assert(diff == 0, label + detail);
+        }
+
+        static string Sha256File(string path)
+        {
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            using (FileStream fs = File.OpenRead(path))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                StringBuilder sb = new StringBuilder();
+                foreach (byte b in hash) sb.Append(b.ToString("X2"));
+                return sb.ToString();
+            }
+        }
+
     }
 }

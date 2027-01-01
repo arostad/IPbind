@@ -481,6 +481,15 @@ jobs:
           - New in 2.3.168b: the main window footer has a Help button between About and Settings.
           - New in 2.3.168b: the About window keeps its size and shows its full status line after it is moved to a monitor with different display scaling.
           - New in 2.3.168b: turning "Check for updates at launch" back on in About no longer opens the privacy consent window from inside the checkbox change, so screen readers and automation are not blocked. The consent window opens right after, and the box stays off unless you agree.
+          - New in 2.3.169b: the update notice at launch now shows when a newer Beta is available (previously only About > Check for updates found it). Users of 2.3.167b or 2.3.168b must use About > Check for updates once to get 2.3.169b.
+          - New in 2.3.169b: the "Interface not connected" confirmation shown by Apply Static IPs, and the startup error notice, use the app's themed dialogs instead of plain Windows message boxes.
+          - New in 2.3.169b: Settings > General has a theme choice: Dark, Light or Auto (match Windows). The default is Dark, including after an upgrade, and changing it updates every open window right away.
+          - New in 2.3.169b: the checkbox in the uninstall prompt now sits close to its label at every display scale.
+          - New in 2.3.169b: uninstalling removes the empty install folder, and reinstalling no longer shows "Folder Exists" for an empty folder or a folder that contains only IPbind files.
+          - New in 2.3.169b: Help > Export PDF now matches the Help topic on screen, including the network diagram.
+          - New in 2.3.169b: the text beside the Return to DHCP example in the startup Before you start dialog is centered on that button.
+          - New in 2.3.169b: the Beta privacy text says plainly that update checks count only the country and region, and that the GitHub fallback is not counted.
+          - New in 2.3.169b: the bound-addresses warning on the main window uses a square gold left bar and a solid gold triangle with a black exclamation mark in both themes. The startup Before you start and Interface not connected dialogs keep their earlier look, except the light-mode BEFORE YOU START label is black, and each startup risk icon is centered on its whole two-line text group (bold title plus description) in both themes.
 
           **Installer:** [${INSTALLER_B}](${BASE}/${INSTALLER_B})
 

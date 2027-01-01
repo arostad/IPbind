@@ -33,7 +33,6 @@ namespace IPbind.Wpf.Views
         TextBlock bannerTitleText;
         TextBlock bannerSubtitleText;
         StackPanel gatewayPanel;
-        Border gatewayDivider;
         TextBlock gatewayLinkText;
         Button showCurrentButton;
 
@@ -229,7 +228,7 @@ namespace IPbind.Wpf.Views
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(12, 0, 0, 0)
+                Margin = new Thickness(12, 0, 20, 0)
             };
 
             Button gwBtn = new Button { Command = vm.OpenGatewaySettingsCommand };
@@ -250,16 +249,7 @@ namespace IPbind.Wpf.Views
             gwContent.Children.Add(gatewayLinkText);
             gwBtn.Content = gwContent;
 
-            gatewayDivider = new Border
-            {
-                Width = 1,
-                Height = 24,
-                Margin = new Thickness(20, 0, 16, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                SnapsToDevicePixels = true
-            };
             gatewayPanel.Children.Add(gwBtn);
-            gatewayPanel.Children.Add(gatewayDivider);
             Grid.SetColumn(gatewayPanel, 2);
             bg.Children.Add(gatewayPanel);
 
@@ -688,6 +678,8 @@ namespace IPbind.Wpf.Views
                 SyncGateway();
             else if (e.PropertyName == "StatusText")
                 SyncStatus();
+            else if (e.PropertyName == "UpdateBannerVisible" || e.PropertyName == "UpdateBannerText" || e.PropertyName == "UpdateActionText")
+                SyncUpdateBanner();
         }
 
         void OnConsoleEntriesChanged(object sender, NotifyCollectionChangedEventArgs e)
@@ -708,12 +700,23 @@ namespace IPbind.Wpf.Views
             bool amber = vm.BannerKind == BannerKind.Amber;
             bannerBorder.SetResourceReference(Border.BackgroundProperty, amber ? "AmberBgBrush" : "GreenBgBrush");
             bannerBorder.SetResourceReference(Border.BorderBrushProperty, amber ? "AmberBorderBrush" : "GreenBorderBrush");
-            gatewayDivider.SetResourceReference(Border.BackgroundProperty, amber ? "AmberBorderBrush" : "GreenBorderBrush");
-            showCurrentButton.SetResourceReference(Control.BorderBrushProperty, amber ? "AmberBorderBrush" : "GreenBorderBrush");
-            bannerIconHost.Content = VectorIcons.CreateDynamic(
-                amber ? VectorIcons.Kind.AlertTriangle : VectorIcons.Kind.CheckCircle,
-                22,
-                amber ? "AmberTextBrush" : "GreenTextBrush");
+            if (amber)
+            {
+                bannerBorder.BorderThickness = new Thickness(4, 0, 0, 0);
+                bannerBorder.Padding = new Thickness(13, 0, 17, 0);
+                bannerBorder.CornerRadius = new CornerRadius(0);
+            }
+            else
+            {
+                bannerBorder.BorderThickness = new Thickness(1);
+                bannerBorder.Padding = new Thickness(16, 0, 16, 0);
+                bannerBorder.CornerRadius = new CornerRadius(6);
+            }
+            showCurrentButton.SetResourceReference(Control.BorderBrushProperty, "ShowCurrentBorderBrush");
+            if (amber)
+                bannerIconHost.Content = VectorIcons.CreateFilledWarning(22, Brushes.Black);
+            else
+                bannerIconHost.Content = VectorIcons.CreateDynamic(VectorIcons.Kind.CheckCircle, 22, "GreenTextBrush");
             bannerTitleText.Text = vm.BannerTitle ?? "";
             bannerSubtitleText.Text = vm.BannerSubtitle ?? "";
         }
@@ -731,7 +734,7 @@ namespace IPbind.Wpf.Views
             string dotBrush = "GreenTextBrush";
             string textBrush = "MutedTextBrush";
             if (lvl == "OK") { dotBrush = "GreenTextBrush"; textBrush = "GreenTextBrush"; }
-            else if (lvl == "WARN") { dotBrush = "AmberTextBrush"; textBrush = "AmberTextBrush"; }
+            else if (lvl == "WARN") { dotBrush = "AmberTextBrush"; textBrush = "FooterWarnTextBrush"; }
             else if (lvl == "ERR") { dotBrush = "ConsoleErrBrush"; textBrush = "ConsoleErrBrush"; }
             statusDot.SetResourceReference(Shape.FillProperty, dotBrush);
             statusTextBlock.SetResourceReference(TextBlock.ForegroundProperty, textBrush);

@@ -39,6 +39,8 @@ namespace IPbind.Wpf.Infrastructure
         // Settings window
         public const string SettingsTabControl = "Settings.TabControl";
         public const string SettingsGeneralTab = "Settings.Tab.General";
+        public const string SettingsThemeCombo = "Settings.ThemeCombo";
+        public const string SettingsThemeStatus = "Settings.ThemeStatus";
         public const string SettingsGatewayTab = "Settings.Tab.Gateway";
         public const string SettingsStorageTab = "Settings.Tab.Storage";
         public const string SettingsResetPopupsButton = "Settings.ResetPopupsButton";
@@ -87,6 +89,8 @@ namespace IPbind.Wpf.Infrastructure
         public const string DhcpReminderContinueButton = "Popup.DhcpReminder.ContinueButton";
         public const string DhcpReminderExitButton = "Popup.DhcpReminder.ExitButton";
 
+        public const string DisconnectedDialog = "Popup.DisconnectedInterface";
+        public const string StartupErrorDialog = "Popup.StartupError";
         public const string NoticeTitle = "Popup.Notice.Title";
         public const string NoticeMessage = "Popup.Notice.Message";
         public const string NoticeDontRemindCheck = "Popup.Notice.DontRemindCheck";

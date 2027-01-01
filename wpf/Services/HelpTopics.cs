@@ -52,19 +52,56 @@ namespace IPbind.Wpf.Services
         public static byte[] BuildWhatPdfBytes()
         {
             SimplePdfWriter pdf = new SimplePdfWriter();
+            pdf.CenterContentVertically = true;
             pdf.AddTitle("What is this app actually doing?", "IPbind Help Guide");
-            pdf.AddParagraph("The addresses in the list are given to YOUR laptop, not to the equipment.");
-            pdf.AddParagraph("Your equipment is at 192.168.1.10. The list entry 192.168.1.98/24 gives YOUR laptop the address 192.168.1.98, so it's in the same range and can talk to 192.168.1.10. The .98 is your laptop's address, not the equipment's.");
-            pdf.AddParagraph("Several entries exist because different equipment lives in different ranges, so the laptop gets one address in each range at once.");
-            pdf.AddParagraph("Think of each subnet as a street. Devices talk directly only to neighbors on the same street. Equipment often lives on streets your laptop isn't on, so IPbind gives your laptop a house on each of those streets: the addresses in the list. Return to DHCP moves the laptop back to its normal home.");
-            pdf.AddHeading("What Apply Static IPs does");
-            pdf.AddParagraph("Apply Static IPs adds every address in the 'IP addresses to bind' list to the network adapter you selected, using Windows netsh. With Keep DHCP on, the default on Windows 10 version 1703 and later, those addresses sit alongside the address DHCP already gave the adapter. With Keep DHCP off, the listed addresses replace the adapter's DHCP address.");
-            pdf.AddParagraph("By default IPbind doesn't add a gateway, so the added addresses only reach equipment in their own ranges, and the laptop's regular internet connection, like Wi-Fi, keeps working as usual. If Gateway support is on, the gateway is added with route metric 9999, so it does not beat the laptop's normal internet route. DNS is adapter-wide: DNS servers entered in Settings apply to the whole selected adapter, including in Keep DHCP mode, until Return to DHCP.");
-            pdf.AddHeading("What Return to DHCP does");
-            pdf.AddParagraph("Return to DHCP removes the addresses IPbind added and puts the adapter back on DHCP, including DNS if IPbind changed it. Those addresses stay on the adapter until then, even after IPbind is closed. Return to DHCP before joining a live network, so the laptop does not carry bench addresses onto that network.");
-            pdf.AddHeading("What IPbind does not do");
-            pdf.AddParagraph("IPbind does not upload the address list or adapter choices. The only internet traffic is the update check, which asks for the latest version number. IPbind does not install a background service.");
+            IList<HelpBlock> blocks = HelpContent.WhatBlocks();
+            List<string> calloutParas = new List<string>();
+            calloutParas.Add(blocks[1].Text);
+            calloutParas.Add(blocks[2].Text);
+            pdf.AddCallout(blocks[0].Text, calloutParas);
+
+            double diagramW = pdf.UsableWidth;
+            double diagramH = HelpDiagramPdf.HeightForWidth(diagramW);
+            pdf.BeginPageIfNeeded(diagramH + 46);
+            double top = pdf.CursorY;
+            HelpDiagramPdf.Draw(pdf, pdf.LeftMargin, top, diagramW);
+            pdf.SetCursor(top - diagramH - 14);
+            string caption = blocks[4].Text;
+            double capW = SimplePdfWriter.TextWidth(caption, "F1", 9);
+            pdf.DrawRawText("F1", 9, pdf.LeftMargin + (pdf.UsableWidth - capW) / 2.0, pdf.CursorY, caption, "0.35 0.35 0.35");
+            pdf.MoveCursor(-16);
+            DrawLegend(pdf, blocks[5].Text, blocks[6].Text);
+            pdf.MoveCursor(-10);
+
+            for (int i = 7; i < blocks.Count; i++)
+            {
+                HelpBlock b = blocks[i];
+                if (b.Kind == HelpBlockKind.SectionHeading)
+                {
+                    if (b.PageBreakBefore) pdf.ForceNewPage();
+                    else if (pdf.CursorY < pdf.PageTop - 1) pdf.MoveCursor(-9);
+                    pdf.AddSectionBand(b.Text);
+                }
+                else if (b.Kind == HelpBlockKind.Italic) { pdf.AddItalicParagraph(b.Text); if (i + 1 < blocks.Count && blocks[i + 1].Kind != HelpBlockKind.SectionHeading) pdf.MoveCursor(-4); }
+                else if (b.Kind == HelpBlockKind.Paragraph) { pdf.AddBodyParagraph(b.Text); if (i + 1 < blocks.Count && blocks[i + 1].Kind != HelpBlockKind.SectionHeading) pdf.MoveCursor(-4); }
+            }
             return pdf.BuildBytes();
+        }
+
+        static void DrawLegend(SimplePdfWriter pdf, string laptop, string equipment)
+        {
+            double y = pdf.CursorY;
+            double total = 22 + 6 + SimplePdfWriter.TextWidth(laptop, "F1", 9) + 22 + 22 + 6 + SimplePdfWriter.TextWidth(equipment, "F1", 9);
+            double x = pdf.LeftMargin + (pdf.UsableWidth - total) / 2.0;
+            pdf.AppendRaw(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "0.098 0.353 0.627 rg {0:F1} {1:F1} 22 12 re f\n", x, y - 2));
+            pdf.Track(y - 2, y + 10);
+            pdf.DrawRawText("F1", 9, x + 28, y, laptop, "0.102 0.102 0.102");
+            double x2 = x + 28 + SimplePdfWriter.TextWidth(laptop, "F1", 9) + 22;
+            pdf.AppendRaw(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "0.098 0.353 0.627 RG 1.2 w {0:F1} {1:F1} 22 12 re S 0 G\n", x2, y - 2));
+            pdf.DrawRawText("F1", 9, x2 + 28, y, equipment, "0.102 0.102 0.102");
+            pdf.MoveCursor(-16);
         }
 
         public static byte[] BuildCidrPdfBytes()
@@ -74,25 +111,27 @@ namespace IPbind.Wpf.Services
                 "CIDR Notation & IPv4 Subnet Reference",
                 "IPbind Help Guide - Offline printable reference");
 
-            pdf.AddHeading("What CIDR notation means");
-            pdf.AddParagraph(
-                "CIDR (Classless Inter-Domain Routing) writes an IPv4 address followed by a slash and a prefix length from /0 to /32, such as 192.168.1.98/24.");
-            pdf.AddParagraph(
-                "The number after the slash tells Windows how many leading bits of the 32-bit address identify the network. The remaining bits identify individual devices on that subnet. For example, /24 fixes the first 24 bits (three octets, subnet mask 255.255.255.0), leaving 256 addresses from 192.168.1.0 through 192.168.1.255.");
+            pdf.AddSectionBand(HelpContent.CidrHeadingMeaning);
+            pdf.AddParagraph(HelpContent.CidrPara1);
+            pdf.AddParagraph(HelpContent.CidrPara2);
 
-            pdf.AddHeading("Private & Localhost IPv4 Ranges");
+            pdf.AddSectionBand(HelpContent.CidrHeadingGateway);
+            pdf.AddParagraph(HelpContent.CidrGateway1);
+            pdf.AddParagraph(HelpContent.CidrGateway2);
+
+            pdf.AddSectionBand(HelpContent.CidrHeadingPrivate);
             List<string[]> privRows = new List<string[]>();
             foreach (PrivateRangeRow r in CidrReference.BuildPrivateRanges())
-                privRows.Add(new string[] { r.Label, r.Cidr, r.Range, r.Notes });
+                privRows.Add(new string[] { r.Cidr, r.Range, r.Label, r.Notes });
             pdf.CenterContentVertically = true;
             pdf.AddTable(
-                new string[] { "Type", "CIDR", "Address Range", "Notes" },
+                new string[] { "CIDR", "Address Range", "Type", "Notes" },
                 privRows,
-                new double[] { 105, 78, 147, 228 },
+                new double[] { 78, 147, 105, 228 },
                 new int[] { 0, 0, 0, 0 },
-                2);
+                1);
 
-            pdf.AddHeading("Last-Octet Binary Reference (/24 to /32)");
+            pdf.AddSectionBand(HelpContent.CidrHeadingBinary);
             List<string[]> binRows = new List<string[]>();
             foreach (LastOctetBinaryRow r in CidrReference.BuildLastOctetBinaryTable())
             {
@@ -111,13 +150,7 @@ namespace IPbind.Wpf.Services
                 new double[] { 111.6, 111.6, 111.6, 111.6, 111.6 },
                 new int[] { 2, 2, 2, 2, 2 });
 
-            pdf.AddHeading("Gateway and DNS support");
-            pdf.AddParagraph(
-                "By default IPbind doesn't add a gateway, so the added addresses only reach equipment in their own ranges, and the laptop's regular internet connection, like Wi-Fi, keeps working as usual. With Gateway support on, the gateway is added with a high route metric of 9999 and \"Attach to address\" chooses which bound address it is attached to.");
-            pdf.AddParagraph(
-                "DNS is adapter-wide: DNS servers entered in Settings apply to the whole selected adapter, including in Keep DHCP mode, and replace the DNS servers DHCP provided until Return to DHCP. \"Attach to address\" applies only to the gateway.");
-
-            pdf.AddHeading("Full IPv4 Subnet Mask Chart (/0 to /32)");
+            pdf.AddSectionBand(HelpContent.CidrHeadingChart);
             List<string[]> cidrRows = new List<string[]>();
             foreach (CidrRow r in CidrReference.BuildTable())
             {
@@ -137,10 +170,10 @@ namespace IPbind.Wpf.Services
                 else rightRows.Add(cidrRows[i]);
             }
             pdf.AddTablePair(
-                new string[] { "Prefix", "Subnet Mask", "Addresses", "Wildcard" },
+                new string[] { "Prefix", "Subnet Mask", "Number of Addresses", "Wildcard" },
                 leftRows,
                 rightRows,
-                new double[] { 35, 82, 76, 84 },
+                new double[] { 32, 68, 104, 73 },
                 new int[] { 0, 0, 1, 1 },
                 4);
 

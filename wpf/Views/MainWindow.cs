@@ -18,7 +18,7 @@ namespace IPbind.Wpf.Views
         public const double DefaultHeightForTest = 782;
         readonly ISettingsAppService settingsSvc;
         readonly IUpdateService updateSvc;
-        readonly AppTheme theme;
+        AppTheme activeTheme { get { return ThemeManager.GetWindowTheme(this); } }
         readonly bool enableLiveStartupHooks;
         bool startupNoticesShown;
 
@@ -33,7 +33,7 @@ namespace IPbind.Wpf.Views
             vm = viewModel;
             settingsSvc = settingsService ?? new RealSettingsAppService();
             updateSvc = updateService ?? new RealUpdateService();
-            this.theme = theme;
+            ThemeManager.FallbackTheme = theme;
             this.enableLiveStartupHooks = enableLiveStartupHooks;
 
             Title = viewModel.WindowTitle;
@@ -46,6 +46,7 @@ namespace IPbind.Wpf.Views
             SnapsToDevicePixels = true;
 
             ThemeManager.ApplyTheme(Resources, theme);
+            ThemeManager.AttachWindow(this, theme);
             SetResourceReference(BackgroundProperty, "BgBrush");
 
             ThemeManager.ApplyEmbeddedIcon(this);
@@ -57,7 +58,7 @@ namespace IPbind.Wpf.Views
             vm.HelpRequested += delegate { Dispatcher.BeginInvoke(new Action(delegate { OpenHelp(HelpTopicRegistry.WhatTopicId); }), System.Windows.Threading.DispatcherPriority.Background); };
 
             Content = new MainWindowView(viewModel);
-            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, theme); };
+            SourceInitialized += delegate { ThemeManager.ApplyTitleBarTheme(this, ThemeManager.GetWindowTheme(this)); };
             Loaded += OnLoaded;
             ContentRendered += OnContentRendered;
         }
@@ -89,7 +90,7 @@ namespace IPbind.Wpf.Views
             {
                 if (!string.IsNullOrEmpty(item.LogLine))
                     vm.AppendLog(item.LogLine, "WARN");
-                NoticeDialogWindow dlg = new NoticeDialogWindow(item.Heading, item.Message, item.ShowDontRemind, theme)
+                NoticeDialogWindow dlg = new NoticeDialogWindow(item.Heading, item.Message, item.ShowDontRemind, activeTheme)
                 {
                     Owner = this
                 };
@@ -109,7 +110,7 @@ namespace IPbind.Wpf.Views
         {
             SettingsViewModel svm = new SettingsViewModel(settingsSvc, tab);
             svm.SettingsSaved += delegate { vm.RefreshGatewaySummary(); };
-            SettingsWindow win = new SettingsWindow(svm, theme) { Owner = this };
+            SettingsWindow win = new SettingsWindow(svm, activeTheme) { Owner = this };
             win.ShowDialog();
             vm.RefreshGatewaySummary();
         }
@@ -121,7 +122,7 @@ namespace IPbind.Wpf.Views
                 delegate
                 {
                     Window owner = ownerProvider != null ? ownerProvider() : this;
-                    PrivacyConsentWindow pw = new PrivacyConsentWindow(settingsSvc.GetFullPrivacyDocument(), theme) { Owner = owner ?? (Window)this };
+                    PrivacyConsentWindow pw = new PrivacyConsentWindow(settingsSvc.GetFullPrivacyDocument(), activeTheme) { Owner = owner ?? (Window)this };
                     return pw.ShowDialog() == true;
                 },
                 updateCheckAction: null,
@@ -134,7 +135,7 @@ namespace IPbind.Wpf.Views
         {
             AboutWindow win = null;
             AboutViewModel avm = CreateAboutViewModel(delegate { return win ?? (Window)this; });
-            win = new AboutWindow(avm, theme) { Owner = this };
+            win = new AboutWindow(avm, activeTheme) { Owner = this };
             win.ShowDialog();
         }
 
@@ -154,7 +155,7 @@ namespace IPbind.Wpf.Views
                     };
                     return dlg.ShowDialog(win ?? (Window)this) == true ? dlg.FileName : null;
                 });
-            win = new HelpWindow(hvm, theme) { Owner = this };
+            win = new HelpWindow(hvm, activeTheme) { Owner = this };
             win.ShowDialog();
         }
 

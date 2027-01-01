@@ -55,7 +55,7 @@ namespace IPbind.Wpf.Views
             Border bar = new Border { Width = w - 2, Height = 16, CornerRadius = new CornerRadius(4, 4, 0, 0) };
             bar.SetResourceReference(Border.BackgroundProperty, "ChromeBrush");
             Place(c, bar, x + 1, y + 1);
-            Place(c, LabelText("IPbind Beta v2.3.168b", 8, "MutedTextBrush", false), x + 8, y + 2);
+            Place(c, LabelText("IPbind Beta v2.3.169b", 8, "MutedTextBrush", false), x + 8, y + 2);
             Place(c, LabelText("–   □   ×", 8, "MutedTextBrush", false), x + w - 46, y + 2);
 
             TextBlock appTitle = LabelText("IPbind Beta", 17, "TextBrush", true);
@@ -142,7 +142,7 @@ namespace IPbind.Wpf.Views
             Place(c, clear, x + 534, y + 125);
             string[] logs = {
                 "15:43:03  INFO   Listed 2 interface(s) (wired only).",
-                "15:43:03  INFO   IPbind Beta v2.3.168b started. Select an interface,",
+                "15:43:03  INFO   IPbind Beta v2.3.169b started. Select an interface,",
                 "                 edit the list if needed, then Apply or revert."
             };
             for (int i = 0; i < logs.Length; i++)

@@ -28,8 +28,8 @@
   <Color x:Key="GreenBorderColor">#B7D9BF</Color>
   <Color x:Key="GreenTextColor">#23743B</Color>
 
-  <Color x:Key="AmberBgColor">#FFF3DC</Color>
-  <Color x:Key="AmberBorderColor">#E8CE9F</Color>
+  <Color x:Key="AmberBgColor">#FFF8DB</Color>
+  <Color x:Key="AmberBorderColor">#EFB100</Color>
   <Color x:Key="AmberTextColor">#EFB100</Color>
 
   <Color x:Key="BannerButtonBgColor">#A6FFFFFF</Color>
@@ -47,7 +47,7 @@
 
   <Color x:Key="LogInfoColor">#292B2E</Color>
   <Color x:Key="LogOkColor">#217538</Color>
-  <Color x:Key="LogWarnColor">#EFB100</Color>
+  <Color x:Key="LogWarnColor">#1C1D1F</Color>
   <Color x:Key="LogErrColor">#B3261E</Color>
   <Color x:Key="ScrollThumbColor">#C2C4C7</Color>
   <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#9FA2A7" />
@@ -108,11 +108,14 @@
   <SolidColorBrush x:Key="PrimaryDisabledBorderBrush" Color="#C0C0C0" />
   <SolidColorBrush x:Key="PrimaryDisabledFgBrush" Color="#8A8A8A" />
   <SolidColorBrush x:Key="DialogAmberBrush" Color="#EFB100" />
-  <SolidColorBrush x:Key="DialogWarningInkBrush" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="DialogWarningInkBrush" Color="#000000" />
   <SolidColorBrush x:Key="DialogMutedBrush" Color="#5A5A5A" />
   <SolidColorBrush x:Key="DialogPanelBrush" Color="#FFFFFF" />
   <SolidColorBrush x:Key="DialogPanelBorderBrush" Color="#C8C8C8" />
   <SolidColorBrush x:Key="ApplyDisabledFgBrush" Color="#102911" />
   <SolidColorBrush x:Key="ReturnDisabledFgBrush" Color="#091E35" />
   <CornerRadius x:Key="ButtonCornerRadius">0</CornerRadius>
+  <SolidColorBrush x:Key="ShowCurrentBorderBrush" Color="#C8C8C8" />
+  <SolidColorBrush x:Key="WarningLabelBrush" Color="#1C1D1F" />
+  <SolidColorBrush x:Key="FooterWarnTextBrush" Color="#1C1D1F" />
 </ResourceDictionary>

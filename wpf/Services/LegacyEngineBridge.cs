@@ -15,6 +15,7 @@ namespace IPbind
     partial class MainForm
     {
         internal Action<string, string> WpfLogSink;
+        internal Func<string, string, bool> WpfDisconnectedPrompt;
 
         internal MainForm(bool headlessWpfEngine)
         {
@@ -241,6 +242,7 @@ namespace IPbind.Wpf.Services
         public RealNetworkService()
         {
             engine = new MainForm(true);
+            engine.WpfDisconnectedPrompt = IPbind.Wpf.Views.Dialogs.DisconnectedInterfaceDialogWindow.Ask;
         }
 
         public IList<AdapterItem> ListAdapters(bool showAll, out string summaryLog)

@@ -649,6 +649,60 @@ try {
     $tabGateway = FindById $settingsWin 'Settings.Tab.Gateway' 5
     $tabStorage = FindById $settingsWin 'Settings.Tab.Storage' 5
     Check ($tabGeneral -ne $null -and $tabGateway -ne $null) 'Settings General and Gateway tabs present'
+
+    $tabGeneral.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Start-Sleep -Milliseconds 200
+    $themeCombo = FindById $settingsWin 'Settings.ThemeCombo' 5
+    Check ($themeCombo -ne $null) 'Theme: Settings.ThemeCombo exists on General tab'
+    if ($themeCombo -ne $null) {
+        $themeBg = {
+            param([string]$shot)
+            ShotWindow $main $shot
+            $shotPath = Join-Path $OutDir $shot
+            if (-not (Test-Path $shotPath)) { return 'missing' }
+            $bmp = New-Object System.Drawing.Bitmap $shotPath
+            try {
+                # Count the two theme background colors across a grid of the main window.
+                $darkCount = 0; $lightCount = 0
+                for ($x = 4; $x -lt $bmp.Width; $x += 12) {
+                    for ($y = 4; $y -lt $bmp.Height; $y += 12) {
+                        $c = $bmp.GetPixel($x, $y)
+                        if ($c.R -eq 0x1E -and $c.G -eq 0x1F -and $c.B -eq 0x21) { $darkCount++ }
+                        if ($c.R -eq 0xF3 -and $c.G -eq 0xF3 -and $c.B -eq 0xF1) { $lightCount++ }
+                    }
+                }
+                if ($lightCount -gt $darkCount -and $lightCount -gt 0) { return 'Light' }
+                if ($darkCount -gt $lightCount -and $darkCount -gt 0) { return 'Dark' }
+                return 'Unknown'
+            } finally { $bmp.Dispose() }
+        }
+        $chooseTheme = {
+            param([string]$label)
+            $expand = $themeCombo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $expand.Expand()
+            Start-Sleep -Milliseconds 250
+            $items = $themeCombo.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
+            $found = $false
+            foreach ($item in $items) {
+                if ($item.Current.Name -eq $label) {
+                    $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                    $found = $true
+                }
+            }
+            $expand.Collapse()
+            Start-Sleep -Milliseconds 350
+            return $found
+        }
+        $pickedDark = & $chooseTheme 'Dark'
+        $beforeTheme = & $themeBg 'theme-main-dark.png'
+        $pickedLight = & $chooseTheme 'Light'
+        $afterTheme = & $themeBg 'theme-main-light.png'
+        Check ($pickedDark -and $pickedLight -and $beforeTheme -eq 'Dark' -and $afterTheme -eq 'Light') "Theme: switching to Light changes the main window background live ($beforeTheme -> $afterTheme)"
+        $restoredTheme = & $chooseTheme 'Dark'
+        $restoredBg = & $themeBg 'theme-main-dark-restored.png'
+        Check ($restoredTheme -and $restoredBg -eq 'Dark') "Theme: switching back to Dark restores the main window background ($restoredBg)"
+    }
+
     Check ($tabStorage -ne $null) 'Settings Storage tab present (portable copy)'
 
     $tabStorage.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()

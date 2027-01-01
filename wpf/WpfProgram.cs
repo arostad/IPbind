@@ -27,6 +27,7 @@ namespace IPbind.Wpf
         static void RunWpf(string[] args)
         {
             DebugLog.Start();
+            ThemeController themeController = null;
             try
             {
                 if (UpdateChecker.TryRunApplyUpdate(args)) return;
@@ -35,20 +36,24 @@ namespace IPbind.Wpf
                 if (UpdateChecker.TryStartUninstallerRefresh()) return;
                 bool useFake = false;
                 bool skipReminder = false;
-                AppTheme theme = ThemeManager.DetectWindowsTheme();
                 if (args != null)
                 {
                     foreach (string a in args)
                     {
                         if (string.Equals(a, "--fake-net", StringComparison.OrdinalIgnoreCase)) useFake = true;
                         else if (string.Equals(a, "--skip-reminder", StringComparison.OrdinalIgnoreCase)) skipReminder = true;
-                        else if (string.Equals(a, "--dark", StringComparison.OrdinalIgnoreCase)) theme = AppTheme.Dark;
-                        else if (string.Equals(a, "--light", StringComparison.OrdinalIgnoreCase)) theme = AppTheme.Light;
                     }
                 }
 
+                ISettingsAppService settingsSvc = useFake ? (ISettingsAppService)new FakeSettingsAppService(true) : new RealSettingsAppService();
+                ThemeController themes = new ThemeController((IThemeSettingsService)settingsSvc, ThemeManager.ReadWindowsThemeValue, ThemeController.ParseOverride(args));
+                ThemeController.Current = themes;
+                themeController = themes;
+                AppTheme theme = themes.Effective;
+
                 Application app = new Application();
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                themes.WatchWindows(app.Dispatcher);
 
                 if (!useFake && !skipReminder)
                 {
@@ -67,7 +72,6 @@ namespace IPbind.Wpf
                 }
 
                 INetworkService net = useFake ? (INetworkService)new FakeNetworkService(true) : new RealNetworkService();
-                ISettingsAppService settingsSvc = useFake ? (ISettingsAppService)new FakeSettingsAppService(true) : new RealSettingsAppService();
                 MainWindowViewModel vm = new MainWindowViewModel(net);
                 vm.Initialize();
 
@@ -79,10 +83,29 @@ namespace IPbind.Wpf
             catch (Exception ex)
             {
                 DebugLog.Error("Unhandled WPF startup error: " + ex);
-                MessageBox.Show(ex.ToString(), BuildInfo.AppName + " error", MessageBoxButton.OK, MessageBoxImage.Error);
+                try
+                {
+                    Application current = Application.Current;
+                    if (current == null) current = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                    new StartupErrorDialogWindow(ex.ToString(), ThemedPromptWindow.ResolveTheme()).ShowDialog();
+                }
+                catch (Exception dialogError)
+                {
+                    DebugLog.Error("Could not show the startup error dialog: " + dialogError);
+                    // Last resort: the themed dialog failed, so show the error natively rather than nothing.
+                    try
+                    {
+                        MessageBox.Show(ex.ToString(), BuildInfo.AppName + " error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                    catch (Exception fallbackError)
+                    {
+                        DebugLog.Error("Could not show the startup error message box: " + fallbackError);
+                    }
+                }
             }
             finally
             {
+                if (themeController != null) themeController.Dispose();
                 DebugLog.Stop();
             }
         }

@@ -28,8 +28,8 @@
   <Color x:Key="GreenBorderColor">#365D43</Color>
   <Color x:Key="GreenTextColor">#8BD49C</Color>
 
-  <Color x:Key="AmberBgColor">#382D1D</Color>
-  <Color x:Key="AmberBorderColor">#70572F</Color>
+  <Color x:Key="AmberBgColor">#373328</Color>
+  <Color x:Key="AmberBorderColor">#EFB100</Color>
   <Color x:Key="AmberTextColor">#EFB100</Color>
 
   <Color x:Key="BannerButtonBgColor">#0CFFFFFF</Color>
@@ -116,4 +116,7 @@
   <SolidColorBrush x:Key="ApplyDisabledFgBrush" Color="#102911" />
   <SolidColorBrush x:Key="ReturnDisabledFgBrush" Color="#091E35" />
   <CornerRadius x:Key="ButtonCornerRadius">0</CornerRadius>
+  <SolidColorBrush x:Key="ShowCurrentBorderBrush" Color="#808080" />
+  <SolidColorBrush x:Key="WarningLabelBrush" Color="#EFB100" />
+  <SolidColorBrush x:Key="FooterWarnTextBrush" Color="#EFB100" />
 </ResourceDictionary>
